@@ -39,7 +39,7 @@ def remove_old_sessions(keep):
 
 
 def prepare(port, token, closed, map_key="galangan", faction2=False, production_test=False, fire_test=False, spectator=False,
-            players=2):
+            players=2, factions=None):
     # Every map other than Galangan Runtuh is a generated terrain folder with its own Map.json.
     desert = map_key != "galangan"
     folder = ASSETS / map_key
@@ -71,7 +71,7 @@ def prepare(port, token, closed, map_key="galangan", faction2=False, production_
     if faction2:
         (game / "LuaRules/Gadgets/unity_path_test.lua").unlink()
         prepare_faction2(scratch, game, original_game, config, map_name, port, token, production_test, fire_test, spectator, map_key,
-                         players)
+                         players, factions)
         return
 
     # A small native buffer catches crossing and turning hulls. The traffic
@@ -174,7 +174,7 @@ end
 
 
 def prepare_faction2(scratch, game, original_game, config, map_name, port, token, production_test, fire_test=False, spectator=False, map_key="galangan",
-                     players=2):
+                     players=2, factions=None):
     # Keep the complete v3 game, including its economy, weapons, and both factions' AI.
     shutil.copytree(original_game, game, dirs_exist_ok=True)
     visibility = """
@@ -232,6 +232,7 @@ return {{
 }}
 """, encoding="utf-8")
     shutil.copy2(PROJECT / "Tools/recoil_unity_faction2.lua", game / "LuaUI/main.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_unity_hud.lua", game / "LuaUI/experimental_hud.lua")
     shutil.copy2(PROJECT / "Tools/recoil_unity_faction2_fx.lua", game / "LuaRules/Gadgets/experimental_fx.lua")
     # Forward the original effects' synced decisions to Unity, including surface and scale.
     # The installed Recoil game is only read when preparing this isolated copy.
@@ -255,13 +256,19 @@ end
                           f"skenario={map_key};lawanuji=1;ekonomi=1;fraksi_0=2;fraksi_1=2;tingkat_ai=expert;")
     if players == 4:
         # Teams 0 and 2 (west) against 1 and 3 (east). Every team but the player's runs the scenario AI.
-        start = start.replace("fraksi_1=2;", "fraksi_1=2;fraksi_2=2;fraksi_3=2;")
         extra = ("[TEAM2]{TeamLeader=0;AllyTeam=0;RgbColor=0.10 0.80 0.72;}",
                  "[TEAM3]{TeamLeader=0;AllyTeam=1;RgbColor=1 0.56 0.14;}",
                  "[AI2]{Name=Ally AI;ShortName=NullAI;Version=0.1;Team=2;Host=0;}",
                  "[AI3]{Name=Opponent 2;ShortName=NullAI;Version=0.1;Team=3;Host=0;}",
                  "[MODOPTIONS]")
         start = start.replace("[MODOPTIONS]", "\n    ".join(extra), 1)
+    if factions:
+        # One digit per team: "1" = Faction I, "2" = Faction II. Without it the start file keeps both teams on
+        # Faction II, which the release package relies on (RecoilMoveSession.FactionOptions replaces it).
+        start = start.replace("fraksi_0=2;fraksi_1=2;",
+                              "".join(f"fraksi_{team}={'1' if factions[team:team + 1] == '1' else '2'};" for team in range(players)))
+    elif players == 4:
+        start = start.replace("fraksi_1=2;", "fraksi_1=2;fraksi_2=2;fraksi_3=2;")
     if spectator:
         start = start.replace("Spectator=0;", "Spectator=1;")
         start = start.replace("GameStartDelay=0;", "GameStartDelay=0;\n    MinSpeed=1;\n    MaxSpeed=8;")
@@ -368,6 +375,7 @@ if __name__ == "__main__":
     parser.add_argument("--fire-test", action="store_true")
     parser.add_argument("--spectator", action="store_true")
     parser.add_argument("--players", type=int, choices=(2, 4), default=2)
+    parser.add_argument("--factions", default=None, help="one digit per team, 1 or 2, e.g. 12")
     parser.add_argument("--map", default="galangan",
                         help="galangan, or any folder in Assets/Resources/PathTest with a Map.json")
     args = parser.parse_args()
@@ -390,5 +398,7 @@ if __name__ == "__main__":
     if args.players == 4 and (not args.faction2 or len(map_config.get("starts", [])) < 4
                               or args.production_test or args.fire_test):
         parser.error("2v2 requires the Faction II skirmish on a map with four starts")
+    if args.factions is not None and (len(args.factions) != args.players or set(args.factions) - {"1", "2"}):
+        parser.error("--factions needs one digit (1 or 2) per team")
     prepare(args.port, args.token, args.closed, args.map, args.faction2, args.production_test, args.fire_test, args.spectator,
-            args.players)
+            args.players, args.factions)

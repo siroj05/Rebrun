@@ -43,13 +43,14 @@ namespace Rts.Ui
         internal event Action<string> Message;
 
         internal RecoilMoveSession(string projectPath, string mapKey, bool closedGate, bool faction2 = false,
-            bool productionTest = false, bool fireTest = false, bool spectator = false, int players = 2)
+            bool productionTest = false, bool fireTest = false, bool spectator = false, int players = 2,
+            string factions = null)
         {
             try
             {
                 if (UseRelease)
                 {
-                    StartRelease(mapKey, spectator, players);
+                    StartRelease(mapKey, spectator, players, factions);
                     return;
                 }
                 string tool = Path.Combine(projectPath, "Tools", "prepare_recoil_live.py");
@@ -64,7 +65,8 @@ namespace Rts.Ui
                 string options = $"\"{tool}\" {port} {token} --map {mapKey}" + (closedGate ? " --closed" : "")
                     + (faction2 ? " --faction2" : "") + (productionTest ? " --production-test" : "")
                     + (fireTest ? " --fire-test" : "") + (spectator ? " --spectator" : "")
-                    + (players == 4 ? " --players 4" : "");
+                    + (players == 4 ? " --players 4" : "")
+                    + (string.IsNullOrEmpty(factions) ? "" : " --factions " + factions);
                 preparation = Launch("python", options, projectPath, captureErrors: true, captureOutput: true);
                 preparation.OutputDataReceived += (_, line) =>
                 {
@@ -82,9 +84,21 @@ namespace Rts.Ui
             }
         }
 
+        // One digit per Recoil team, "1" = Faction I and "2" = Faction II (v3 modoption fraksi_<team>).
+        internal static string FactionOptions(string factions, int players)
+        {
+            var text = new StringBuilder();
+            for (int team = 0; team < players; team++)
+            {
+                char faction = factions != null && team < factions.Length ? factions[team] : '2';
+                text.Append("fraksi_").Append(team).Append('=').Append(faction == '1' ? '1' : '2').Append(';');
+            }
+            return text.ToString();
+        }
+
         // Standalone build: no Python. Write this match's start script and bridge config into a session folder
         // under the user's local app data (the install folder may be read-only) and run the packaged engine.
-        private void StartRelease(string mapKey, bool spectator, int players)
+        private void StartRelease(string mapKey, bool spectator, int players, string factions)
         {
             string release = ReleaseFolder;
             engineExecutable = Path.Combine(release, "spring-headless.exe");
@@ -111,7 +125,6 @@ namespace Rts.Ui
             start = start.Replace("skenario=", session);
             if (players == 4)
             {
-                start = start.Replace("fraksi_1=2;", "fraksi_1=2;fraksi_2=2;fraksi_3=2;");
                 start = start.Replace("[MODOPTIONS]", string.Join("\n    ",
                     "[TEAM2]{TeamLeader=0;AllyTeam=0;RgbColor=0.10 0.80 0.72;}",
                     "[TEAM3]{TeamLeader=0;AllyTeam=1;RgbColor=1 0.56 0.14;}",
@@ -119,6 +132,7 @@ namespace Rts.Ui
                     "[AI3]{Name=Opponent 2;ShortName=NullAI;Version=0.1;Team=3;Host=0;}",
                     "[MODOPTIONS]"));
             }
+            start = start.Replace("fraksi_0=2;fraksi_1=2;", FactionOptions(factions, players));
             if (spectator)
             {
                 start = start.Replace("Spectator=0;", "Spectator=1;");

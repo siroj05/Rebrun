@@ -235,6 +235,14 @@ namespace Rts.Ui
             }
             return material;
         }
+        // Minimap click: move the view to a point and keep the zoom.
+        internal void PanTo(Vector3 location)
+        {
+            cameraTarget = location;
+            focusHeightSet = false;
+            UpdateCamera();
+        }
+
         internal void Focus(Vector3 location)
         {
             cameraTarget = location;

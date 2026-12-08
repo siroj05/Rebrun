@@ -10,6 +10,9 @@ local unityMotion, latestFire = true, 0
 local latestCombat = 0
 local driveParts = {}
 local rigs = VFS.Include("gamedata/rig_fraksi2.lua")
+local rigsF1 = VFS.Include("gamedata/rig_fraksi1.lua")
+local hudData = VFS.Include("LuaUI/experimental_hud.lua")
+local hudSelection = {}
 local deposits = {}
 local previousPieces = {}
 local previousCycle = {}
@@ -21,8 +24,8 @@ local function send(line)
 end
 
 local function driveRig(id, def)
-    if def.speed <= 0 or def.customParams.fraksi ~= "2" then return end
-    local rig = rigs[def.name]
+    if def.speed <= 0 then return end
+    local rig = rigs[def.name] or rigsF1[def.name]
     if not rig then
         local path = "gamedata/" .. def.name .. "-rig.lua"
         if VFS.FileExists(path) then rig = VFS.Include(path) end
@@ -31,7 +34,7 @@ local function driveRig(id, def)
     local parts = {}
     for _, side in ipairs({"kiri", "kanan"}) do
         local track = rig.track and rig.track[side]
-        if track then
+        if track and rig.roda and rig.roda[side] then
             local wheels = {}
             for _, wheel in ipairs(rig.roda[side]) do
                 wheels[#wheels+1] = wheel[1] .. "," .. wheel[2]
@@ -59,7 +62,7 @@ local function driveRig(id, def)
                 parts[name] = true
             end
         end
-        if def.name == "robot_anti_swarm_f2" then
+        if def.name == "robot_anti_swarm_f2" or def.name == "robot_anti_swarm" then
             for _, side in ipairs({"kiri", "kanan"}) do
                 for _, part in ipairs({"paha", "betis", "telapak"}) do
                     local name = part .. "_" .. side
@@ -110,10 +113,11 @@ local function catalog()
             table.concat(options, ","), range, minimum, def.sightDistance or 0, def.radarDistance or 0,
             def.iconType or "default"}, "|"))
         driveRig(id, def)
+        send(hudData.Card(def))
         for _, option in ipairs(options) do add(option) end
     end
     for id, def in pairs(UnitDefs) do
-        if def.name == "inti_komando_f2" or def.customParams.fraksi == "2" then add(id) end
+        if def.name == "inti_komando_f2" or def.name == "inti_komando" or def.customParams.fraksi == "2" then add(id) end
         if def.name == "ekstraktor_besi" then ironDef = id end
     end
 end
@@ -122,24 +126,29 @@ local function owned(id)
     return sp.ValidUnitID(id) and not sp.GetUnitIsDead(id) and sp.GetUnitTeam(id) == team
 end
 
-local function ironSite(px, pz)
-    local nearest, distance = nil, 32^2
+-- Iron Extractor snap: the nearest free deposit within SNAP_IRON elmos of the cursor (12 m). An occupied deposit
+-- in reach is returned second so the silhouette can show it red.
+local SNAP_IRON = 96
+local function ironSite(px, pz, quiet)
+    local free, freeDistance, taken, takenDistance = nil, SNAP_IRON^2, nil, SNAP_IRON^2
     for _, site in ipairs(deposits) do
         local dx, dz = site[1] - px, site[3] - pz
         local candidate = dx * dx + dz * dz
-        if candidate <= distance then nearest, distance = site, candidate end
-    end
-    if not nearest then
-        send("NOTICE|Place the Iron Extractor on an iron deposit.")
-        return
-    end
-    for _, unit in ipairs(sp.GetUnitsInCylinder(nearest[1], nearest[3], 8)) do
-        if sp.GetUnitDefID(unit) == ironDef and not sp.GetUnitIsDead(unit) then
-            send("NOTICE|This iron deposit is occupied.")
-            return
+        local occupied = false
+        for _, unit in ipairs(sp.GetUnitsInCylinder(site[1], site[3], 8)) do
+            if sp.GetUnitDefID(unit) == ironDef and not sp.GetUnitIsDead(unit) then occupied = true end
+        end
+        if occupied then
+            if candidate <= takenDistance then taken, takenDistance = site, candidate end
+        elseif candidate <= freeDistance then
+            free, freeDistance = site, candidate
         end
     end
-    return nearest
+    if free then return free end
+    if not quiet then
+        send(taken and "NOTICE|This iron deposit is occupied." or "NOTICE|Place the Iron Extractor on an iron deposit.")
+    end
+    return nil, taken
 end
 
 local function apply(line)
@@ -234,6 +243,79 @@ local function apply(line)
                 return
             end
         end
+    end
+    -- Placement silhouette: where the building would go (Recoil's snap, iron deposits for the extractor) and
+    -- whether it can be built there. GHOST defId x z -> GHOST|defId|x|y|z|ok
+    if verb == "GHOST" then
+        local option, gx, gz = rest:match("^(%d+) ([%d.]+) ([%d.]+)$")
+        option, gx, gz = tonumber(option), tonumber(gx), tonumber(gz)
+        if not option or not UnitDefs[option] then return end
+        local bx, by, bz, ok
+        if option == ironDef then
+            local site, taken = ironSite(gx, gz, true)
+            site = site or taken
+            if site then bx, by, bz, ok = site[1], site[2], site[3], taken == nil
+            else bx, by, bz, ok = gx, sp.GetGroundHeight(gx, gz), gz, false end
+        else
+            bx, by, bz = sp.Pos2BuildPos(option, gx, sp.GetGroundHeight(gx, gz), gz, 0)
+            ok = gz <= config.playableZ and sp.TestBuildOrder(option, bx, by, bz, 0) > 0
+        end
+        send(string.format("GHOST|%d|%.1f|%.1f|%.1f|%d", option, bx, by, bz, ok and 1 or 0))
+        return
+    end
+    if verb == "SELECT" then
+        hudSelection = {}
+        for id in rest:gmatch("%d+") do hudSelection[#hudSelection + 1] = tonumber(id) end
+        return
+    end
+    -- HUD command grid: instant orders and states (ORDER cmd param|-1 ids), a ground point (ORDERPOS cmd x z ids)
+    -- or a unit (ORDERUNIT cmd target ids). The command must be one of the v3 grid's commands.
+    local allowed = {}
+    for _, item in ipairs(hudData.order) do allowed[item[1]] = true end
+    local function ownedList(raw)
+        local list = {}
+        for id in raw:gmatch("%d+") do
+            id = tonumber(id)
+            if owned(id) then list[#list + 1] = id end
+        end
+        return list
+    end
+    if verb == "ORDER" then
+        local cmd, param, raw = rest:match("^(%d+) (%-?%d+) ([%d,]+)$")
+        cmd, param = tonumber(cmd), tonumber(param)
+        if not cmd or not allowed[cmd] then return end
+        sp.GiveOrderToUnitArray(ownedList(raw), cmd, param >= 0 and {param} or {}, 0)
+        return
+    end
+    if verb == "ORDERPOS" then
+        local cmd, ox, oz, raw = rest:match("^(%d+) ([%d.]+) ([%d.]+) ([%d,]+)$")
+        cmd, ox, oz = tonumber(cmd), tonumber(ox), tonumber(oz)
+        if not cmd or not allowed[cmd] or ox > Game.mapSizeX or oz > config.playableZ then return end
+        sp.GiveOrderToUnitArray(ownedList(raw), cmd, {ox, sp.GetGroundHeight(ox, oz), oz}, 0)
+        return
+    end
+    if verb == "ORDERUNIT" then
+        local cmd, target, raw = rest:match("^(%d+) (%d+) ([%d,]+)$")
+        cmd, target = tonumber(cmd), tonumber(target)
+        if not cmd or not allowed[cmd] or not sp.ValidUnitID(target) then return end
+        sp.GiveOrderToUnitArray(ownedList(raw), cmd, {target}, 0)
+        return
+    end
+    -- Factory queue from the HUD grid: QUEUE factory defId count (negative count removes, like a right click).
+    if verb == "QUEUE" then
+        local factory, option, count = rest:match("^(%d+) (%d+) (%-?%d+)$")
+        factory, option, count = tonumber(factory), tonumber(option), tonumber(count)
+        if not factory or not owned(factory) then return end
+        local def = UnitDefs[sp.GetUnitDefID(factory)]
+        for _, buildable in ipairs(def.buildOptions or {}) do
+            if buildable == option then
+                for _ = 1, math.min(20, math.abs(count)) do
+                    sp.GiveOrderToUnit(factory, -option, {}, count < 0 and {"right"} or 0)
+                end
+                return
+            end
+        end
+        return
     end
     if verb == "STOP" or verb == "TOGGLE" then
         for id in rest:gmatch("%d+") do
@@ -389,6 +471,23 @@ local function snapshot(frame)
     if not config.spectator and frame >= nextFog then
         nextFog = frame + 15
         sendFog()
+    end
+    if frame % 3 == 0 and not config.spectator then
+        send(hudData.Line(team, hudSelection, frame))
+        -- Queued buildings of the player's builders: drawn as silhouettes until construction starts.
+        local sites = {}
+        for _, unit in ipairs(sp.GetTeamUnits(team)) do
+            local def = UnitDefs[sp.GetUnitDefID(unit)]
+            if def and def.speed > 0 and def.buildOptions and #def.buildOptions > 0 then
+                for _, command in ipairs(sp.GetUnitCommands(unit, 24) or {}) do
+                    local p = command.params
+                    if command.id < 0 and p and #p >= 3 then
+                        sites[#sites + 1] = string.format("%d~%.1f~%.1f~%.1f", -command.id, p[1], p[2], p[3])
+                    end
+                end
+            end
+        end
+        send("SITES|" .. table.concat(sites, ";"))
     end
     send("END")
 end

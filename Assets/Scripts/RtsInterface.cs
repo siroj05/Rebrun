@@ -36,6 +36,7 @@ namespace Rts.Ui
         private bool inPreview, settingsOpen;
         private GalanganPathTest pathTest;
         private Faction2Match factionMatch;
+        private MatchHud matchHud;
         // Bumped on every start/end so a deferred match start from an abandoned loading page is dropped.
         private int matchTicket;
         private bool IsPathTest => CurrentMap.key is "galangan" or "wadi" or "pasir";
@@ -215,6 +216,8 @@ namespace Rts.Ui
                 pathTest?.ArmAttackMove();
                 if (factionMatch?.Spectator == false) factionMatch.ArmFight();
             }
+            else if (keyboard.aKey.wasPressedThisFrame && pause == null && factionMatch?.Spectator == false)
+                factionMatch.Command(Faction2Match.CmdAttack, false);
         }
 
         private Map CurrentMap => maps[mapIndex];
@@ -329,8 +332,8 @@ namespace Rts.Ui
             {
                 // Maps made in the map editor play like Puncak Hijau: 2v2 when they have four starts.
                 if (CurrentMap.starts.Length >= 4)
-                    Button(right, "FACTION II 2 VS 2   →", () => ShowFactionMatch(false, players: 4), "deploy heading");
-                Button(right, "FACTION II 1 VS 1   →", () => ShowFactionMatch(false),
+                    Button(right, "SKIRMISH 2 VS 2   →", () => ShowFactionMatch(false, players: 4), "deploy heading");
+                Button(right, "SKIRMISH 1 VS 1   →", () => ShowFactionMatch(false),
                     CurrentMap.starts.Length >= 4 ? "heading galangan-mode" : "deploy heading");
                 if (CurrentMap.starts.Length >= 4)
                     Button(right, "WATCH AI 2 VS 2   →", () => ShowFactionMatch(false, spectator: true, players: 4), "heading galangan-mode");
@@ -341,7 +344,7 @@ namespace Rts.Ui
                 Button(right, IsPathTest ? "OPEN PATH TEST   →" : "START MATCH   →", ShowHud, "deploy heading");
                 if (CurrentMap.key == "galangan")
                 {
-                    Button(right, "FACTION II SKIRMISH   →", () => ShowFactionMatch(false), "heading galangan-mode");
+                    Button(right, "SKIRMISH   →", () => ShowFactionMatch(false), "heading galangan-mode");
                     Button(right, "FACTION II PRODUCTION TEST   →", () => ShowFactionMatch(true), "heading galangan-mode");
                     Button(right, "LIGHT TANK FIRE TEST   →", () => ShowFactionMatch(false, true), "heading galangan-mode");
                     Button(right, "WATCH AI VS AI   →", () => ShowFactionMatch(false, spectator: true), "heading galangan-mode");
@@ -525,14 +528,15 @@ namespace Rts.Ui
             string mapKey = forceGalangan ? "galangan" : CurrentMap.key;
             string mapTitle = forceGalangan ? "Galangan Runtuh" : CurrentMap.title;
             string mode = spectator ? "AI VS AI · SPECTATOR" : fireTest ? "LIGHT TANK FIRE TEST"
-                : productionTest ? "PRODUCTION TEST" : "FACTION II · RECOIL DEATHMATCH";
+                : productionTest ? "PRODUCTION TEST" : "RECOIL DEATHMATCH";
             ShowLoading(mapKey, mapTitle, mode);
             int ticket = ++matchTicket;
             // Building the map blocks the main thread: let the loading screen draw first.
             root.schedule.Execute(() =>
             {
                 if (ticket == matchTicket)
-                    StartFactionMatch(productionTest, fireTest, spectator, forceGalangan ? 2 : players, mapKey, mapTitle);
+                    StartFactionMatch(productionTest, fireTest, spectator, forceGalangan ? 2 : players, mapKey, mapTitle,
+                        productionTest || fireTest ? null : SlotFactions(forceGalangan ? 2 : players));
             }).ExecuteLater(80);
         }
 
@@ -544,6 +548,7 @@ namespace Rts.Ui
             ShowFactionMatch(false);
         }
         internal Faction2Match TestMatch => factionMatch;
+        internal string TestHudLayout() => matchHud?.TestLayout() ?? "no hud";
         internal void TestPage(string page)
         {
             if (page == "settings") ShowMainSettings();
@@ -616,14 +621,37 @@ namespace Rts.Ui
             }).Every(50).Until(() => done || screen.panel == null);
         }
 
+        // Recoil teams alternate sides (0 and 2 west, 1 and 3 east); the menu lists one side's slots, then the other's.
+        // One digit per team: "1" = Faction I, "2" = Faction II.
+        private string SlotFactions(int players)
+        {
+            int half = Mathf.Max(1, CurrentMap.starts.Length / 2);
+            var digits = new char[players];
+            for (int team = 0; team < players; team++)
+            {
+                int side = team % 2, slot = side * half + team / 2;
+                digits[team] = Choice(slot, "faction", side == 0 ? 0 : 1, Factions.Count) == 0 ? '1' : '2';
+            }
+            return new string(digits);
+        }
+
         private void StartFactionMatch(bool productionTest, bool fireTest, bool spectator, int players, string mapKey,
-            string mapTitle)
+            string mapTitle, string factions = null)
         {
             var match = factionMatch = Faction2Match.Create(productionTest, fireTest: fireTest, spectator: spectator,
-                mapKey: mapKey, mapTitle: mapTitle, players: players);
+                mapKey: mapKey, mapTitle: mapTitle, players: players, factions: factions);
             match.HoldCamera(true);
             var hud = Element(root, "screen");
             hud.pickingMode = PickingMode.Position;
+            if (!spectator && !productionTest && !fireTest)
+            {
+                // Skirmish: the final v3 HUD (MatchHud). Restart keeps the same map, players and factions.
+                matchHud = new MatchHud(hud, match, Resources.Load<Texture2D>(Assets + "Maps/" + mapKey),
+                    () => ShowFactionMatch(false, players: players), ShowMenu);
+                AddWorldInput(hud, match);
+                return;
+            }
+            matchHud = null;
             var map = Element(hud, "hud-map framed");
             map.pickingMode = PickingMode.Position;
             Text(map, mapTitle.ToUpperInvariant(), "heading");
@@ -638,13 +666,13 @@ namespace Rts.Ui
             var controls = Element(hud, "path-test-panel framed");
             controls.pickingMode = PickingMode.Position;
             Text(controls, spectator ? "AI VS AI · SPECTATOR" : fireTest ? "FACTION II · LIGHT TANK FIRE TEST" : productionTest ? "FACTION II · PRODUCTION TEST"
-                : "FACTION II · RECOIL DEATHMATCH", "heading");
+                    : "RECOIL DEATHMATCH", "heading");
             if (productionTest) Text(controls, "Starting stock only for iron · No AI orders", "muted");
             if (fireTest) Text(controls, "10 Light Tanks drive and fire at passive targets · No AI orders", "muted");
             var status = Text(controls, "", "path-test-status");
             if (spectator)
             {
-                Text(controls, "Expert vs Expert · Faction II", "muted");
+                Text(controls, "Expert vs Expert", "muted");
                 var speed = Element(controls, "row path-test-controls");
                 Button(speed, "1×", () => match.SetSpectatorSpeed(1));
                 Button(speed, "4×", () => match.SetSpectatorSpeed(4));
@@ -693,6 +721,12 @@ namespace Rts.Ui
                 motionMode.text = match.MotionModeText;
             }).Every(75);
 
+            AddWorldInput(hud, match);
+        }
+
+        // Left drag selects, left click selects or gives the armed order, right click orders (world under the HUD).
+        private void AddWorldInput(VisualElement hud, Faction2Match match)
+        {
             // Selection box in the style of the Galangan path test, drawn in panel space.
             var selectionBox = SelectionBox(hud);
             Vector2? drag = null;
@@ -744,7 +778,7 @@ namespace Rts.Ui
                 else if (evt.button == 1 && evt.target == hud) match.Click(point, true, shift);
             });
             hud.RegisterCallback<PointerCaptureOutEvent>(_ => EndDrag());
-        }
+                }
 
         // Green drag-select rectangle shared by the path test and the Faction II match.
         private static VisualElement SelectionBox(VisualElement hud)

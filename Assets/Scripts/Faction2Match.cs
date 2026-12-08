@@ -13,12 +13,17 @@ namespace Rts.Ui
     internal sealed class Faction2Match : MonoBehaviour
     {
         private const string LightTank = "tank_ringan_f2";
-        private const string DefenseTower = "menara_pertahanan_f2";
+        private static readonly HashSet<string> DefenseTowers = new() { "menara_pertahanan", "menara_pertahanan_f2" };
+        // Both factions. Faction I's engineer is a robot; Faction II's is a tank.
+        private static readonly HashSet<string> Engineers = new() { "robot_insinyur", "tank_insinyur_f2" };
         private static readonly HashSet<string> MobileUnits = new()
         {
             "tank_insinyur_f2", "pengintai_f2", LightTank, "medium_tank_f2", "heavy_tank_f2",
             "medium_tank_destroyer_f2", "riot_tank_f2", "artileri_ringan_f2", "medium_artileri_f2",
-            "robot_infanteri_f2", "robot_roket_f2", "robot_anti_swarm_f2"
+            "robot_infanteri_f2", "robot_roket_f2", "robot_anti_swarm_f2",
+            "robot_insinyur", "pengintai", "tank_ringan", "medium_tank", "heavy_tank",
+            "medium_tank_destroyer", "riot_tank", "artileri_ringan", "medium_artileri",
+            "robot_infanteri", "robot_roket", "robot_anti_swarm", "robot_skirmisher"
         };
 
         // Archived pre-configuration Light Tank captures are still replayable in the Editor.
@@ -122,6 +127,8 @@ namespace Rts.Ui
         private float groundBias = float.NaN;
         private bool consecutiveSnapshot;
         private bool focusedBase, fight;
+        // HUD command waiting for a click on the map (Move, Attack, Patrol, Guard, Repair, Reclaim); Spring CMD ids.
+        private int armedCommand;
         private bool unityMotion = true;
         private string notice = "";
         private string bank = "";
@@ -134,7 +141,7 @@ namespace Rts.Ui
         // Set by the HUD: the pointer is over the map, not over a panel.
         internal bool PointerOverWorld { get; set; }
         // Attack move or building placement waits for a left click: no selection box then.
-        internal bool Armed => fight || building != 0;
+        internal bool Armed => fight || building != 0 || armedCommand != 0;
 
         // Same defaults as the skirmish menu: you blue, opponent red, ally teal, second opponent orange.
         private static readonly Color[] TeamColors =
@@ -143,6 +150,7 @@ namespace Rts.Ui
         internal bool HasImpact => lastImpact.HasValue;
         internal string MotionModeText => unityMotion ? "Unit motion: Unity" : "Unit motion: Recoil";
         internal string ResourcesText => bank;
+        internal string Notice => notice;
         // Loading screen: everything is in once Recoil is connected, units have arrived and their models had a
         // moment to settle (first instantiation hitches), or the session failed.
         internal bool Loaded => live != null && live.Ready && firstUnitsAt >= 0f && Time.unscaledTime - firstUnitsAt > .6f;
@@ -177,9 +185,10 @@ namespace Rts.Ui
             : Enumerable.Empty<Definition>();
 
         internal static Faction2Match Create(bool productionTest, bool connect = true, bool fireTest = false,
-            bool spectator = false, string mapKey = "galangan", string mapTitle = "Galangan Runtuh", int players = 2)
+            bool spectator = false, string mapKey = "galangan", string mapTitle = "Galangan Runtuh", int players = 2,
+            string factions = null)
         {
-            var world = GalanganPathTest.Create(mapKey, mapTitle + " | Faction II", terrainOnly: true,
+            var world = GalanganPathTest.Create(mapKey, mapTitle, terrainOnly: true,
                 hideIron: true);
             var match = world.gameObject.AddComponent<Faction2Match>();
             match.terrain = world;
@@ -217,7 +226,7 @@ namespace Rts.Ui
             {
                 string project = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
                 match.live = new RecoilMoveSession(project, mapKey, false, faction2: true, productionTest: productionTest,
-                    fireTest: fireTest, spectator: spectator, players: players);
+                    fireTest: fireTest, spectator: spectator, players: players, factions: factions);
                 match.live.Message += match.Receive;
             }
             return match;
@@ -244,8 +253,9 @@ namespace Rts.Ui
         internal void ToggleMotionMode() => live.Send(unityMotion ? "POSEMODE RECOIL" : "POSEMODE UNITY");
         internal bool Cancel()
         {
-            bool active = fight || building != 0;
+            bool active = fight || building != 0 || armedCommand != 0;
             fight = false;
+            armedCommand = 0;
             building = 0;
             return active;
         }
@@ -282,6 +292,437 @@ namespace Rts.Ui
             foreach (var unit in units.Values)
                 if (unit.Team == 0 && unit.Definition.Speed > 0) into.Add((unit.Id, unit.Model.position));
         }
+        // ---------------------------------------------------------------- v3 HUD (MatchHud draws it)
+
+        internal const int CmdStop = 0, CmdWait = 5, CmdMove = 10, CmdPatrol = 15, CmdFight = 16, CmdAttack = 20,
+            CmdGuard = 25, CmdRepair = 40, CmdFireState = 45, CmdMoveState = 50, CmdOnOff = 85, CmdReclaim = 90,
+            CmdRepeat = 115;
+
+        internal sealed class Card
+        {
+            internal string Role, Range, Short, Title, Subtitle, TypeIcon;
+            internal (string Label, string Value)[] Rows;
+        }
+
+        internal sealed class HudCommand
+        {
+            internal int Id, State, States;
+            internal bool Disabled;
+        }
+
+        internal sealed class HudState
+        {
+            internal int Frame;
+            internal float IronStock, IronIn, IronOut, IronNeed, EnergyStock, EnergyIn, EnergyOut, EnergyNeed;
+            internal int[] Left = new int[2], Start = { 1, 1 };
+            internal int Winner = -1;
+            internal readonly List<HudCommand> Commands = new();
+            internal bool Factory;
+            internal readonly List<(int Def, bool Disabled)> Builds = new();
+            internal readonly Dictionary<int, int> Queue = new();
+            internal int ActivityDef = -1;
+            internal float ActivityProgress;
+            internal bool ActivityOwn;
+            internal Vector3? Rally;
+
+            internal static HudState Parse(string[] p)
+            {
+                var h = new HudState { Frame = int.Parse(p[1]) };
+                h.IronStock = F(p[2]); h.IronIn = F(p[3]); h.IronOut = F(p[4]); h.IronNeed = F(p[5]);
+                h.EnergyStock = F(p[6]); h.EnergyIn = F(p[7]); h.EnergyOut = F(p[8]); h.EnergyNeed = F(p[9]);
+                h.Left[0] = (int)F(p[10]); h.Start[0] = (int)F(p[11]); h.Left[1] = (int)F(p[12]); h.Start[1] = (int)F(p[13]);
+                h.Winner = (int)F(p[14]);
+                foreach (var entry in Items(p[15]))
+                    h.Commands.Add(new HudCommand { Id = int.Parse(entry[0]), State = int.Parse(entry[1]),
+                        States = int.Parse(entry[2]), Disabled = entry[3] == "1" });
+                h.Factory = p[16] == "1";
+                foreach (var entry in Items(p[17])) h.Builds.Add((int.Parse(entry[0]), entry[1] == "1"));
+                foreach (var entry in Items(p[18])) h.Queue[int.Parse(entry[0])] = int.Parse(entry[1]);
+                if (p[19].Length > 0)
+                {
+                    var a = p[19].Split('~');
+                    h.ActivityDef = int.Parse(a[0]); h.ActivityProgress = F(a[1]); h.ActivityOwn = a[2] == "1";
+                }
+                if (p.Length > 20 && p[20].Length > 0)
+                {
+                    var r = p[20].Split('~');
+                    h.Rally = new Vector3(F(r[0]), F(r[1]), F(r[2]));
+                }
+                return h;
+            }
+
+            private static IEnumerable<string[]> Items(string field) =>
+                field.Length == 0 ? Enumerable.Empty<string[]>() : field.Split(';').Select(item => item.Split('~'));
+        }
+
+        private readonly Dictionary<int, Card> cards = new();
+        internal HudState Hud { get; private set; }
+        // int.MinValue = nothing armed (0 is CMD.STOP).
+        internal int ArmedCommand => fight ? CmdFight : building != 0 ? -building : armedCommand != 0 ? armedCommand : int.MinValue;
+        internal Card CardFor(int defId) => cards.TryGetValue(defId, out var card) ? card : null;
+        internal string DefinitionName(int defId) => definitions.TryGetValue(defId, out var def) ? def.Name : "";
+        internal string DefinitionKey(int defId) => definitions.TryGetValue(defId, out var def) ? def.Key : "";
+        internal (int Iron, int Energy) DefinitionCost(int defId) =>
+            definitions.TryGetValue(defId, out var def) ? (def.Iron, def.Energy) : (0, 0);
+        internal Color TeamColor(int team) => TeamColors[team % TeamColors.Length];
+        internal IReadOnlyCollection<int> Selection => selection;
+        internal float MapWidth => terrain.HalfWidth * 2f;
+        internal float MapDepth => terrain.HalfDepth * 2f;
+        internal float Seconds => frame / 30f;
+
+        private void ReceiveCard(string[] p)
+        {
+            cards[int.Parse(p[1])] = new Card
+            {
+                Role = p[2], Range = p[3], Short = p[4], Title = p[5], Subtitle = p[6], TypeIcon = p[7],
+                Rows = p[8].Length == 0 ? Array.Empty<(string, string)>()
+                    : p[8].Split(';').Select(row => row.Split('~')).Select(row => (row[0], row.Length > 1 ? row[1] : "")).ToArray()
+            };
+        }
+
+        // Selection summary for the v3 selection card: (def, count) per type, total HP and max HP.
+        internal (int Def, int Count)[] SelectionTypes(out float hp, out float maxHp)
+        {
+            float h = 0f, m = 0f;
+            var types = new SortedDictionary<int, int>();
+            foreach (int id in selection)
+            {
+                if (!units.TryGetValue(id, out var unit)) continue;
+                h += unit.Hp; m += unit.MaxHp;
+                types[unit.Definition.Id] = types.TryGetValue(unit.Definition.Id, out int n) ? n + 1 : 1;
+            }
+            hp = h; maxHp = m;
+            return types.Select(entry => (entry.Key, entry.Value)).ToArray();
+        }
+
+        internal void SelectType(int defId)
+        {
+            selection.RemoveWhere(id => !units.TryGetValue(id, out var unit) || unit.Definition.Id != defId);
+            RefreshSelection();
+        }
+
+        // A grid button: instant orders and states go straight to Recoil, the rest wait for a map click.
+        internal void Command(int cmd, bool right)
+        {
+            if (selection.Count == 0) return;
+            string ids = string.Join(",", selection);
+            var item = Hud?.Commands.FirstOrDefault(c => c.Id == cmd);
+            switch (cmd)
+            {
+                case CmdStop:
+                case CmdWait:
+                    live.Send($"ORDER {cmd} -1 {ids}");
+                    return;
+                case CmdOnOff:
+                case CmdFireState:
+                case CmdMoveState:
+                case CmdRepeat:
+                    if (item == null || item.States == 0) return;
+                    int next = ((item.State - 1) + (right ? item.States - 1 : 1)) % item.States;
+                    live.Send($"ORDER {cmd} {next} {ids}");
+                    return;
+                case CmdFight:
+                    Cancel();
+                    fight = true;
+                    return;
+                default:
+                    Cancel();
+                    armedCommand = cmd;
+                    return;
+            }
+        }
+
+        // Build grid: a factory queues (right click removes; shift 5, ctrl 20 like Recoil), a builder places.
+        internal void BuildOption(int defId, bool right, int count)
+        {
+            if (Hud != null && Hud.Factory && selection.Count == 1)
+            {
+                live.Send($"QUEUE {selection.First()} {defId} {(right ? -count : count)}");
+                return;
+            }
+            if (right) return;
+            var worker = selection.Select(id => units[id]).FirstOrDefault(unit => unit.Definition.Speed > 0
+                && unit.Definition.Options.Contains(defId));
+            if (worker == null) return;
+            Cancel();
+            notice = "";
+            builder = worker.Id;
+            building = defId;
+        }
+
+        private void ClickArmed(Vector2 screen)
+        {
+            int cmd = armedCommand;
+            armedCommand = 0;
+            if (selection.Count == 0 || !terrain.GroundPoint(screen, out var point)) return;
+            float x = (point.x + terrain.HalfWidth) * 8f, z = (point.z + terrain.HalfDepth) * 8f;
+            string ids = string.Join(",", selection);
+            string ground = FormattableString.Invariant($"{x:0.000} {z:0.000}");
+            switch (cmd)
+            {
+                case CmdMove:
+                    live.Send($"MOVE {ground} {ids}");
+                    feedback.Show(point, false);
+                    break;
+                case CmdPatrol:
+                    live.Send($"ORDERPOS {cmd} {ground} {ids}");
+                    feedback.Show(point, false);
+                    break;
+                case CmdAttack:
+                    var enemy = HitUnit(screen, own: false);
+                    live.Send(enemy != null ? $"TARGET {enemy.Id} {ids}" : $"ORDERPOS {cmd} {ground} {ids}");
+                    feedback.Show(enemy != null ? enemy.Model.position : point, true);
+                    break;
+                case CmdGuard:
+                case CmdRepair:
+                    var friend = HitUnit(screen, own: true);
+                    if (friend != null && !selection.Contains(friend.Id))
+                        live.Send(cmd == CmdRepair ? $"REPAIR {friend.Id} {ids}" : $"ORDERUNIT {cmd} {friend.Id} {ids}");
+                    break;
+                case CmdReclaim:
+                    foreach (var entry in wrecks)
+                    {
+                        if ((entry.Value.model.transform.position - point).sqrMagnitude > 5f) continue;
+                        live.Send($"RECLAIM {entry.Key} {ids}");
+                        break;
+                    }
+                    break;
+            }
+        }
+
+        // Minimap: map-space (0..1) positions and team of every visible unit, own selection flagged.
+        internal void MinimapUnits(List<(Vector2 Point, int Team, bool Selected)> into)
+        {
+            into.Clear();
+            float w = terrain.HalfWidth * 2f, d = terrain.HalfDepth * 2f;
+            foreach (var unit in units.Values)
+            {
+                if (!unit.Visible) continue;
+                var q = unit.Model.position;
+                into.Add((new Vector2((q.x + terrain.HalfWidth) / w, (q.z + terrain.HalfDepth) / d), unit.Team,
+                    selection.Contains(unit.Id)));
+            }
+        }
+
+        // Ground footprint of the camera as map-space corners (bottom-left, bottom-right, top-right, top-left).
+        internal bool CameraFootprint(Vector2[] corners)
+        {
+            float w = terrain.HalfWidth * 2f, d = terrain.HalfDepth * 2f;
+            var screen = new[] { new Vector2(0, 0), new Vector2(Screen.width, 0), new Vector2(Screen.width, Screen.height),
+                new Vector2(0, Screen.height) };
+            for (int i = 0; i < 4; i++)
+            {
+                if (!terrain.GroundPoint(screen[i], out var q))
+                {
+                    // Sky corner: a far point along the ray at ground height.
+                    var ray = terrain.View.ScreenPointToRay(screen[i]);
+                    q = ray.origin + ray.direction * 4000f;
+                }
+                corners[i] = new Vector2((q.x + terrain.HalfWidth) / w, (q.z + terrain.HalfDepth) / d);
+            }
+            return true;
+        }
+
+        internal void MinimapFocus(Vector2 mapPoint)
+        {
+            float w = terrain.HalfWidth * 2f, d = terrain.HalfDepth * 2f;
+            var q = new Vector3(mapPoint.x * w - terrain.HalfWidth, 0f, mapPoint.y * d - terrain.HalfDepth);
+            q.y = terrain.SurfaceHeight(q);
+            terrain.PanTo(q);
+        }
+
+        internal void MinimapOrder(Vector2 mapPoint)
+        {
+            if (selection.Count == 0) return;
+            float x = mapPoint.x * terrain.HalfWidth * 2f * 8f, z = mapPoint.y * terrain.HalfDepth * 2f * 8f;
+            live.Send(FormattableString.Invariant($"MOVE {x:0.000} {z:0.000} {string.Join(",", selection)}"));
+        }
+
+        // ---------------------------------------------------------------- placement silhouettes and rally flag
+
+        private static readonly Color GhostValid = new(.30f, 1f, .80f, 1f), GhostBlocked = new(1f, .22f, .16f, 1f),
+            GhostQueued = new(.30f, 1f, .80f, .55f), RallyBlue = new(.24f, .56f, .84f, 1f);
+        private Material ghostMaterial, rallyMaterial;
+        private GameObject placementGhost, rallyFlag;
+        private Transform rallyCloth;
+        private int placementDef;
+        private Vector3 ghostAsked = new(float.NaN, 0, 0);
+        private float ghostAskedAt;
+        private readonly Dictionary<string, GameObject> siteGhosts = new();
+
+        private GameObject Ghost(int defId, Color color)
+        {
+            ghostMaterial ??= new Material(Resources.Load<Shader>("Faction2/PlacementGhost"));
+            var ghost = Instantiate(LoadModel(definitions[defId].Key), transform);
+            ghost.name = "Ghost " + definitions[defId].Key;
+            var block = new MaterialPropertyBlock();
+            block.SetColor("_Color", color);
+            foreach (var renderer in ghost.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                var shared = renderer.sharedMaterials;
+                for (int i = 0; i < shared.Length; i++) shared[i] = ghostMaterial;
+                renderer.sharedMaterials = shared;
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                renderer.SetPropertyBlock(block);
+            }
+            ghost.SetActive(true);
+            return ghost;
+        }
+
+        private static void Tint(GameObject ghost, Color color)
+        {
+            var block = new MaterialPropertyBlock();
+            block.SetColor("_Color", color);
+            foreach (var renderer in ghost.GetComponentsInChildren<MeshRenderer>()) renderer.SetPropertyBlock(block);
+        }
+
+        // Elmo position from Recoil on the Unity terrain.
+        private Vector3 Ground(float x, float z)
+        {
+            var q = new Vector3(x / 8f - terrain.HalfWidth, 0f, z / 8f - terrain.HalfDepth);
+            q.y = terrain.SurfaceHeight(q);
+            return q;
+        }
+
+        // Building chosen: its silhouette follows the cursor, snapped where Recoil would put it, teal or red.
+        private void UpdatePlacement()
+        {
+            var mouse = Mouse.current;
+            bool show = building != 0 && definitions.ContainsKey(building) && (mouse != null || TestPointer != null)
+                && (PointerOverWorld || TestPointer != null) && !Spectator;
+            if (!show)
+            {
+                if (placementGhost != null) placementGhost.SetActive(false);
+                return;
+            }
+            if (placementDef != building || placementGhost == null)
+            {
+                if (placementGhost != null) Destroy(placementGhost);
+                placementDef = building;
+                placementGhost = Ghost(building, GhostValid);
+                ghostAsked = new Vector3(float.NaN, 0, 0);
+                placementGhost.SetActive(false);
+            }
+            if (!terrain.GroundPoint(TestPointer ?? mouse.position.ReadValue(), out var point)) return;
+            if (float.IsNaN(ghostAsked.x) || ((point - ghostAsked).sqrMagnitude > .25f && Time.unscaledTime - ghostAskedAt > .05f))
+            {
+                ghostAsked = point;
+                ghostAskedAt = Time.unscaledTime;
+                float x = (point.x + terrain.HalfWidth) * 8f, z = (point.z + terrain.HalfDepth) * 8f;
+                live.Send(FormattableString.Invariant($"GHOST {building} {x:0.0} {z:0.0}"));
+                if (!placementGhost.activeSelf)
+                {
+                    // Until Recoil answers: Recoil's 16-elmo (2 m) build grid.
+                    var snapped = new Vector3(Mathf.Round(point.x / 2f) * 2f, 0f, Mathf.Round(point.z / 2f) * 2f);
+                    snapped.y = terrain.SurfaceHeight(snapped);
+                    placementGhost.transform.SetPositionAndRotation(snapped, Quaternion.identity);
+                    placementGhost.SetActive(true);
+                }
+            }
+        }
+
+        private void ReceiveGhost(string[] p)
+        {
+            if (placementGhost == null || int.Parse(p[1]) != placementDef || building != placementDef) return;
+            placementGhost.transform.SetPositionAndRotation(Ground(F(p[2]), F(p[4])), Quaternion.identity);
+            Tint(placementGhost, p[5] == "1" ? GhostValid : GhostBlocked);
+            placementGhost.SetActive(PointerOverWorld || TestPointer != null);
+        }
+
+        // Queued buildings: dim silhouettes until construction starts (then the real unit shows the build).
+        private void ReceiveSites(string[] p)
+        {
+            var seen = new HashSet<string>();
+            if (p.Length > 1 && p[1].Length > 0)
+                foreach (var entry in p[1].Split(';'))
+                {
+                    var f = entry.Split('~');
+                    int def = int.Parse(f[0]);
+                    if (!definitions.ContainsKey(def)) continue;
+                    var at = Ground(F(f[1]), F(f[3]));
+                    bool started = units.Values.Any(u => u.Definition.Id == def && (Planar(u.Model.position) - Planar(at)).sqrMagnitude < 2.25f);
+                    if (started) continue;
+                    string key = $"{def}~{f[1]}~{f[3]}";
+                    seen.Add(key);
+                    if (!siteGhosts.ContainsKey(key))
+                    {
+                        var ghost = Ghost(def, GhostQueued);
+                        ghost.transform.SetPositionAndRotation(at, Quaternion.identity);
+                        siteGhosts[key] = ghost;
+                    }
+                }
+            foreach (var key in siteGhosts.Keys.Where(k => !seen.Contains(k)).ToArray())
+            {
+                Destroy(siteGhosts[key]);
+                siteGhosts.Remove(key);
+            }
+        }
+
+        // Factory rally point: a blue flag with a ground ring while the factory is selected.
+        private void UpdateRally()
+        {
+            bool factory = selection.Count == 1 && units.TryGetValue(selection.First(), out var unit) && unit.Definition.Speed == 0;
+            if (!factory || Hud?.Rally is not Vector3 rally)
+            {
+                if (rallyFlag != null) rallyFlag.SetActive(false);
+                return;
+            }
+            if (rallyFlag == null) rallyFlag = RallyFlag();
+            rallyFlag.transform.position = Ground(rally.x, rally.z);
+            // The pennant turns to face the camera (from the RTS view a pennant seen edge-on is a line), with a light flutter.
+            rallyCloth.rotation = Quaternion.Euler(0f, terrain.View.transform.eulerAngles.y + 12f * Mathf.Sin(Time.unscaledTime * 2.3f), 0f);
+            rallyFlag.SetActive(true);
+        }
+
+        private GameObject RallyFlag()
+        {
+            rallyMaterial = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            rallyMaterial.SetColor("_BaseColor", RallyBlue);
+            assets.Add(rallyMaterial);
+            var flag = new GameObject("Rally flag");
+            flag.transform.SetParent(transform, false);
+            var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            Destroy(pole.GetComponent<Collider>());
+            pole.transform.SetParent(flag.transform, false);
+            pole.transform.localPosition = new Vector3(0f, 2.1f, 0f);
+            pole.transform.localScale = new Vector3(.14f, 2.1f, .14f);
+            pole.GetComponent<MeshRenderer>().sharedMaterial = rallyMaterial;
+            // Cloth: a triangle pennant from the top of the pole, both faces.
+            var cloth = new GameObject("Cloth");
+            cloth.transform.SetParent(flag.transform, false);
+            cloth.transform.localPosition = new Vector3(0f, 4.15f, 0f);
+            var mesh = new Mesh { name = "Pennant" };
+            mesh.vertices = new[] { new Vector3(0, 0, 0), new Vector3(0, -1.6f, 0), new Vector3(2.5f, -.8f, 0) };
+            mesh.triangles = new[] { 0, 1, 2, 0, 2, 1 };
+            mesh.RecalculateNormals();
+            assets.Add(mesh);
+            cloth.AddComponent<MeshFilter>().sharedMesh = mesh;
+            cloth.AddComponent<MeshRenderer>().sharedMaterial = rallyMaterial;
+            rallyCloth = cloth.transform;
+            var ring = RingLine("Rally ring", flag.transform, rallyMaterial, 15f / 8f, .25f);
+            ring.widthMultiplier = .22f;
+            return flag;
+        }
+
+        internal Vector2? TestPointer;
+        internal IEnumerable<Vector2> TestDeposits => deposits.Keys;
+        internal Vector3? TestGhostPosition => placementGhost != null && placementGhost.activeSelf ? placementGhost.transform.position : null;
+        internal int TestSiteGhosts => siteGhosts.Count;
+        internal bool TestRallyShown => rallyFlag != null && rallyFlag.activeSelf;
+        internal bool TestGhostShown => placementGhost != null && placementGhost.activeSelf;
+        internal void TestSelect(string key)
+        {
+            selection.Clear();
+            foreach (var unit in units.Values)
+                if (unit.Team == 0 && (key == null || unit.Definition.Key == key)) selection.Add(unit.Id);
+            RefreshSelection();
+        }
+        internal void TestUnits(List<(string Key, int Team, Vector3 Position, bool Visible)> into)
+        {
+            into.Clear();
+            foreach (var unit in units.Values)
+                into.Add((unit.Definition.Key, unit.Team, unit.Model.position, unit.Visible && unit.Model.gameObject.activeInHierarchy));
+        }
         internal void TestMove(Vector3 point, IEnumerable<int> ids) =>
             live.Send(FormattableString.Invariant(
                 $"MOVE {(point.x + terrain.HalfWidth) * 8f:0.000} {(point.z + terrain.HalfDepth) * 8f:0.000} {string.Join(",", ids)}"));
@@ -307,6 +748,11 @@ namespace Rts.Ui
         internal void Click(Vector2 screen, bool right, bool additive)
         {
             if (right && Cancel()) return;
+            if (!right && armedCommand != 0)
+            {
+                ClickArmed(screen);
+                return;
+            }
             if (right || fight || building != 0)
             {
                 if (!terrain.GroundPoint(screen, out var point)) return;
@@ -322,7 +768,7 @@ namespace Rts.Ui
                     string ids = string.Join(",", selection);
                     string context = enemy != null ? $"TARGET {enemy.Id} {ids}" : null;
                     if (right && context == null && selection.Any(id =>
-                        units[id].Definition.Key == "tank_insinyur_f2"))
+                        Engineers.Contains(units[id].Definition.Key)))
                     {
                         var ally = HitUnit(screen, own: true);
                         if (ally != null && ally.Hp < ally.MaxHp && !selection.Contains(ally.Id))
@@ -384,6 +830,7 @@ namespace Rts.Ui
 
         private void RefreshSelection()
         {
+            live?.Send("SELECT " + string.Join(",", selection));
             foreach (var value in units.Values) value.Ring.gameObject.SetActive(selection.Contains(value.Id));
             if (selection.Count == 0) feedback.Clear();
             SelectionChanged?.Invoke();
@@ -563,6 +1010,8 @@ namespace Rts.Ui
                 ? Mathf.Clamp01((Time.unscaledTime - snapshotTime) * TrackedVehicleMotion.SampleRate) : 1f;
             Present(blend, terrain.Suspended ? 0f : Time.unscaledDeltaTime);
             combat.Present(blend);
+            UpdatePlacement();
+            UpdateRally();
         }
 
         internal void Present(float blend, float deltaTime)
@@ -752,6 +1201,10 @@ namespace Rts.Ui
                     }
                     break;
                 case "NOTICE": notice = p[1]; break;
+                case "CARD": ReceiveCard(p); break;
+                case "GHOST": ReceiveGhost(p); break;
+                case "SITES": ReceiveSites(p); break;
+                case "HUD": Hud = HudState.Parse(p); break;
                 case "END":
                     snapshots++;
                     if (firstUnitsAt < 0f && units.Count > 0) firstUnitsAt = Time.unscaledTime;
@@ -941,7 +1394,7 @@ namespace Rts.Ui
                     unit.WalkerMotion.Configure(def.Gait, modelBindings[def.Key], parts, unityMotion);
                 }
                 unit.BuildingCycle = BuildingCycle.Create(def.Key, parts);
-                if (!Spectator && !focusedBase && team == 0 && def.Key == (FireTest ? LightTank : "inti_komando_f2"))
+                if (!Spectator && !focusedBase && team == 0 && (FireTest ? def.Key == LightTank : def.Key is "inti_komando_f2" or "inti_komando"))
                 {
                     terrain.Focus(position);
                     focusedBase = true;
@@ -1057,11 +1510,12 @@ namespace Rts.Ui
         {
             const string wreck = "_bangkai";
             string model = key.EndsWith(wreck, StringComparison.Ordinal) ? key[..^wreck.Length] : key;
-            return model == DefenseTower || MobileUnits.Contains(model) ? -1f : 1f;
+            return DefenseTowers.Contains(model) || MobileUnits.Contains(model) ? -1f : 1f;
         }
 
         private void OnDestroy()
         {
+            if (ghostMaterial != null) Destroy(ghostMaterial);
             Cursor.SetCursor(null, Vector2.zero, CursorMode.Auto);
             fog?.Dispose();
             if (scars != null) Destroy(scars);

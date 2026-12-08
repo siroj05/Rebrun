@@ -197,6 +197,7 @@ namespace Rts.Ui
         {
             var keyboard = Keyboard.current;
             if (keyboard != null && keyboard.gKey.wasPressedThisFrame) SetTuned(!tuned);
+            if (keyboard != null && keyboard.f3Key.wasPressedThisFrame) showInfo = !showInfo;
 
             fpsFrames++;
             fpsTimer += Time.unscaledDeltaTime;
@@ -220,8 +221,12 @@ namespace Rts.Ui
             RenderSettings.fogEndDistance = back + Mathf.Max(scale * Look.HazeEnd, perspective ? 1100f : 0f);
         }
 
+        // Debug line (look, fps, resolution): hidden like the v3 HUD, F3 shows it.
+        private bool showInfo;
+
         private void OnGUI()
         {
+            if (!showInfo) return;
             var style = new GUIStyle(GUI.skin.label) { fontSize = 13 };
             style.normal.textColor = Color.white;
             GUI.Label(new Rect(12, Screen.height - 26, 420, 22),

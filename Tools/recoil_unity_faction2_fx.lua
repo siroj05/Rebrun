@@ -28,9 +28,11 @@ function gadget:Initialize()
         if #combatEvents > 192 then table.remove(combatEvents, 1) end
         combatDirty = true
     end
-    for _, name in ipairs({"pengintai_f2", "tank_ringan_f2", "medium_tank_f2", "heavy_tank_f2",
-            "medium_tank_destroyer_f2", "riot_tank_f2", "artileri_ringan_f2", "medium_artileri_f2"}) do
-        animatedVehicles[UnitDefNames[name].id] = true
+    for _, name in ipairs({"pengintai", "tank_ringan", "medium_tank", "heavy_tank",
+            "medium_tank_destroyer", "riot_tank", "artileri_ringan", "medium_artileri"}) do
+        for _, key in ipairs({name, name .. "_f2"}) do
+            if UnitDefNames[key] then animatedVehicles[UnitDefNames[key].id] = true end
+        end
     end
     for id in pairs(WeaponDefs) do
         Script.SetWatchProjectile(id, true)

@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -69,7 +70,7 @@ namespace Rts.Ui
         {
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("loading" or "mainmenu")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("loading" or "mainmenu" or "hud")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             if (request.stage is "diag") yield return Diagnose();
             if (request.stage is "look" or "visual") yield return Looks();
@@ -85,6 +86,8 @@ namespace Rts.Ui
             if (request.stage is "tracks") yield return TracksRun();
             if (request.stage is "scars") yield return ScarsRun();
             if (request.stage is "release") yield return ReleaseRun();
+            if (request.stage is "faction1") yield return Faction1Run();
+            if (request.stage is "hud" && ui != null) yield return HudRun(ui);
             if (request.stage is "mainmenu" && ui != null)
                 foreach (var page in new[] { "main", "settings", "credits", "skirmish" })
                 {
@@ -431,15 +434,174 @@ namespace Rts.Ui
             yield return new WaitForSecondsRealtime(1f);
         }
 
-        private IEnumerator ScreenShot(string name)
+        // Faction I (team 0) against Faction II (team 1), AI against AI at 8x: which unit kinds appear, are they
+        // drawn, and a close shot of the first of each kind.
+        private IEnumerator Faction1Run()
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, spectator: true, mapKey: "puncakedit", mapTitle: "Green Peak", factions: "12"); }
+            catch (Exception exception) { Note($"FAIL match: {exception.Message}"); yield break; }
+            var world = match.GetComponent<GalanganPathTest>();
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 150 && !match.Loaded && match.LoadError == null) yield return null;
+            Note($"F1 loaded={match.Loaded} error={match.LoadError} after {watch.Elapsed.TotalSeconds:0.0} s");
+            if (!match.Loaded) yield break;
+            match.SetSpectatorSpeed(8);
+            var list = new List<(string Key, int Team, Vector3 Position, bool Visible)>();
+            var seen = new Dictionary<string, int>();
+            for (int step = 1; step <= 9; step++)
+            {
+                yield return new WaitForSecondsRealtime(20f);
+                match.TestUnits(list);
+                foreach (var u in list) seen[u.Key] = seen.TryGetValue(u.Key, out int n) ? Math.Max(n, 0) + 1 : 1;
+                var now = new SortedDictionary<string, int>();
+                foreach (var u in list) now[$"{u.Team}:{u.Key}"] = now.TryGetValue($"{u.Team}:{u.Key}", out int c) ? c + 1 : 1;
+                Note($"F1 t={step * 20} s units {list.Count}: " + string.Join(", ", now.Select(kv => $"{kv.Key} {kv.Value}")));
+            }
+            yield return Capture(world.View, "f1-overview.png");
+            match.SetSpectatorSpeed(1);
+            world.Suspended = true;
+            match.TestUnits(list);
+            var done = new HashSet<string>();
+            foreach (var u in list)
+            {
+                if (u.Team != 0 || !done.Add(u.Key)) continue;
+                Pose(world.View, world.SurfaceHeight, u.Position, u.Key.StartsWith("pabrik") || u.Key.StartsWith("inti") ? 22f : 11f, 45f, 30f);
+                yield return new WaitForSecondsRealtime(.5f);
+                yield return Capture(world.View, $"f1-{u.Key}.png");
+            }
+            Note($"F1 team 0 kinds shot: {string.Join(", ", done)}");
+            match.gameObject.SetActive(false);
+            Destroy(match.gameObject);
+            yield return new WaitForSecondsRealtime(1f);
+        }
+
+        // v3 HUD in a real skirmish started from the menu: screen captures (UI included) for several selections.
+        private IEnumerator HudRun(RtsInterface ui)
+        {
+            ui.TestStartMatch("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 150 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            Note($"HUD loaded={match?.Loaded} error={match?.LoadError} after {watch.Elapsed.TotalSeconds:0.0} s");
+            if (match == null || !match.Loaded) yield break;
+            yield return new WaitForSecondsRealtime(3f);
+            var list = new List<(string Key, int Team, Vector3 Position, bool Visible)>();
+            match.TestUnits(list);
+            Note("HUD own units: " + string.Join(", ", list.Where(u => u.Team == 0).Select(u => u.Key)));
+            foreach (var (shot, key) in new[] { ("none", "-"), ("hq", "inti_komando"), ("engineer", "robot_insinyur"), ("all", null) })
+            {
+                if (key == "-") match.TestSelect("nothing"); else match.TestSelect(key);
+                yield return new WaitForSecondsRealtime(1.2f);
+                Note($"HUD {shot}: {ui.TestHudLayout()}");
+                yield return ScreenShot($"hud-{shot}.png", true);
+            }
+            string Commands() => match.Hud == null ? "-" : string.Join(" ", match.Hud.Commands.Select(c => $"{c.Id}:{c.State}"));
+            // HQ queue from the grid: two Engineer Bots, then Repeat on.
+            match.TestSelect("inti_komando");
+            yield return new WaitForSecondsRealtime(1f);
+            int option = match.Hud?.Builds.Count > 0 ? match.Hud.Builds[0].Def : -1;
+            match.BuildOption(option, false, 2);
+            match.Command(Faction2Match.CmdRepeat, false);
+            yield return new WaitForSecondsRealtime(1.5f);
+            Note($"HUD hq queue {string.Join(",", match.Hud.Queue.Select(q => $"{match.DefinitionKey(q.Key)}x{q.Value}"))} activity {match.Hud.ActivityDef}/{match.Hud.ActivityProgress:0.00} cmds {Commands()}");
+            yield return ScreenShot("hud-hq-queue.png", true);
+            // Engineer: Fire Stance and Move Stance cycle, then Move through the button and a map click.
+            match.TestSelect("robot_insinyur");
+            yield return new WaitForSecondsRealtime(1f);
+            string before = Commands();
+            match.Command(Faction2Match.CmdMoveState, false);
+            yield return new WaitForSecondsRealtime(1f);
+            match.TestSelect("inti_komando");
+            yield return new WaitForSecondsRealtime(.5f);
+            match.Command(Faction2Match.CmdRepeat, false);
+            match.TestSelect("robot_insinyur");
+            yield return new WaitForSecondsRealtime(.5f);
+            Note($"HUD engineer stance before {before} after {Commands()}");
+            var mobile = new List<(int Id, Vector3 Position)>();
+            match.TestMobile(mobile);
+            var from = mobile.Count > 0 ? mobile[0].Position : Vector3.zero;
+            match.Command(Faction2Match.CmdMove, false);
+            Note($"HUD armed {match.ArmedCommand}");
+            var world = match.GetComponent<GalanganPathTest>();
+            var screen = world.View.WorldToScreenPoint(from + new Vector3(-18f, 0f, 10f));
+            match.Click(screen, false, false);
+            yield return new WaitForSecondsRealtime(6f);
+            match.TestMobile(mobile);
+            Note($"HUD move button: engineer moved {(mobile.Count > 0 ? Vector3.Distance(from, mobile[0].Position) : -1):0.0} m");
+            yield return ScreenShot("hud-after.png", true);
+            // Placement silhouette, queued site, factory rally flag.
+            match.TestSelect("robot_insinyur");
+            yield return new WaitForSecondsRealtime(1f);
+            int factory = match.Hud.Builds.Select(b => b.Def).FirstOrDefault(d => match.DefinitionKey(d) == "pabrik_kendaraan");
+            match.TestUnits(list);
+            var hq = list.First(u => u.Team == 0 && u.Key == "inti_komando").Position;
+            Pose(world.View, world.SurfaceHeight, hq, 40f, 55f, 0f);
+            world.Suspended = true;
+            match.BuildOption(factory, false, 1);
+            var site = hq + new Vector3(-26f, 0f, -22f);
+            var blocked = hq + new Vector3(22f, 0f, -6f);
+            match.TestPointer = world.View.WorldToScreenPoint(site);
+            yield return new WaitForSecondsRealtime(1.5f);
+            Note($"GHOST shown {match.TestGhostShown}");
+            yield return ScreenShot("ghost-place.png", true);
+            match.TestPointer = world.View.WorldToScreenPoint(blocked);
+            yield return new WaitForSecondsRealtime(1.5f);
+            yield return ScreenShot("ghost-blocked.png", true);
+            // Iron Extractor: cursor 9 m beside a deposit snaps onto it.
+            int extractor = match.Hud.Builds.Select(b => b.Def).FirstOrDefault(d => match.DefinitionKey(d) == "ekstraktor_besi");
+            var deposit2 = match.TestDeposits.OrderBy(d => (d - new Vector2(hq.x, hq.z)).sqrMagnitude).First();
+            var depositAt = new Vector3(deposit2.x, world.SurfaceHeight(new Vector3(deposit2.x, 0f, deposit2.y)), deposit2.y);
+            match.BuildOption(extractor, false, 1);
+            match.TestPointer = world.View.WorldToScreenPoint(depositAt + new Vector3(9f, 0f, 0f));
+            yield return new WaitForSecondsRealtime(1.5f);
+            var snappedAt = match.TestGhostPosition;
+            Note($"SNAP extractor ghost {snappedAt} deposit {depositAt} offset {(snappedAt is Vector3 g ? Vector2.Distance(new Vector2(g.x, g.z), deposit2) : -1):0.00} m");
+            match.TestPointer = world.View.WorldToScreenPoint(depositAt + new Vector3(16f, 0f, 0f));
+            yield return new WaitForSecondsRealtime(1.5f);
+            Note($"SNAP 16 m away: ghost {match.TestGhostPosition}");
+            match.BuildOption(factory, false, 1);
+            match.TestPointer = null;
+            match.Click(world.View.WorldToScreenPoint(site), false, false);
+            yield return new WaitForSecondsRealtime(1.0f);
+            Note($"GHOST queued sites {match.TestSiteGhosts}");
+            yield return ScreenShot("ghost-queued.png", true);
+            var wait = Stopwatch.StartNew();
+            while (wait.Elapsed.TotalSeconds < 120)
+            {
+                match.TestUnits(list);
+                if (list.Any(u => u.Team == 0 && u.Key == "pabrik_kendaraan") && match.Hud != null) break;
+                yield return new WaitForSecondsRealtime(1f);
+            }
+            yield return new WaitForSecondsRealtime(30f);
+            match.TestSelect("pabrik_kendaraan");
+            yield return new WaitForSecondsRealtime(1f);
+            match.Click(world.View.WorldToScreenPoint(site + new Vector3(-6f, 0f, -16f)), true, false);
+            yield return new WaitForSecondsRealtime(2f);
+            Note($"RALLY rally {match.Hud?.Rally} flag {match.TestRallyShown} after factory wait {wait.Elapsed.TotalSeconds:0} s");
+            yield return ScreenShot("rally.png", true);
+            if (match.Hud?.Rally is Vector3 r)
+            {
+                Pose(world.View, world.SurfaceHeight, new Vector3(r.x / 8f - match.MapWidth / 2f, 0f, r.z / 8f - match.MapDepth / 2f), 14f, 50f, 20f);
+                yield return new WaitForSecondsRealtime(1f);
+                yield return ScreenShot("rally-close.png", true);
+            }
+        }
+
+        private IEnumerator ScreenShot(string name, bool full = false)
         {
             yield return new WaitForEndOfFrame();
             var shot = ScreenCapture.CaptureScreenshotAsTexture();
-            var scaled = Downscale(shot, ShotWidth);
+            var scaled = full ? shot : Downscale(shot, ShotWidth);
             File.WriteAllBytes(Path.Combine(Folder, name), scaled.EncodeToPNG());
             Destroy(shot);
-            Destroy(scaled);
-            Note($"SHOT {name}");
+            if (scaled != shot) Destroy(scaled);
+            Note($"SHOT {name} {shot.width}x{shot.height}");
         }
 
         // Wheel zoom of the game camera: does it glide every frame, and how far / close does it look?

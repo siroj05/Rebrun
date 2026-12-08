@@ -90,8 +90,9 @@ def building_cycles():
 if __name__ == "__main__":
     OUTPUT.mkdir(parents=True, exist_ok=True)
     folder = GAME / "objects3d"
-    sources = sorted({*folder.glob("*-f2.glb"), *folder.glob("*-f2-bangkai.glb"),
-                      *(folder / f"{stem}{suffix}.glb" for stem in SHARED for suffix in ("", "-bangkai"))})
+    # Both factions: every unit and building GLB except effects, rocks and the test vehicle.
+    sources = sorted(source for source in folder.glob("*.glb")
+                     if not source.name.startswith(("fx-", "batu-", "kendaraan-uji")))
     for source in sources:
         if source.exists():
             model(source)

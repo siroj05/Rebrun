@@ -23,6 +23,12 @@ Built with Unity 6000.6 and the Universal Render Pipeline under the
 [Unity Terms of Service](https://unity.com/legal/terms-of-service). Unity packages are fetched by the Package
 Manager and are not stored in this repository.
 
+## Barlow fonts (SIL Open Font License 1.1)
+
+The in-match HUD uses Barlow Medium and Barlow Condensed Bold (Copyright 2017 The Barlow Project Authors,
+https://github.com/jpt/barlow), licensed under the SIL Open Font License 1.1. The licence text ships next to the
+fonts (`Assets/Resources/RtsUi/Hud/Fonts/OFL.txt`); like other art files they are not in this repository.
+
 ## Art assets
 
 Models, textures, sounds and fonts are not in this repository and are distributed separately.
