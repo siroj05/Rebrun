@@ -211,13 +211,22 @@ namespace Rts.Ui
                 else if (pause == null) ShowPause(false);
                 else ClosePause();
             }
-            else if (keyboard.fKey.wasPressedThisFrame && pause == null)
+            else if (pause == null && factionMatch?.Spectator == false)
             {
-                pathTest?.ArmAttackMove();
-                if (factionMatch?.Spectator == false) factionMatch.ArmFight();
+                // Recoil's default order keys (v3): M move, A attack, F attack move, P patrol, G guard, R repair,
+                // E reclaim, S stop, W wait. The camera pans with the arrow keys.
+                var keys = new (UnityEngine.InputSystem.Controls.KeyControl Key, int Cmd)[]
+                {
+                    (keyboard.mKey, Faction2Match.CmdMove), (keyboard.aKey, Faction2Match.CmdAttack),
+                    (keyboard.fKey, Faction2Match.CmdFight), (keyboard.pKey, Faction2Match.CmdPatrol),
+                    (keyboard.gKey, Faction2Match.CmdGuard), (keyboard.rKey, Faction2Match.CmdRepair),
+                    (keyboard.eKey, Faction2Match.CmdReclaim), (keyboard.sKey, Faction2Match.CmdStop),
+                    (keyboard.wKey, Faction2Match.CmdWait),
+                };
+                foreach (var (key, cmd) in keys)
+                    if (key.wasPressedThisFrame) { factionMatch.Hotkey(cmd); break; }
             }
-            else if (keyboard.aKey.wasPressedThisFrame && pause == null && factionMatch?.Spectator == false)
-                factionMatch.Command(Faction2Match.CmdAttack, false);
+            else if (keyboard.fKey.wasPressedThisFrame && pause == null) pathTest?.ArmAttackMove();
         }
 
         private Map CurrentMap => maps[mapIndex];

@@ -13,6 +13,9 @@ local rigs = VFS.Include("gamedata/rig_fraksi2.lua")
 local rigsF1 = VFS.Include("gamedata/rig_fraksi1.lua")
 local hudData = VFS.Include("LuaUI/experimental_hud.lua")
 local hudSelection = {}
+-- Shift held in Unity (SHIFT 1 ... SHIFT 0 around an order): the order is appended to the queue.
+local queueOrders = false
+local function opts() return queueOrders and {"shift"} or 0 end
 local deposits = {}
 local previousPieces = {}
 local previousCycle = {}
@@ -183,7 +186,7 @@ local function apply(line)
             if verb == "RECLAIM" then target = target + Game.maxUnits end
             for id in raw:gmatch("%d+") do
                 id = tonumber(id)
-                if owned(id) then sp.GiveOrderToUnit(id, cmd, {target}, 0) end
+                if owned(id) then sp.GiveOrderToUnit(id, cmd, {target}, opts()) end
             end
         end
         return
@@ -208,12 +211,12 @@ local function apply(line)
         if ordered and slots then
             local ids, orders = {}, {}
             for i, data in ipairs(ordered) do
-                ids[i], orders[i] = data.id, {cmd, slots[i], 0}
+                ids[i], orders[i] = data.id, {cmd, slots[i], opts()}
             end
             sp.GiveOrderArrayToUnitArray(ids, orders, true)
-            if #statics > 0 and cmd == CMD.MOVE then sp.GiveOrderToUnitArray(statics, cmd, target, 0) end
+            if #statics > 0 and cmd == CMD.MOVE then sp.GiveOrderToUnitArray(statics, cmd, target, opts()) end
         else
-            sp.GiveOrderToUnitArray(units, cmd, target, 0)
+            sp.GiveOrderToUnitArray(units, cmd, target, opts())
         end
         return
     end
@@ -238,7 +241,7 @@ local function apply(line)
                         send("NOTICE|Cannot build at that location.")
                         return
                     end
-                    sp.GiveOrderToUnit(builder, -option, {bx, by, bz, 0}, {"shift"})
+                    sp.GiveOrderToUnit(builder, -option, {bx, by, bz, 0}, opts())
                 end
                 return
             end
@@ -261,6 +264,10 @@ local function apply(line)
             ok = gz <= config.playableZ and sp.TestBuildOrder(option, bx, by, bz, 0) > 0
         end
         send(string.format("GHOST|%d|%.1f|%.1f|%.1f|%d", option, bx, by, bz, ok and 1 or 0))
+        return
+    end
+    if verb == "SHIFT" then
+        queueOrders = rest == "1"
         return
     end
     if verb == "SELECT" then
@@ -291,14 +298,14 @@ local function apply(line)
         local cmd, ox, oz, raw = rest:match("^(%d+) ([%d.]+) ([%d.]+) ([%d,]+)$")
         cmd, ox, oz = tonumber(cmd), tonumber(ox), tonumber(oz)
         if not cmd or not allowed[cmd] or ox > Game.mapSizeX or oz > config.playableZ then return end
-        sp.GiveOrderToUnitArray(ownedList(raw), cmd, {ox, sp.GetGroundHeight(ox, oz), oz}, 0)
+        sp.GiveOrderToUnitArray(ownedList(raw), cmd, {ox, sp.GetGroundHeight(ox, oz), oz}, opts())
         return
     end
     if verb == "ORDERUNIT" then
         local cmd, target, raw = rest:match("^(%d+) (%d+) ([%d,]+)$")
         cmd, target = tonumber(cmd), tonumber(target)
         if not cmd or not allowed[cmd] or not sp.ValidUnitID(target) then return end
-        sp.GiveOrderToUnitArray(ownedList(raw), cmd, {target}, 0)
+        sp.GiveOrderToUnitArray(ownedList(raw), cmd, {target}, opts())
         return
     end
     -- Factory queue from the HUD grid: QUEUE factory defId count (negative count removes, like a right click).
@@ -488,6 +495,28 @@ local function snapshot(frame)
             end
         end
         send("SITES|" .. table.concat(sites, ";"))
+        -- Order queue of the selected units, for the waypoint lines: PATHS|unit~cmd~x~z;...
+        local paths = {}
+        for _, unit in ipairs(hudSelection) do
+            if owned(unit) then
+                for _, command in ipairs(sp.GetUnitCommands(unit, 16) or {}) do
+                    local p, x, z = command.params, nil, nil
+                    if p and #p >= 3 then x, z = p[1], p[3]
+                    elseif p and #p >= 1 then
+                        local target = p[1]
+                        if target >= Game.maxUnits and sp.ValidFeatureID(target - Game.maxUnits) then
+                            local fx, _, fz = sp.GetFeaturePosition(target - Game.maxUnits)
+                            x, z = fx, fz
+                        elseif sp.ValidUnitID(target) then
+                            local ux, _, uz = sp.GetUnitPosition(target)
+                            x, z = ux, uz
+                        end
+                    end
+                    if x and z then paths[#paths + 1] = string.format("%d~%d~%.1f~%.1f", unit, command.id, x, z) end
+                end
+            end
+        end
+        send("PATHS|" .. table.concat(paths, ";"))
     end
     send("END")
 end

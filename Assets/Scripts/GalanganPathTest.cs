@@ -145,6 +145,7 @@ namespace Rts.Ui
               (elapsed >= route.brakeStart && elapsed < route.brakeEnd ? " · Lead tank braking test" : "");
 
         internal Camera View => matchCamera;
+        internal bool LetterPan { get; set; } = true;
         internal float HalfWidth => halfWidth;
         internal float HalfDepth => halfDepth;
         internal bool GroundPoint(Vector2 screen, out Vector3 point)
@@ -1212,10 +1213,12 @@ namespace Rts.Ui
                 float x = 0f, z = 0f;
                 if (keyboard != null)
                 {
-                    x = (keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed ? 1f : 0f)
-                        - (keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed ? 1f : 0f);
-                    z = (keyboard.wKey.isPressed || keyboard.upArrowKey.isPressed ? 1f : 0f)
-                        - (keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed ? 1f : 0f);
+                    // In a match the letters are order hotkeys (Recoil's defaults): arrows only, like v3.
+                    bool letters = LetterPan;
+                    x = (letters && keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed ? 1f : 0f)
+                        - (letters && keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed ? 1f : 0f);
+                    z = (letters && keyboard.wKey.isPressed || keyboard.upArrowKey.isPressed ? 1f : 0f)
+                        - (letters && keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed ? 1f : 0f);
                 }
                 var movement = new Vector3(x, 0f, z);
                 if (movement.sqrMagnitude > 1f) movement.Normalize();

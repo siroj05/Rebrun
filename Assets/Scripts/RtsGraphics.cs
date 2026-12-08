@@ -196,7 +196,7 @@ namespace Rts.Ui
         private void LateUpdate()
         {
             var keyboard = Keyboard.current;
-            if (keyboard != null && keyboard.gKey.wasPressedThisFrame) SetTuned(!tuned);
+            if (keyboard != null && keyboard.f4Key.wasPressedThisFrame) SetTuned(!tuned);
             if (keyboard != null && keyboard.f3Key.wasPressedThisFrame) showInfo = !showInfo;
 
             fpsFrames++;
@@ -230,7 +230,7 @@ namespace Rts.Ui
             var style = new GUIStyle(GUI.skin.label) { fontSize = 13 };
             style.normal.textColor = Color.white;
             GUI.Label(new Rect(12, Screen.height - 26, 420, 22),
-                $"Graphics: {(tuned ? Look.Name : "scene")} [G]   {fps:0} fps   {Screen.width}×{Screen.height}", style);
+                $"Graphics: {(tuned ? Look.Name : "scene")} [F4]   {fps:0} fps   {Screen.width}×{Screen.height}", style);
         }
 
         private void OnDestroy()

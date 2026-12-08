@@ -192,6 +192,7 @@ namespace Rts.Ui
                 hideIron: true);
             var match = world.gameObject.AddComponent<Faction2Match>();
             match.terrain = world;
+            world.LetterPan = false;
             match.ProductionTest = productionTest;
             match.FireTest = fireTest;
             match.Spectator = spectator;
@@ -453,7 +454,8 @@ namespace Rts.Ui
         private void ClickArmed(Vector2 screen)
         {
             int cmd = armedCommand;
-            armedCommand = 0;
+            // Shift keeps the command armed for the next waypoint, as in Recoil.
+            if (!QueueHeld) armedCommand = 0;
             if (selection.Count == 0 || !terrain.GroundPoint(screen, out var point)) return;
             float x = (point.x + terrain.HalfWidth) * 8f, z = (point.z + terrain.HalfDepth) * 8f;
             string ids = string.Join(",", selection);
@@ -461,33 +463,67 @@ namespace Rts.Ui
             switch (cmd)
             {
                 case CmdMove:
-                    live.Send($"MOVE {ground} {ids}");
+                    Order($"MOVE {ground} {ids}");
                     feedback.Show(point, false);
                     break;
                 case CmdPatrol:
-                    live.Send($"ORDERPOS {cmd} {ground} {ids}");
+                    Order($"ORDERPOS {cmd} {ground} {ids}");
                     feedback.Show(point, false);
                     break;
                 case CmdAttack:
                     var enemy = HitUnit(screen, own: false);
-                    live.Send(enemy != null ? $"TARGET {enemy.Id} {ids}" : $"ORDERPOS {cmd} {ground} {ids}");
+                    Order(enemy != null ? $"TARGET {enemy.Id} {ids}" : $"ORDERPOS {cmd} {ground} {ids}");
                     feedback.Show(enemy != null ? enemy.Model.position : point, true);
                     break;
                 case CmdGuard:
                 case CmdRepair:
-                    var friend = HitUnit(screen, own: true);
+                    // Own units and allies (2v2) can be guarded or repaired.
+                    var friend = HitUnit(screen, own: true, allies: true);
                     if (friend != null && !selection.Contains(friend.Id))
-                        live.Send(cmd == CmdRepair ? $"REPAIR {friend.Id} {ids}" : $"ORDERUNIT {cmd} {friend.Id} {ids}");
+                    {
+                        Order(cmd == CmdRepair ? $"REPAIR {friend.Id} {ids}" : $"ORDERUNIT {cmd} {friend.Id} {ids}");
+                        feedback.Show(friend.Model.position, false);
+                    }
                     break;
                 case CmdReclaim:
-                    foreach (var entry in wrecks)
+                    if (NearestWreck(point, 5f) is int wreck)
                     {
-                        if ((entry.Value.model.transform.position - point).sqrMagnitude > 5f) continue;
-                        live.Send($"RECLAIM {entry.Key} {ids}");
-                        break;
+                        Order($"RECLAIM {wreck} {ids}");
+                        feedback.Show(point, false);
                     }
                     break;
             }
+        }
+
+        // Shift held: orders join the queue (Recoil's shift) instead of replacing it.
+        internal static bool TestShift;
+        private static bool QueueHeld => TestShift || Keyboard.current?.shiftKey.isPressed == true;
+        private void Order(string message)
+        {
+            bool queue = QueueHeld;
+            if (queue) live.Send("SHIFT 1");
+            live.Send(message);
+            if (queue) live.Send("SHIFT 0");
+        }
+
+        private int? NearestWreck(Vector3 point, float radius)
+        {
+            int? best = null;
+            float bestDistance = radius * radius;
+            foreach (var entry in wrecks)
+            {
+                float d = (Planar(entry.Value.model.transform.position) - Planar(point)).sqrMagnitude;
+                if (d <= bestDistance) { best = entry.Key; bestDistance = d; }
+            }
+            return best;
+        }
+
+        // Keyboard shortcut for a grid command, only when the selection has it (Recoil's default keys).
+        internal void Hotkey(int cmd)
+        {
+            var item = Hud?.Commands.FirstOrDefault(c => c.Id == cmd);
+            if (item == null || item.Disabled) return;
+            Command(cmd, false);
         }
 
         // Minimap: map-space (0..1) positions and team of every visible unit, own selection flagged.
@@ -535,7 +571,7 @@ namespace Rts.Ui
         {
             if (selection.Count == 0) return;
             float x = mapPoint.x * terrain.HalfWidth * 2f * 8f, z = mapPoint.y * terrain.HalfDepth * 2f * 8f;
-            live.Send(FormattableString.Invariant($"MOVE {x:0.000} {z:0.000} {string.Join(",", selection)}"));
+            Order(FormattableString.Invariant($"MOVE {x:0.000} {z:0.000} {string.Join(",", selection)}"));
         }
 
         // ---------------------------------------------------------------- placement silhouettes and rally flag
@@ -704,6 +740,89 @@ namespace Rts.Ui
             return flag;
         }
 
+        // ---------------------------------------------------------------- order queue lines
+
+        private readonly List<(int Unit, int Cmd, Vector3 Point)> paths = new();
+        private readonly List<LineRenderer> pathLines = new();
+        private readonly Dictionary<Color, Material> pathMaterials = new();
+
+        private static Color PathColor(int cmd) => cmd switch
+        {
+            CmdMove => new Color(.35f, 1f, .45f),
+            CmdFight => new Color(1f, .58f, .18f),
+            CmdAttack => new Color(1f, .25f, .2f),
+            CmdPatrol => new Color(.35f, .62f, 1f),
+            CmdGuard => new Color(.35f, .9f, 1f),
+            CmdRepair => new Color(1f, .85f, .3f),
+            CmdReclaim => new Color(.8f, .45f, 1f),
+            < 0 => new Color(.92f, .92f, .95f),
+            _ => new Color(.7f, .7f, .7f),
+        };
+
+        private void ReceivePaths(string[] p)
+        {
+            paths.Clear();
+            if (p.Length < 2 || p[1].Length == 0) return;
+            foreach (var entry in p[1].Split(';'))
+            {
+                var f = entry.Split('~');
+                paths.Add((int.Parse(f[0]), int.Parse(f[1]), Ground(F(f[2]), F(f[3]))));
+            }
+        }
+
+        // One thin line per queued order, from the unit (or the previous waypoint) to the order's point.
+        private void UpdatePaths()
+        {
+            int used = 0;
+            int lastUnit = -1;
+            Vector3 from = Vector3.zero;
+            foreach (var (unitId, cmd, point) in paths)
+            {
+                if (!selection.Contains(unitId) || !units.TryGetValue(unitId, out var unit)) continue;
+                if (unitId != lastUnit) { lastUnit = unitId; from = unit.Model.position; }
+                if (used == pathLines.Count)
+                {
+                    var line = new GameObject("Order line").AddComponent<LineRenderer>();
+                    line.transform.SetParent(transform, false);
+                    line.positionCount = 2;
+                    line.shadowCastingMode = ShadowCastingMode.Off;
+                    line.receiveShadows = false;
+                    line.numCapVertices = 2;
+                    pathLines.Add(line);
+                }
+                var segment = pathLines[used++];
+                var color = PathColor(cmd);
+                if (!pathMaterials.TryGetValue(color, out var material))
+                {
+                    material = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+                    material.SetColor("_BaseColor", color);
+                    pathMaterials[color] = material;
+                    assets.Add(material);
+                }
+                segment.sharedMaterial = material;
+                float width = Mathf.Clamp(terrain.View.orthographic ? terrain.View.orthographicSize * .004f
+                    : Vector3.Distance(terrain.View.transform.position, point) * .0025f, .08f, 1.2f);
+                segment.widthMultiplier = width;
+                segment.SetPosition(0, from + Vector3.up * .35f);
+                segment.SetPosition(1, point + Vector3.up * .35f);
+                segment.gameObject.SetActive(true);
+                from = point;
+            }
+            for (int i = used; i < pathLines.Count; i++) pathLines[i].gameObject.SetActive(false);
+        }
+
+        internal int[] TestQueue(int unitId) => paths.Where(q => q.Unit == unitId).Select(q => q.Cmd).ToArray();
+        internal int[] TestIds(string key) => units.Values.Where(u => u.Team == 0 && u.Definition.Key == key).Select(u => u.Id).OrderBy(i => i).ToArray();
+        internal Vector3 TestPosition(int id) => units.TryGetValue(id, out var u) ? u.Model.position : Vector3.zero;
+        internal float TestBuild(int id) => units.TryGetValue(id, out var u) ? u.Build : -1f;
+        internal void TestSelectIds(params int[] ids)
+        {
+            selection.Clear();
+            foreach (int id in ids) if (units.ContainsKey(id)) selection.Add(id);
+            RefreshSelection();
+        }
+        internal void TestClick(Vector3 world, bool right = false) => Click(terrain.View.WorldToScreenPoint(world), right, false);
+        internal int TestPathLines => pathLines.Count(l => l.gameObject.activeSelf);
         internal Vector2? TestPointer;
         internal IEnumerable<Vector2> TestDeposits => deposits.Keys;
         internal Vector3? TestGhostPosition => placementGhost != null && placementGhost.activeSelf ? placementGhost.transform.position : null;
@@ -759,8 +878,8 @@ namespace Rts.Ui
                 float x = (point.x + terrain.HalfWidth) * 8f, z = (point.z + terrain.HalfDepth) * 8f;
                 if (building != 0)
                 {
-                    live.Send(FormattableString.Invariant($"BUILD {builder} {building} {x:0.000} {z:0.000}"));
-                    building = 0;
+                    Order(FormattableString.Invariant($"BUILD {builder} {building} {x:0.000} {z:0.000}"));
+                    if (!QueueHeld) building = 0;
                 }
                 else if (selection.Count > 0)
                 {
@@ -775,18 +894,13 @@ namespace Rts.Ui
                             context = $"REPAIR {ally.Id} {ids}";
                         else
                         {
-                            foreach (var entry in wrecks)
-                            {
-                                if ((entry.Value.model.transform.position - point).sqrMagnitude > 5f) continue;
-                                context = $"RECLAIM {entry.Key} {ids}";
-                                break;
-                            }
+                            if (NearestWreck(point, 5f) is int wreck) context = $"RECLAIM {wreck} {ids}";
                         }
                     }
-                    live.Send(context ?? FormattableString.Invariant($"{(fight ? "FIGHT" : "MOVE")} {x:0.000} {z:0.000} {ids}"));
+                    Order(context ?? FormattableString.Invariant($"{(fight ? "FIGHT" : "MOVE")} {x:0.000} {z:0.000} {ids}"));
                     bool attackOrder = fight || enemy != null;
                     feedback.Show(enemy != null ? enemy.Model.position : point, attackOrder);
-                    fight = false;
+                    if (!QueueHeld) fight = false;
                 }
                 return;
             }
@@ -808,8 +922,9 @@ namespace Rts.Ui
             RefreshSelection();
         }
 
-        private Unit HitUnit(Vector2 screen, bool own)
+        private Unit HitUnit(Vector2 screen, bool own, bool allies = false)
         {
+            bool Mine(Unit u) => own ? (allies ? u.Team % 2 == 0 : u.Team == 0) : u.Team % 2 == 1;
             Physics.SyncTransforms();
             var ray = terrain.View.ScreenPointToRay(screen);
             Unit best = null;
@@ -817,13 +932,13 @@ namespace Rts.Ui
             foreach (var unit in units.Values)
             {
                 // Own = the player's team 0. Enemies are the odd teams; even teams 2+ are allies (2v2).
-                if ((own ? unit.Team == 0 : unit.Team % 2 == 1) == false || !unit.Hit.Raycast(ray, out var hit, distance)) continue;
+                if (!Mine(unit) || !unit.Hit.Raycast(ray, out var hit, distance)) continue;
                 distance = hit.distance;
                 best = unit;
             }
             // Far out the models are a few pixels: the icon is what the player clicks.
             if (best == null && icons.Hit(screen) is int index and >= 0 && units.TryGetValue(iconIds[index], out var iconUnit)
-                && (own ? iconUnit.Team == 0 : iconUnit.Team % 2 == 1))
+                && Mine(iconUnit))
                 best = iconUnit;
             return best;
         }
@@ -1012,6 +1127,7 @@ namespace Rts.Ui
             combat.Present(blend);
             UpdatePlacement();
             UpdateRally();
+            UpdatePaths();
         }
 
         internal void Present(float blend, float deltaTime)
@@ -1204,6 +1320,7 @@ namespace Rts.Ui
                 case "CARD": ReceiveCard(p); break;
                 case "GHOST": ReceiveGhost(p); break;
                 case "SITES": ReceiveSites(p); break;
+                case "PATHS": ReceivePaths(p); break;
                 case "HUD": Hud = HudState.Parse(p); break;
                 case "END":
                     snapshots++;

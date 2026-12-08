@@ -70,7 +70,7 @@ namespace Rts.Ui
         {
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("loading" or "mainmenu" or "hud")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("loading" or "mainmenu" or "hud" or "orders")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             if (request.stage is "diag") yield return Diagnose();
             if (request.stage is "look" or "visual") yield return Looks();
@@ -88,6 +88,7 @@ namespace Rts.Ui
             if (request.stage is "release") yield return ReleaseRun();
             if (request.stage is "faction1") yield return Faction1Run();
             if (request.stage is "hud" && ui != null) yield return HudRun(ui);
+            if (request.stage is "orders" && ui != null) yield return OrdersRun(ui);
             if (request.stage is "mainmenu" && ui != null)
                 foreach (var page in new[] { "main", "settings", "credits", "skirmish" })
                 {
@@ -591,6 +592,161 @@ namespace Rts.Ui
                 yield return new WaitForSecondsRealtime(1f);
                 yield return ScreenShot("rally-close.png", true);
             }
+        }
+
+        // Every grid command through the HUD path (Command / Hotkey + map click), checked in Recoil's own queue
+        // (PATHS) or state (HUD line). Shift queue simulated with Faction2Match.TestShift.
+        private IEnumerator OrdersRun(RtsInterface ui)
+        {
+            ui.TestStartMatch("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 150 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            if (match == null || !match.Loaded) { Note("ORDERS FAIL not loaded"); yield break; }
+            var world = match.GetComponent<GalanganPathTest>();
+            yield return new WaitForSecondsRealtime(2f);
+            int passed = 0, failed = 0;
+            void Check(string name, bool ok, string detail)
+            {
+                if (ok) passed++; else failed++;
+                Note($"ORDERS {(ok ? "PASS" : "FAIL")} {name}: {detail}");
+            }
+            string Q(int id) => string.Join(",", match.TestQueue(id));
+            string States() => match.Hud == null ? "-" : string.Join(" ", match.Hud.Commands.Select(c => $"{c.Id}:{c.State}"));
+            int engineer = match.TestIds("robot_insinyur")[0], hq = match.TestIds("inti_komando")[0];
+            int tower = match.TestIds("menara_pertahanan")[0];
+            var home = match.TestPosition(hq);
+            var camera = home + new Vector3(0f, 0f, 0f);
+
+            // HQ: a second engineer for the Repair test, Repeat stays off.
+            match.TestSelectIds(hq);
+            yield return new WaitForSecondsRealtime(1f);
+            match.BuildOption(match.Hud.Builds[0].Def, false, 1);
+
+            // 1. Move with Shift: two waypoints queue, the command stays armed.
+            match.TestSelectIds(engineer);
+            yield return new WaitForSecondsRealtime(1f);
+            Faction2Match.TestShift = true;
+            match.Hotkey(Faction2Match.CmdMove);
+            match.TestClick(home + new Vector3(-20f, 0f, 14f));
+            bool stillArmed = match.ArmedCommand == Faction2Match.CmdMove;
+            match.TestClick(home + new Vector3(-34f, 0f, -6f));
+            Faction2Match.TestShift = false;
+            match.Cancel();
+            yield return new WaitForSecondsRealtime(.8f);
+            Check("Move + Shift queue", Q(engineer) == "10,10" && stillArmed, $"queue {Q(engineer)} armed after 1st {stillArmed} lines {match.TestPathLines}");
+            yield return ScreenShot("orders-queue.png", true);
+
+            // 2. Patrol replaces the queue.
+            match.Hotkey(Faction2Match.CmdPatrol);
+            match.TestClick(home + new Vector3(-10f, 0f, 20f));
+            yield return new WaitForSecondsRealtime(.8f);
+            Check("Patrol", match.TestQueue(engineer).Contains(15), $"queue {Q(engineer)}");
+
+            // 3. Stop clears it.
+            match.Hotkey(Faction2Match.CmdStop);
+            yield return new WaitForSecondsRealtime(.8f);
+            Check("Stop", Q(engineer) == "", $"queue {Q(engineer)}");
+
+            // 4. Attack Move.
+            match.Hotkey(Faction2Match.CmdFight);
+            match.TestClick(home + new Vector3(-16f, 0f, -16f));
+            yield return new WaitForSecondsRealtime(.8f);
+            Check("Attack Move", match.TestQueue(engineer).Contains(16), $"queue {Q(engineer)}");
+
+            // 5. Guard the HQ.
+            match.Hotkey(Faction2Match.CmdGuard);
+            match.TestClick(home);
+            yield return new WaitForSecondsRealtime(.8f);
+            Check("Guard", match.TestQueue(engineer).Contains(25), $"queue {Q(engineer)}");
+
+            // 6. Wait holds a move.
+            match.Hotkey(Faction2Match.CmdMove);
+            match.TestClick(home + new Vector3(-40f, 0f, 30f));
+            yield return new WaitForSecondsRealtime(.5f);
+            match.Hotkey(Faction2Match.CmdWait);
+            yield return new WaitForSecondsRealtime(.5f);
+            var held = match.TestPosition(engineer);
+            yield return new WaitForSecondsRealtime(3f);
+            float drift = Vector3.Distance(held, match.TestPosition(engineer));
+            match.Hotkey(Faction2Match.CmdWait);
+            yield return new WaitForSecondsRealtime(3f);
+            float resumed = Vector3.Distance(held, match.TestPosition(engineer));
+            Check("Wait", drift < .5f && resumed > 2f, $"moved {drift:0.0} m while waiting, {resumed:0.0} m after resume");
+
+            // 7. Move Stance and Repeat states.
+            string before = States();
+            match.Command(Faction2Match.CmdMoveState, false);
+            match.Command(Faction2Match.CmdRepeat, false);
+            yield return new WaitForSecondsRealtime(1f);
+            Check("Move Stance + Repeat", before != States(), $"{before} -> {States()}");
+            match.Command(Faction2Match.CmdRepeat, false);
+
+            // 8. Build an extractor with the snap, then Repair (assist) it with the second engineer.
+            match.Hotkey(Faction2Match.CmdStop);
+            int extractor = match.Hud.Builds.Select(b => b.Def).First(d => match.DefinitionKey(d) == "ekstraktor_besi");
+            var deposit = match.TestDeposits.OrderBy(d => (d - new Vector2(home.x, home.z)).sqrMagnitude).First();
+            var depositAt = new Vector3(deposit.x, 0f, deposit.y);
+            match.BuildOption(extractor, false, 1);
+            match.TestClick(depositAt + new Vector3(5f, 0f, 3f));
+            var wait = Stopwatch.StartNew();
+            while (wait.Elapsed.TotalSeconds < 60 && (match.TestIds("ekstraktor_besi").Length == 0 || match.TestIds("robot_insinyur").Length < 2))
+                yield return new WaitForSecondsRealtime(.5f);
+            int site = match.TestIds("ekstraktor_besi").FirstOrDefault();
+            int helper = match.TestIds("robot_insinyur").FirstOrDefault(id => id != engineer);
+            Check("Build extractor", site != 0, $"extractor {site} build {match.TestBuild(site):0.00} after {wait.Elapsed.TotalSeconds:0} s");
+            if (site != 0 && helper != 0)
+            {
+                match.TestSelectIds(helper);
+                yield return new WaitForSecondsRealtime(1f);
+                match.Hotkey(Faction2Match.CmdRepair);
+                match.TestClick(match.TestPosition(site));
+                yield return new WaitForSecondsRealtime(.8f);
+                Check("Repair (assist build)", Q(helper).StartsWith("40") || match.TestBuild(site) >= .999f, $"queue {Q(helper)} build {match.TestBuild(site):0.00}");
+            }
+            else Check("Repair (assist build)", false, $"no site {site} or helper {helper}");
+            wait.Restart();
+            while (wait.Elapsed.TotalSeconds < 60 && site != 0 && match.TestBuild(site) < .999f) yield return new WaitForSecondsRealtime(.5f);
+
+            // 9. Power on the finished extractor.
+            if (site != 0)
+            {
+                match.TestSelectIds(site);
+                yield return new WaitForSecondsRealtime(1f);
+                before = States();
+                match.Command(Faction2Match.CmdOnOff, false);
+                yield return new WaitForSecondsRealtime(1f);
+                Check("Power", before != States() && before.Contains("85:"), $"{before} -> {States()}");
+                match.Command(Faction2Match.CmdOnOff, false);
+            }
+
+            // 10. Tower: Fire Stance and Attack (ground).
+            match.TestSelectIds(tower);
+            yield return new WaitForSecondsRealtime(1f);
+            before = States();
+            match.Command(Faction2Match.CmdFireState, false);
+            yield return new WaitForSecondsRealtime(1f);
+            Check("Fire Stance", before != States(), $"{before} -> {States()}");
+            match.Command(Faction2Match.CmdFireState, true);
+            match.Hotkey(Faction2Match.CmdAttack);
+            match.TestClick(match.TestPosition(tower) + new Vector3(12f, 0f, 8f));
+            yield return new WaitForSecondsRealtime(.8f);
+            Check("Attack", Q(tower).StartsWith("20"), $"queue {Q(tower)}");
+
+            // 11. Reclaim: armed, and with no wreck in reach no order goes out.
+            match.TestSelectIds(engineer);
+            yield return new WaitForSecondsRealtime(1f);
+            match.Hotkey(Faction2Match.CmdReclaim);
+            bool reclaimArmed = match.ArmedCommand == Faction2Match.CmdReclaim;
+            match.TestClick(home + new Vector3(-30f, 0f, 30f));
+            yield return new WaitForSecondsRealtime(.8f);
+            Check("Reclaim (armed, no wreck = no order)", reclaimArmed && !Q(engineer).Contains("90"), $"armed {reclaimArmed} queue {Q(engineer)}");
+            Note($"ORDERS DONE {passed} pass, {failed} fail");
         }
 
         private IEnumerator ScreenShot(string name, bool full = false)
