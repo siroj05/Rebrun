@@ -69,7 +69,7 @@ namespace Rts.Ui
         {
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage != "loading") ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("loading" or "mainmenu")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             if (request.stage is "diag") yield return Diagnose();
             if (request.stage is "look" or "visual") yield return Looks();
@@ -85,6 +85,13 @@ namespace Rts.Ui
             if (request.stage is "tracks") yield return TracksRun();
             if (request.stage is "scars") yield return ScarsRun();
             if (request.stage is "release") yield return ReleaseRun();
+            if (request.stage is "mainmenu" && ui != null)
+                foreach (var page in new[] { "main", "settings", "credits", "skirmish" })
+                {
+                    ui.TestPage(page);
+                    yield return new WaitForSecondsRealtime(.6f);
+                    yield return ScreenShot($"menu-{page}.png");
+                }
             foreach (string error in errors) Note("ERROR " + error);
             Note(errors.Count == 0 ? "DONE no errors" : $"DONE {errors.Count} errors");
             Destroy(gameObject);

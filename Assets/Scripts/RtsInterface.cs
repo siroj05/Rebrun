@@ -73,7 +73,97 @@ namespace Rts.Ui
             root = document.rootVisualElement;
             root.style.flexGrow = 1;
             AudioListener.volume = PlayerPrefs.GetFloat(Preference + "volume", 1f);
-            ShowMenu();
+            ApplyDisplayMode(PlayerPrefs.GetInt(Preference + "windowed", 0) == 1);
+            ShowMainMenu();
+        }
+
+        // ---- Main menu: Skirmish, Settings, Credits, Exit ----
+        private void ShowMainMenu()
+        {
+            EndPathTest();
+            EndFactionMatch();
+            inPreview = false;
+            ClosePause();
+            root.Clear();
+            var screen = Element(root, "screen menu-screen");
+            var card = Element(screen, "main-card framed");
+            Text(card, "RTS PC", "heading main-title");
+            Text(card, "OFFLINE SKIRMISH", "muted main-subtitle");
+            Button(card, "Skirmish", ShowMenu, "pause-button pause-default");
+            Button(card, "Settings", ShowMainSettings, "pause-button");
+            Button(card, "Credits", ShowCredits, "pause-button");
+            Button(card, "Exit", Exit, "pause-button");
+        }
+
+        private void ShowMainSettings()
+        {
+            root.Clear();
+            var screen = Element(root, "screen menu-screen");
+            var card = Element(screen, "main-card framed");
+            Text(card, "SETTINGS", "heading pause-title");
+            AddSettings(card, ShowMainSettings);
+            Button(card, "Back", ShowMainMenu, "pause-button");
+        }
+
+        // Display mode and volume, shared by the main menu and the in-game pause menu. redraw rebuilds the
+        // page so the selected display mode is highlighted.
+        private void AddSettings(VisualElement card, Action redraw)
+        {
+            Text(card, "DISPLAY", "heading settings-section");
+            var modes = Element(card, "row settings-modes");
+            bool windowed = PlayerPrefs.GetInt(Preference + "windowed", 0) == 1;
+            Button(modes, "Fullscreen", () => { SetDisplayMode(false); redraw(); },
+                "settings-mode" + (windowed ? "" : " pause-default"));
+            Button(modes, "Windowed", () => { SetDisplayMode(true); redraw(); },
+                "settings-mode" + (windowed ? " pause-default" : ""));
+            var slider = new Slider("Master Volume", 0, 1) { value = AudioListener.volume };
+            slider.AddToClassList("volume");
+            slider.RegisterValueChangedCallback(evt =>
+            {
+                AudioListener.volume = evt.newValue;
+                PlayerPrefs.SetFloat(Preference + "volume", evt.newValue);
+                PlayerPrefs.Save();
+            });
+            card.Add(slider);
+        }
+
+        private static void SetDisplayMode(bool windowed)
+        {
+            PlayerPrefs.SetInt(Preference + "windowed", windowed ? 1 : 0);
+            PlayerPrefs.Save();
+            ApplyDisplayMode(windowed);
+        }
+
+        // Fullscreen = borderless window at the monitor's resolution; windowed = 80% of the monitor.
+        private static void ApplyDisplayMode(bool windowed)
+        {
+            if (Application.isEditor) return;   // the editor Game view has no display mode
+            var display = Screen.currentResolution;
+            if (windowed)
+                Screen.SetResolution(Mathf.RoundToInt(display.width * .8f), Mathf.RoundToInt(display.height * .8f),
+                    FullScreenMode.Windowed);
+            else
+                Screen.SetResolution(display.width, display.height, FullScreenMode.FullScreenWindow);
+        }
+
+        private void ShowCredits()
+        {
+            root.Clear();
+            var screen = Element(root, "screen menu-screen");
+            var card = Element(screen, "main-card credits-card framed");
+            Text(card, "CREDITS", "heading pause-title");
+            Credit(card, "GAME", "siroj05");
+            Credit(card, "SIMULATION ENGINE", "Recoil Engine (GPL-2.0-or-later)\ngithub.com/beyond-all-reason/RecoilEngine");
+            Credit(card, "MADE WITH", "Unity 6 · Universal Render Pipeline");
+            Credit(card, "FONTS", "Barlow and Barlow Condensed by The Barlow Project Authors\nSIL Open Font License 1.1");
+            Button(card, "Back", ShowMainMenu, "pause-button credits-back");
+        }
+
+        private static void Credit(VisualElement card, string role, string names)
+        {
+            var block = Element(card, "credit");
+            Text(block, role, "muted credit-role");
+            Text(block, names, "credit-names");
         }
 
         private void OnDestroy() => Destroy(panel);
@@ -198,7 +288,7 @@ namespace Rts.Ui
             Text(header, "RTS PC", "heading brand");
             Text(header, "OFFLINE SKIRMISH", "menu-subtitle muted");
             Button(header, "Map Editor", OpenMapEditor, "exit");
-            Button(header, "Exit ×", Exit, "exit");
+            Button(header, "← Main Menu", ShowMainMenu, "exit");
 
             var columns = Element(board, "menu-content row");
             var chart = Element(columns, "chart");
@@ -454,6 +544,13 @@ namespace Rts.Ui
             ShowFactionMatch(false);
         }
         internal Faction2Match TestMatch => factionMatch;
+        internal void TestPage(string page)
+        {
+            if (page == "settings") ShowMainSettings();
+            else if (page == "credits") ShowCredits();
+            else if (page == "skirmish") ShowMenu();
+            else ShowMainMenu();
+        }
 
         private static readonly string[] LoadingHints =
         {
@@ -949,15 +1046,7 @@ namespace Rts.Ui
             Text(menu, settings ? "SETTINGS" : "PAUSED", "heading pause-title");
             if (settings)
             {
-                var slider = new Slider("Master Volume", 0, 1) { value = AudioListener.volume };
-                slider.AddToClassList("volume");
-                slider.RegisterValueChangedCallback(evt =>
-                {
-                    AudioListener.volume = evt.newValue;
-                    PlayerPrefs.SetFloat(Preference + "volume", evt.newValue);
-                    PlayerPrefs.Save();
-                });
-                menu.Add(slider);
+                AddSettings(menu, () => ShowPause(true));
                 Button(menu, "Back", () => ShowPause(false), "pause-button");
                 return;
             }

@@ -271,3 +271,16 @@ Label { margin: 0; padding: 0; }
 .loading-error { color: rgb(255, 112, 96); }
 .loading-hint { margin-top: 24px; white-space: normal; -unity-text-align: middle-center; }
 .loading-actions { margin-top: 22px; justify-content: center; }
+
+/* Main menu, main settings and credits */
+.main-card { width: 396px; padding: 28px 23px 23px; background-color: rgba(13, 15, 18, 0.94); }
+.main-title { font-size: 48px; }
+.main-subtitle { margin-bottom: 22px; letter-spacing: 2px; }
+.settings-section { font-size: 15px; margin-top: 4px; margin-bottom: 6px; }
+.settings-modes { margin-bottom: 4px; }
+.settings-mode { flex-grow: 1; height: 36px; margin: 0 6px 0 0; -unity-text-align: middle-center; }
+.credits-card { width: 470px; }
+.credit { margin-bottom: 13px; }
+.credit-role { font-size: 12px; letter-spacing: 1px; }
+.credit-names { font-size: 16px; white-space: normal; }
+.credits-back { margin-top: 8px; }
