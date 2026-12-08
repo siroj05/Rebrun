@@ -1,0 +1,440 @@
+-- Presentation bridge for the isolated, full v3 game.
+local sp = Spring
+local config = VFS.Include("LuaUI/unity_config.lua")
+local team = config.spectator and 0 or sp.GetMyTeamID()
+local myAlly = sp.GetMyAllyTeamID()
+local client, last, tail, output = nil, -1, "", ""
+local formation = VFS.Include("LuaUI/experimental_formation.lua")
+local ironDef
+local unityMotion, latestFire = true, 0
+local latestCombat = 0
+local driveParts = {}
+local rigs = VFS.Include("gamedata/rig_fraksi2.lua")
+local deposits = {}
+local previousPieces = {}
+local previousCycle = {}
+local pieceNames = {}
+local lastImpact, impactUntil
+
+local function send(line)
+    output = output .. line .. "\n"
+end
+
+local function driveRig(id, def)
+    if def.speed <= 0 or def.customParams.fraksi ~= "2" then return end
+    local rig = rigs[def.name]
+    if not rig then
+        local path = "gamedata/" .. def.name .. "-rig.lua"
+        if VFS.FileExists(path) then rig = VFS.Include(path) end
+    end
+    if not rig then return end
+    local parts = {}
+    for _, side in ipairs({"kiri", "kanan"}) do
+        local track = rig.track and rig.track[side]
+        if track then
+            local wheels = {}
+            for _, wheel in ipairs(rig.roda[side]) do
+                wheels[#wheels+1] = wheel[1] .. "," .. wheel[2]
+                parts[wheel[1]] = true
+            end
+            for _, phase in ipairs(track.fase) do parts[phase] = true end
+            send(table.concat({"TRACKRIG", id, track.pitch, track.jarak,
+                table.concat(track.fase, ","), table.concat(wheels, ";")}, "|"))
+        end
+    end
+    for _, wheel in ipairs(rig.ban or {}) do
+        parts[wheel.roda] = true
+        if wheel.kemudi then parts[wheel.kemudi] = true end
+        send(table.concat({"TIRERIG", id, wheel.roda, wheel.kemudi or "", wheel.radius, wheel.x, wheel.z, wheel.batas or 0}, "|"))
+    end
+    if rig.langkah then
+        for name, poses in pairs(rig.langkah.pose) do
+            -- Anti-Swarm's hips also carry the torso and gun. Keep that shared
+            -- anchor native while the leg chains use the same authored poses locally.
+            if name:match("^kaki_") or name:match("^poros_") then
+                local samples = {}
+                -- These three rigs key pitch only on the leg joints.
+                for _, pose in ipairs(poses) do samples[#samples+1] = pose[4] end
+                send(table.concat({"WALKRIG", id, name, rig.langkah.langkah, table.concat(samples, ",")}, "|"))
+                parts[name] = true
+            end
+        end
+        if def.name == "robot_anti_swarm_f2" then
+            for _, side in ipairs({"kiri", "kanan"}) do
+                for _, part in ipairs({"paha", "betis", "telapak"}) do
+                    local name = part .. "_" .. side
+                    parts[name] = true
+                    send(table.concat({"WALKRIG", id, name, rig.langkah.langkah, ""}, "|"))
+                end
+            end
+        end
+    end
+    if next(parts) then
+        driveParts[id] = parts
+        if #def.weapons > 0 and not rig.langkah then
+            local recoil = rig.recoil or {}
+            local piece = recoil.piece or "laras"
+            if def.name == "tank_ringan_f2" then
+                send(table.concat({"RECOILRIG", id, piece, 1.44, .04, .18}, "|"))
+            else
+                send(table.concat({"RECOILRIG", id, piece, recoil.jarak or 1.6, 1 / 17.5, 1 / (recoil.pulih or 7.5)}, "|"))
+            end
+        end
+    end
+end
+
+-- Weapon reach and artillery minimum range, same rule as the v3 HUD (LuaUI/hud.lua batasSenjata).
+local minArtillery = VFS.FileExists("gamedata/lontar.lua") and VFS.Include("gamedata/lontar.lua").jarakMin or 0
+local function reach(def)
+    local lob = (def.customParams.dasar or def.name) == "artileri_ringan" or def.customParams.lontar == "1"
+    local range, minimum = 0, lob and minArtillery or 0
+    for _, slot in ipairs(def.weapons) do
+        local weapon = WeaponDefs[slot.weaponDef]
+        range = math.max(range, weapon.range)
+        minimum = math.max(minimum, tonumber(weapon.customParams.jarak_min) or 0)
+    end
+    return range, minimum
+end
+
+local function catalog()
+    local known = {}
+    local function add(id)
+        if known[id] then return end
+        known[id] = true
+        local def = UnitDefs[id]
+        local options = def.buildOptions or {}
+        local title = def.humanName:gsub("[|\r\n]", " ")
+        local range, minimum = reach(def)
+        -- Distances in elmos (Unity divides by 8): weapon range, minimum range, sight, radar; then the v3 icon type.
+        send(table.concat({"DEF", id, def.name, title, def.speed, def.metalCost, def.energyCost,
+            table.concat(options, ","), range, minimum, def.sightDistance or 0, def.radarDistance or 0,
+            def.iconType or "default"}, "|"))
+        driveRig(id, def)
+        for _, option in ipairs(options) do add(option) end
+    end
+    for id, def in pairs(UnitDefs) do
+        if def.name == "inti_komando_f2" or def.customParams.fraksi == "2" then add(id) end
+        if def.name == "ekstraktor_besi" then ironDef = id end
+    end
+end
+
+local function owned(id)
+    return sp.ValidUnitID(id) and not sp.GetUnitIsDead(id) and sp.GetUnitTeam(id) == team
+end
+
+local function ironSite(px, pz)
+    local nearest, distance = nil, 32^2
+    for _, site in ipairs(deposits) do
+        local dx, dz = site[1] - px, site[3] - pz
+        local candidate = dx * dx + dz * dz
+        if candidate <= distance then nearest, distance = site, candidate end
+    end
+    if not nearest then
+        send("NOTICE|Place the Iron Extractor on an iron deposit.")
+        return
+    end
+    for _, unit in ipairs(sp.GetUnitsInCylinder(nearest[1], nearest[3], 8)) do
+        if sp.GetUnitDefID(unit) == ironDef and not sp.GetUnitIsDead(unit) then
+            send("NOTICE|This iron deposit is occupied.")
+            return
+        end
+    end
+    return nearest
+end
+
+local function apply(line)
+    local verb, rest = line:match("^(%u+)%s*(.*)$")
+    if verb == "POSEMODE" then
+        if rest ~= "UNITY" and rest ~= "RECOIL" then return end
+        unityMotion = rest == "UNITY"
+        last = -1
+        for id in pairs(previousPieces) do
+            if driveParts[sp.GetUnitDefID(id)] then previousPieces[id] = nil end
+        end
+        send("POSEMODE|" .. rest)
+        return
+    end
+    if verb == "PAUSE" then sp.SendCommands("pause 1"); return end
+    if verb == "RESUME" then sp.SendCommands("pause 0"); return end
+    if verb == "QUIT" then sp.SendCommands("quitforce"); return end
+    if config.spectator then
+        if verb == "SPEED" and (rest == "1" or rest == "4" or rest == "8") then
+            sp.SendCommands("setspeed " .. rest)
+        end
+        return
+    end
+    if verb == "TARGET" or verb == "REPAIR" or verb == "RECLAIM" then
+        local target, raw = rest:match("^(%d+) ([%d,]+)$")
+        target = tonumber(target)
+        local cmd = verb == "TARGET" and CMD.ATTACK or verb == "REPAIR" and CMD.REPAIR or CMD.RECLAIM
+        local valid = target and (verb == "RECLAIM" and sp.GetFeatureDefID(target)
+            or verb == "REPAIR" and owned(target)
+            or verb == "TARGET" and sp.ValidUnitID(target) and not sp.AreTeamsAllied(sp.GetUnitTeam(target), team))
+        if valid then
+            if verb == "RECLAIM" then target = target + Game.maxUnits end
+            for id in raw:gmatch("%d+") do
+                id = tonumber(id)
+                if owned(id) then sp.GiveOrderToUnit(id, cmd, {target}, 0) end
+            end
+        end
+        return
+    end
+    local x, z, raw = rest:match("^([%d.]+) ([%d.]+) ([%d,]+)$")
+    if verb == "MOVE" or verb == "FIGHT" then
+        x, z = tonumber(x), tonumber(z)
+        if not x or not z or x > Game.mapSizeX or z > config.playableZ then return end
+        local units, movable, statics = {}, {}, {}
+        for id in raw:gmatch("%d+") do
+            id = tonumber(id)
+            if owned(id) then
+                units[#units+1] = id
+                local list = UnitDefs[sp.GetUnitDefID(id)].speed > 0 and movable or statics
+                list[#list+1] = id
+            end
+        end
+        if #units == 0 then return end
+        local target = {x, sp.GetGroundHeight(x, z), z}
+        local cmd = verb == "FIGHT" and CMD.FIGHT or CMD.MOVE
+        local ordered, slots = formation.Plan(movable, target, false)
+        if ordered and slots then
+            local ids, orders = {}, {}
+            for i, data in ipairs(ordered) do
+                ids[i], orders[i] = data.id, {cmd, slots[i], 0}
+            end
+            sp.GiveOrderArrayToUnitArray(ids, orders, true)
+            if #statics > 0 and cmd == CMD.MOVE then sp.GiveOrderToUnitArray(statics, cmd, target, 0) end
+        else
+            sp.GiveOrderToUnitArray(units, cmd, target, 0)
+        end
+        return
+    end
+    local builder, option, px, pz = rest:match("^(%d+) (%d+) ([%d.]+) ([%d.]+)$")
+    builder, option, px, pz = tonumber(builder), tonumber(option), tonumber(px), tonumber(pz)
+    if verb == "BUILD" and builder and owned(builder) then
+        local def = UnitDefs[sp.GetUnitDefID(builder)]
+        for _, allowed in ipairs(def.buildOptions or {}) do
+            if allowed == option then
+                if def.speed == 0 then
+                    sp.GiveOrderToUnit(builder, -option, {}, 0)
+                elseif px <= Game.mapSizeX and pz <= config.playableZ then
+                    local bx, by, bz
+                    if option == ironDef then
+                        local site = ironSite(px, pz)
+                        if not site then return end
+                        bx, by, bz = site[1], site[2], site[3]
+                    else
+                        bx, by, bz = sp.Pos2BuildPos(option, px, sp.GetGroundHeight(px, pz), pz, 0)
+                    end
+                    if sp.TestBuildOrder(option, bx, by, bz, 0) == 0 then
+                        send("NOTICE|Cannot build at that location.")
+                        return
+                    end
+                    sp.GiveOrderToUnit(builder, -option, {bx, by, bz, 0}, {"shift"})
+                end
+                return
+            end
+        end
+    end
+    if verb == "STOP" or verb == "TOGGLE" then
+        for id in rest:gmatch("%d+") do
+            id = tonumber(id)
+            if owned(id) then
+                if verb == "STOP" then sp.GiveOrderToUnit(id, CMD.STOP, {}, 0)
+                else sp.GiveOrderToUnit(id, CMD.ONOFF, {sp.GetUnitIsActive(id) and 0 or 1}, 0) end
+            end
+        end
+    end
+end
+
+local function pieces(unit, def, seen)
+    local previous = previousPieces[unit] or {}
+    previousPieces[unit], seen[unit] = previous, true
+    local names = pieceNames[def]
+    if not names then
+        names = sp.GetUnitPieceList(unit)
+        if not names then return end
+        pieceNames[def] = names
+    end
+    local hideDrive = unityMotion and driveParts[def]
+    for index, name in ipairs(names) do
+        if name ~= "" and not (hideDrive and hideDrive[name]) then
+            local a, b, c, _, d, e, f, _, g, h, i, _, x, y, z = sp.GetUnitPieceMatrix(unit, index)
+            if a then
+                local hidden = sp.GetUnitRulesParam(unit, "experimental_hidden_" .. index) or 0
+                -- Native S3O matrices use the opposite model-space X basis.
+                local pose = string.format("%.3f|%.3f|%.3f|%.4f|%.4f|%.4f|%.4f|%.4f|%.4f|%d",
+                    -x/8, y/8, z/8, -g, h, i, -d, e, f, hidden)
+                if previous[index] ~= pose then
+                    previous[index] = pose
+                    send("PIECE|" .. unit .. "|" .. name .. "|" .. pose)
+                end
+            end
+        end
+    end
+end
+
+-- Fog of war grid from Recoil's own LOS and radar (terrain-aware), every half second:
+-- FOG|columns|rows|cell elmos|digits, row 0 = north edge (z = 0), 2 = in sight, 1 = radar, 0 = unseen.
+local FOG_CELL = 128
+local nextFog = 0
+local function sendFog()
+    local columns = math.ceil(Game.mapSizeX / FOG_CELL)
+    local rows = math.ceil(math.min(Game.mapSizeZ, config.playableZ) / FOG_CELL)
+    local cells = {}
+    for r = 0, rows - 1 do
+        local z = (r + .5) * FOG_CELL
+        for c = 0, columns - 1 do
+            local x = (c + .5) * FOG_CELL
+            local y = sp.GetGroundHeight(x, z) + 20
+            cells[#cells + 1] = sp.IsPosInLos(x, y, z, myAlly) and "2" or sp.IsPosInRadar(x, y, z, myAlly) and "1" or "0"
+        end
+    end
+    send(string.format("FOG|%d|%d|%d|%s", columns, rows, FOG_CELL, table.concat(cells)))
+end
+
+-- What a builder is working on, for the Unity build lasers: B build, R repair, C reclaim (target is a feature).
+local function workTarget(unit)
+    local building = sp.GetUnitIsBuilding(unit)
+    if building then return "B", building end
+    if not sp.GetUnitWorkerTask then return end
+    local command, target = sp.GetUnitWorkerTask(unit)
+    if not command or not target then return end
+    if command == CMD.REPAIR and sp.ValidUnitID(target) then return "R", target end
+    if command == CMD.RECLAIM then
+        if sp.ValidUnitID(target) then return "R", target end
+        local feature = target >= Game.maxUnits and target - Game.maxUnits or target
+        if sp.ValidFeatureID(feature) then return "C", feature end
+    end
+end
+
+local function snapshot(frame)
+    send("FRAME|" .. frame)
+    local metal, _, _, mi, me = sp.GetTeamResources(team, "metal")
+    local energy, _, _, ei, ee = sp.GetTeamResources(team, "energy")
+    send(string.format("BANK|%.1f|%.1f|%.1f|%.1f", metal, energy, mi-me, ei-ee))
+    local seen = {}
+    for _, unit in ipairs(sp.GetAllUnits()) do
+        -- Fog of war: allied units always; enemies in sight (1) or as a radar blip only (0), else not sent.
+        local sight = 1
+        if not config.spectator and sp.GetUnitAllyTeam(unit) ~= myAlly then
+            local state = sp.GetUnitLosState(unit, myAlly)
+            sight = state and (state.los and 1 or state.radar and 0) or nil
+        end
+        local id, x, y, z = sp.GetUnitDefID(unit), sp.GetUnitPosition(unit)
+        local hp, maxHp, _, _, build = sp.GetUnitHealth(unit)
+        if sight and id and x and hp and hp > 0 and z <= config.playableZ and not sp.GetUnitIsDead(unit) then
+            send(string.format("UNIT|%d|%d|%d|%.3f|%.3f|%.3f|%d|%.1f|%.1f|%.3f|%d",
+                unit, id, sp.GetUnitTeam(unit), x, y, z, sp.GetUnitHeading(unit) or 0, math.min(hp,maxHp), maxHp, build or 1,
+                sight))
+            if sight == 1 then
+                pieces(unit, id, seen)
+                local kind, target = workTarget(unit)
+                if kind then send("BEAM|" .. unit .. "|" .. kind .. "|" .. target) end
+            end
+            local key = UnitDefs[id].name
+            if key == "pompa_minyak" or key == "ekstraktor_besi" then
+                local active = build == 1 and not sp.GetUnitIsStunned(unit)
+                    and (key == "pompa_minyak" or sp.GetUnitIsActive(unit))
+                if previousCycle[unit] ~= active then
+                    previousCycle[unit] = active
+                    send("CYCLE|" .. unit .. "|" .. (active and "1" or "0"))
+                end
+            end
+        end
+    end
+    for unit in pairs(previousPieces) do
+        if not seen[unit] then previousPieces[unit], previousCycle[unit] = nil, nil end
+    end
+    local fire = sp.GetGameRulesParam("experimental_vehicle_fire")
+    if fire then
+        for entry in fire:gmatch("[^;]+") do
+            local serial = tonumber(entry:match("^%d+"))
+            if serial > latestFire then
+                latestFire = serial
+                if unityMotion then send("FIRE|" .. entry:gsub(",", "|")) end
+            end
+        end
+    end
+    for _, id in ipairs(sp.GetAllFeatures()) do
+        local def = FeatureDefs[sp.GetFeatureDefID(id)]
+        if def and def.name:match("_bangkai$") then
+            local x, y, z = sp.GetFeaturePosition(id)
+            if x then
+                send(string.format("WRECK|%d|%s|%.3f|%.3f|%.3f|%d", id, def.name, x, y, z, sp.GetFeatureHeading(id) or 0))
+            end
+        end
+    end
+    if (sp.GetGameRulesParam("experimental_combat_serial") or 0) > latestCombat then
+        for entry in (sp.GetGameRulesParam("experimental_combat_fx") or ""):gmatch("[^;]+") do
+            local serial = tonumber(entry:match("^%d+"))
+            if serial > latestCombat then
+                latestCombat = serial
+                send("COMBATFX|" .. entry:gsub(",", "|"))
+            end
+        end
+    end
+    for entry in (sp.GetGameRulesParam("experimental_shots") or ""):gmatch("[^;]+") do
+        send("SHOT|" .. entry:gsub(",", "|"))
+    end
+    local hitFrame = sp.GetGameRulesParam("experimental_hit_frame")
+    if hitFrame and hitFrame ~= lastImpact then
+        lastImpact = hitFrame
+        impactUntil = frame + 3
+    end
+    if impactUntil and frame < impactUntil then
+        for entry in (sp.GetGameRulesParam("experimental_impacts") or ""):gmatch("[^;]+") do
+            send("HIT|" .. entry:gsub(",", "|"))
+        end
+    end
+    if not config.spectator and frame >= nextFog then
+        nextFog = frame + 15
+        sendFog()
+    end
+    send("END")
+end
+
+function Update()
+    local frame = sp.GetGameFrame()
+    if not client then
+        if frame < 1 then return end
+        client = assert(socket.tcp())
+        client:settimeout(.5)
+        if not client:connect("127.0.0.1", config.port) then sp.SendCommands("quitforce"); return end
+        client:settimeout(0)
+        send("READY " .. config.token)
+        catalog()
+        send("POSEMODE|UNITY")
+        send("FXMODE|V3")
+        for i, point in ipairs(VFS.Include("gamedata/skenario.lua").ladang) do
+            local x, y, z = sp.Pos2BuildPos(ironDef, point[1], sp.GetGroundHeight(point[1], point[2]), point[2], 0)
+            deposits[i] = {x, y, z}
+            send(string.format("DEPOSIT|%d|%.3f|%.3f|%.3f", i, x, y, z))
+        end
+    end
+    for i = 1, 12 do
+        local line, reason, partial = client:receive("*l", tail)
+        tail = partial or ""
+        if reason == "closed" then sp.SendCommands("quitforce"); return end
+        if not line then break end
+        apply(line)
+    end
+    if frame ~= last and #output < 8192 then
+        last = frame
+        snapshot(frame)
+    end
+    if #output > 0 then
+        local sent, _, partial = client:send(output)
+        output = output:sub((sent or partial or 0) + 1)
+    end
+end
+
+function GameOver(winners)
+    if client then
+        if config.spectator then
+            local winner = winners[1]
+            send("NOTICE|" .. (winner == 0 and "Blue wins" or winner == 1 and "Red wins" or "Draw"))
+        else
+            send("NOTICE|" .. (winners[1] == sp.GetMyAllyTeamID() and "Victory" or "Defeat"))
+        end
+    end
+end

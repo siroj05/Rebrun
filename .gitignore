@@ -1,0 +1,93 @@
+# ---- Unity (generated) ----
+/Library/
+/Temp/
+/Obj/
+/obj/
+/UserSettings/
+/MemoryCaptures/
+/Recordings/
+*.csproj
+*.sln
+*.slnx
+*.suo
+*.user
+*.pidb
+*.booproj
+*.unityproj
+.vs/
+.idea/
+*.tmp
+sysinfo.txt
+crashlytics-buildid.txt
+
+# ---- Builds, installers, test logs ----
+/Build/
+/Builds/
+/Logs/
+*.apk
+*.aab
+*_BurstDebugInformation_DoNotShip/
+*_BackUpThisFolder_ButDontShipItWithYourGame/
+
+# ---- Packaged Recoil engine + generated game data (Tools/package_recoil_release.py rebuilds it) ----
+/Assets/StreamingAssets/Recoil/
+/Assets/StreamingAssets/Recoil.meta
+
+# ---- Art assets: distributed separately, not in this repo ----
+# Models
+*.glb
+*.gltf
+*.fbx
+*.obj
+*.blend
+*.blend1
+# Textures and images
+*.png
+*.jpg
+*.jpeg
+*.tga
+*.psd
+*.exr
+*.hdr
+*.tif
+*.tiff
+# Audio
+*.wav
+*.ogg
+*.mp3
+# Fonts
+*.ttf
+*.otf
+# Their Unity .meta files go with them
+*.glb.meta
+*.gltf.meta
+*.fbx.meta
+*.obj.meta
+*.blend.meta
+*.png.meta
+*.jpg.meta
+*.jpeg.meta
+*.tga.meta
+*.psd.meta
+*.exr.meta
+*.hdr.meta
+*.tif.meta
+*.tiff.meta
+*.wav.meta
+*.ogg.meta
+*.mp3.meta
+*.ttf.meta
+*.otf.meta
+
+# ---- Python ----
+__pycache__/
+*.pyc
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Unit/building models stored as .bytes
+/Assets/Resources/Faction2/Models/*.bytes
+/Assets/Resources/Faction2/Models/*.bytes.meta

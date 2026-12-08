@@ -1,0 +1,246 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Rts.Ui
+{
+    internal sealed class TrackedVehicleMotion : MonoBehaviour
+    {
+        internal sealed class Track
+        {
+            internal (string Name, float Radius)[] Wheels;
+            internal string[] Phases;
+            internal float Pitch, HalfGauge;
+        }
+
+        internal sealed class Rig
+        {
+            internal readonly List<Track> Tracks = new();
+            internal readonly List<Tire> Tires = new();
+            internal string[] ChassisParts;
+            internal string Barrel;
+            internal float RecoilDistance, RecoilAttack, RecoilReturn;
+        }
+
+        internal readonly struct Tire
+        {
+            internal readonly string Name, Steering;
+            internal readonly float Radius, Limit;
+            internal Tire(string name, string steering, float radius, float limit) =>
+                (Name, Steering, Radius, Limit) = (name, steering, radius, limit);
+        }
+
+        internal const float MaxPitch = 2.5f, MaxRoll = 3.0f, LevelReturn = 9f;
+        internal const float ShotPitch = .65f, SampleRate = 30f;
+
+        private sealed class Side
+        {
+            private readonly (Transform Transform, Quaternion RestRotation, float Radius)[] wheels;
+            private readonly Transform[] phases;
+            private readonly float pitch;
+            private double distance;
+            private int visiblePhase = -1;
+            internal readonly float GaugeOffset;
+
+            internal Side(Track rig, IReadOnlyDictionary<string, Transform> parts, Transform chassis)
+            {
+                pitch = rig.Pitch;
+                // Some wheels are modeled at a centered X pivot with the mesh
+                // offset sideways. Read the belt's physical side from its geometry.
+                var belt = parts[rig.Phases[0]];
+                float beltCenterX = belt.localPosition.x + belt.GetComponent<MeshFilter>().sharedMesh.bounds.center.x;
+                GaugeOffset = Mathf.Sign(beltCenterX) * rig.HalfGauge;
+                wheels = new (Transform, Quaternion, float)[rig.Wheels.Length];
+                phases = new Transform[rig.Phases.Length];
+                for (int i = 0; i < wheels.Length; i++)
+                {
+                    var wheel = parts[rig.Wheels[i].Name];
+                    wheel.SetParent(chassis, false);
+                    wheels[i] = (wheel, wheel.localRotation, rig.Wheels[i].Radius);
+                }
+                for (int i = 0; i < phases.Length; i++)
+                {
+                    phases[i] = parts[rig.Phases[i]];
+                    phases[i].SetParent(chassis, false);
+                }
+            }
+
+            internal void Reset()
+            {
+                distance = 0;
+                for (int i = 0; i < phases.Length; i++)
+                    phases[i].gameObject.SetActive(i == 0);
+                visiblePhase = 0;
+                foreach (var wheel in wheels) wheel.Transform.localRotation = wheel.RestRotation;
+            }
+
+            internal void Advance(float travel, float turn)
+            {
+                travel -= turn * GaugeOffset;
+                if (Mathf.Abs(travel) < .000001f) return;
+                distance += travel;
+                foreach (var wheel in wheels)
+                {
+                    float degrees = (float)((distance / wheel.Radius * Mathf.Rad2Deg) % 360);
+                    wheel.Transform.localRotation = wheel.RestRotation * Quaternion.AngleAxis(degrees, Vector3.right);
+                }
+                double cycle = distance / pitch;
+                int next = Mathf.Min(phases.Length - 1, (int)((cycle - System.Math.Floor(cycle)) * phases.Length));
+                if (next == visiblePhase) return;
+                if (visiblePhase >= 0) phases[visiblePhase].gameObject.SetActive(false);
+                phases[next].gameObject.SetActive(true);
+                visiblePhase = next;
+            }
+        }
+
+        private sealed class SteeredWheel
+        {
+            private readonly Transform wheel, steering;
+            private readonly Vector3 rest, pivot;
+            private readonly Quaternion wheelRotation, steeringRotation;
+            private readonly float radius, limit;
+            private float yaw;
+            private double distance;
+
+            internal SteeredWheel(Tire tire, IReadOnlyDictionary<string, Transform> parts, Transform chassis)
+            {
+                wheel = parts[tire.Name];
+                wheel.SetParent(chassis, false);
+                rest = wheel.localPosition;
+                wheelRotation = wheel.localRotation;
+                radius = tire.Radius;
+                limit = tire.Limit;
+                steering = tire.Steering.Length > 0 ? parts[tire.Steering] : null;
+                if (steering == null) return;
+                steering.SetParent(chassis, false);
+                pivot = steering.localPosition;
+                steeringRotation = steering.localRotation;
+            }
+
+            internal void Reset()
+            {
+                distance = yaw = 0;
+                wheel.SetLocalPositionAndRotation(rest, wheelRotation);
+                if (steering != null) steering.localRotation = steeringRotation;
+            }
+
+            internal void Advance(float travel, float turn, float deltaTime)
+            {
+                float forward = travel - turn * rest.x;
+                float sideways = turn * rest.z;
+                float targetYaw = Mathf.Abs(forward) > .0001f
+                    ? Mathf.Clamp(Mathf.Atan(sideways / forward) * Mathf.Rad2Deg, -limit, limit) : 0f;
+                yaw = Mathf.MoveTowards(yaw, targetYaw, 150f * deltaTime);
+                distance += forward;
+                var steer = Quaternion.AngleAxis(yaw, Vector3.up);
+                var spin = Quaternion.AngleAxis((float)(distance / radius * Mathf.Rad2Deg % 360), Vector3.right);
+                wheel.SetLocalPositionAndRotation(steering == null ? rest : pivot + steer * (rest - pivot),
+                    steer * wheelRotation * spin);
+                if (steering != null) steering.localRotation = steer * steeringRotation;
+            }
+        }
+
+        private readonly List<Side> tracks = new();
+        private readonly List<SteeredWheel> tires = new();
+        private readonly HashSet<Transform> driveParts = new();
+        private Transform chassis, barrel, barrelParent;
+        private Vector3 barrelRest, previousPosition;
+        private float previousYaw, speed, pitch, roll;
+        private float attack, recover, recoilDistance;
+        private int lastShot = -1;
+        private bool localMotion;
+
+        internal void Configure(Rig rig, IReadOnlyDictionary<string, Transform> parts,
+            IReadOnlyDictionary<string, WalkerMotion.Binding> bind, bool useUnity)
+        {
+            chassis = new GameObject("Visual chassis").transform;
+            chassis.SetParent(transform, false);
+            foreach (string name in rig.ChassisParts) parts[name].SetParent(chassis, false);
+            foreach (var track in rig.Tracks)
+            {
+                tracks.Add(new Side(track, parts, chassis));
+                foreach (var wheel in track.Wheels) driveParts.Add(parts[wheel.Name]);
+                foreach (var phase in track.Phases) driveParts.Add(parts[phase]);
+            }
+            foreach (var tire in rig.Tires)
+            {
+                tires.Add(new SteeredWheel(tire, parts, chassis));
+                driveParts.Add(parts[tire.Name]);
+                if (tire.Steering.Length > 0) driveParts.Add(parts[tire.Steering]);
+            }
+            if (rig.Barrel != null)
+            {
+                barrel = parts[rig.Barrel];
+                var binding = bind[rig.Barrel];
+                barrelRest = binding.RestOffset;
+                barrelParent = binding.Parent == null ? null : parts[binding.Parent];
+            }
+            (attack, recover, recoilDistance) = (rig.RecoilAttack, rig.RecoilReturn, rig.RecoilDistance);
+            SetMode(useUnity);
+        }
+
+        internal IEnumerable<Transform> DriveParts => driveParts;
+        internal Transform RecoilPart => barrel;
+
+        internal void SetMode(bool useUnity)
+        {
+            localMotion = useUnity;
+            previousPosition = transform.position;
+            previousYaw = transform.eulerAngles.y;
+            speed = pitch = roll = 0f;
+            lastShot = -1;
+            chassis.localRotation = Quaternion.identity;
+            if (!useUnity) return;
+            foreach (var track in tracks) track.Reset();
+            foreach (var tire in tires) tire.Reset();
+        }
+
+        internal void Fire(int frame)
+        {
+            if (localMotion) lastShot = Mathf.Max(lastShot, frame);
+        }
+
+        internal void Present(float deltaTime, float renderFrame)
+        {
+            if (!localMotion) return;
+            float yaw = transform.eulerAngles.y;
+            float turnDegrees = Mathf.DeltaAngle(previousYaw, yaw);
+            float turn = turnDegrees * Mathf.Deg2Rad;
+            var forward = Quaternion.Euler(0f, previousYaw + turnDegrees * .5f, 0f) * Vector3.forward;
+            float travel = Vector3.Dot(transform.position - previousPosition, forward);
+            previousPosition = transform.position;
+            previousYaw = yaw;
+            foreach (var track in tracks) track.Advance(travel, turn);
+            foreach (var tire in tires) tire.Advance(travel, turn, deltaTime);
+
+            if (deltaTime > .0001f)
+            {
+                float follow = 1f - Mathf.Exp(-LevelReturn * deltaTime);
+                float previousSpeed = speed;
+                speed = Mathf.Lerp(speed, travel / deltaTime, follow);
+                float acceleration = (speed - previousSpeed) / deltaTime;
+                float targetPitch = Mathf.Clamp(-acceleration * .28f, -MaxPitch, MaxPitch);
+                float targetRoll = Mathf.Clamp(turn / deltaTime * Mathf.Abs(speed) * .46f, -MaxRoll, MaxRoll);
+                pitch = Mathf.Lerp(pitch, targetPitch, follow);
+                roll = Mathf.Lerp(roll, targetRoll, follow);
+            }
+            float recoil = RecoilAt(renderFrame);
+            chassis.localRotation = Quaternion.Euler(pitch - ShotPitch * recoil, 0f, roll);
+            if (barrel == null) return;
+            // The rest socket still follows the native turret and elevation. Use the
+            // model-space bind of its carrier to avoid applying its native kick twice.
+            Vector3 socket = barrelParent == null ? barrelRest
+                : barrelParent.localPosition + barrelParent.localRotation * barrelRest;
+            barrel.localPosition = socket - barrel.localRotation * Vector3.forward * (recoilDistance * recoil);
+        }
+
+        private float RecoilAt(float renderFrame)
+        {
+            if (lastShot < 0) return 0;
+            float elapsed = (renderFrame - lastShot) / SampleRate;
+            if (elapsed < 0) return 0;
+            return elapsed < attack
+                ? Mathf.SmoothStep(0f, 1f, elapsed / attack)
+                : Mathf.SmoothStep(1f, 0f, (elapsed - attack) / recover);
+        }
+    }
+}

@@ -1,0 +1,332 @@
+{
+ "layers": [
+  {
+   "index": 0,
+   "name": "Rumput hijau",
+   "color": "grass_ground_diff_4k",
+   "normal": "grass_ground_nor_gl_4k",
+   "size": 3.6,
+   "angle": 7.0,
+   "target": [
+    0.105,
+    0.172,
+    0.072
+   ],
+   "rough": 0.88,
+   "normalScale": 1.5,
+   "triplanar": 0,
+   "contrast": 1.6,
+   "mean": [
+    0.1576625555753708,
+    0.11861550062894821,
+    0.048701800405979156
+   ],
+   "tint": [
+    0.6659793101590606,
+    1.4500634325866786,
+    1.4783847701687944
+   ]
+  },
+  {
+   "index": 1,
+   "name": "Rumput lembap",
+   "color": "grass_ground_diff_4k",
+   "normal": "grass_ground_nor_gl_4k",
+   "size": 4.3,
+   "angle": -23.0,
+   "target": [
+    0.082,
+    0.142,
+    0.06
+   ],
+   "rough": 0.84,
+   "normalScale": 1.5,
+   "triplanar": 0,
+   "contrast": 1.6,
+   "mean": [
+    0.1576625555753708,
+    0.11861550062894821,
+    0.048701800405979156
+   ],
+   "tint": [
+    0.5200981279337427,
+    1.1971453920192348,
+    1.2319873084739954
+   ]
+  },
+  {
+   "index": 2,
+   "name": "Rumput kering",
+   "color": "leafy_grass_diff_2k",
+   "normal": "leafy_grass_nor_gl_2k",
+   "size": 5.2,
+   "angle": -39.0,
+   "target": [
+    0.15,
+    0.18,
+    0.088
+   ],
+   "rough": 0.9,
+   "normalScale": 1.5,
+   "triplanar": 0,
+   "contrast": 1.5,
+   "mean": [
+    0.318138986825943,
+    0.23379330337047577,
+    0.10452087223529816
+   ],
+   "tint": [
+    0.4714920403077366,
+    0.769910846055187,
+    0.8419370994330563
+   ]
+  },
+  {
+   "index": 3,
+   "name": "Tanah jalan",
+   "color": "MudSurface",
+   "normal": "MudNormal",
+   "size": 4.4,
+   "angle": 18.0,
+   "target": [
+    0.271,
+    0.19,
+    0.104
+   ],
+   "rough": 0.8,
+   "normalScale": 1.0,
+   "triplanar": 0,
+   "contrast": 1.0,
+   "mean": [
+    0.2624727189540863,
+    0.16969305276870728,
+    0.1130625382065773
+   ],
+   "tint": [
+    1.0324882566077482,
+    1.1196687012223843,
+    0.919844907514644
+   ]
+  },
+  {
+   "index": 4,
+   "name": "Pasir",
+   "color": "coast_sand_02_diff_4k",
+   "normal": "coast_sand_02_nor_gl_4k",
+   "size": 4.0,
+   "angle": -11.0,
+   "target": [
+    0.329,
+    0.271,
+    0.16
+   ],
+   "rough": 0.92,
+   "normalScale": 0.8,
+   "triplanar": 0,
+   "contrast": 1.0,
+   "mean": [
+    0.221796914935112,
+    0.17001760005950928,
+    0.10631324350833893
+   ],
+   "tint": [
+    1.4833389368659655,
+    1.593952625523152,
+    1.5049865352612446
+   ]
+  },
+  {
+   "index": 5,
+   "name": "Kerikil",
+   "color": "dry_ground_rocks_diff_2k",
+   "normal": "dry_ground_rocks_nor_gl_2k",
+   "size": 4.6,
+   "angle": 31.0,
+   "target": [
+    0.214,
+    0.174,
+    0.12
+   ],
+   "rough": 0.85,
+   "normalScale": 1.0,
+   "triplanar": 0,
+   "contrast": 1.0,
+   "mean": [
+    0.31028345227241516,
+    0.18067924678325653,
+    0.08244363218545914
+   ],
+   "tint": [
+    0.6896919524155528,
+    0.963032573457266,
+    1.45553994673666
+   ]
+  },
+  {
+   "index": 6,
+   "name": "Batu tebing",
+   "color": "rock_face_03_diff_2k",
+   "normal": "rock_face_03_nor_gl_2k",
+   "size": 9.0,
+   "angle": -19.0,
+   "target": [
+    0.176,
+    0.158,
+    0.112
+   ],
+   "rough": 0.86,
+   "normalScale": 0.6,
+   "triplanar": 1,
+   "contrast": 1.0,
+   "mean": [
+    0.231926828622818,
+    0.14510084688663483,
+    0.08331883698701859
+   ],
+   "tint": [
+    0.758860029454498,
+    1.088897848566267,
+    1.3442338377508805
+   ]
+  },
+  {
+   "index": 7,
+   "name": "Lantai hutan",
+   "color": "leafy_grass_diff_2k",
+   "normal": "leafy_grass_nor_gl_2k",
+   "size": 3.9,
+   "angle": 52.0,
+   "target": [
+    0.088,
+    0.083,
+    0.036
+   ],
+   "rough": 0.92,
+   "normalScale": 1.0,
+   "triplanar": 0,
+   "contrast": 1.3,
+   "mean": [
+    0.318138986825943,
+    0.23379330337047577,
+    0.10452087223529816
+   ],
+   "tint": [
+    0.2766086636472055,
+    0.35501444568100293,
+    0.3444288134044321
+   ]
+  }
+ ],
+ "flora": [
+  {
+   "name": "Alder B",
+   "kind": "tree",
+   "block": 2.2,
+   "scaleMin": 0.8,
+   "scaleMax": 1.2,
+   "sink": 0.15,
+   "spacing": 6.0,
+   "triangles": 3650
+  },
+  {
+   "name": "Alder C",
+   "kind": "tree",
+   "block": 2.2,
+   "scaleMin": 0.8,
+   "scaleMax": 1.2,
+   "sink": 0.15,
+   "spacing": 6.0,
+   "triangles": 3903
+  },
+  {
+   "name": "Batu 0",
+   "kind": "rock",
+   "block": 1.0,
+   "scaleMin": 0.6,
+   "scaleMax": 1.6,
+   "sink": 0.25,
+   "spacing": 3.0,
+   "triangles": 80
+  },
+  {
+   "name": "Batu 1",
+   "kind": "rock",
+   "block": 1.0,
+   "scaleMin": 0.6,
+   "scaleMax": 1.6,
+   "sink": 0.25,
+   "spacing": 3.0,
+   "triangles": 80
+  },
+  {
+   "name": "Batu 2",
+   "kind": "rock",
+   "block": 1.0,
+   "scaleMin": 0.6,
+   "scaleMax": 1.6,
+   "sink": 0.25,
+   "spacing": 3.0,
+   "triangles": 80
+  },
+  {
+   "name": "Batu 3",
+   "kind": "rock",
+   "block": 1.0,
+   "scaleMin": 0.6,
+   "scaleMax": 1.6,
+   "sink": 0.25,
+   "spacing": 3.0,
+   "triangles": 80
+  },
+  {
+   "name": "Batu 4",
+   "kind": "rock",
+   "block": 1.0,
+   "scaleMin": 0.6,
+   "scaleMax": 1.6,
+   "sink": 0.25,
+   "spacing": 3.0,
+   "triangles": 80
+  },
+  {
+   "name": "Spruce A",
+   "kind": "tree",
+   "block": 2.2,
+   "scaleMin": 0.75,
+   "scaleMax": 1.25,
+   "sink": 0.15,
+   "spacing": 5.0,
+   "triangles": 268
+  },
+  {
+   "name": "Spruce B",
+   "kind": "tree",
+   "block": 2.2,
+   "scaleMin": 0.75,
+   "scaleMax": 1.25,
+   "sink": 0.15,
+   "spacing": 5.0,
+   "triangles": 308
+  },
+  {
+   "name": "Spruce C",
+   "kind": "tree",
+   "block": 2.2,
+   "scaleMin": 0.75,
+   "scaleMax": 1.25,
+   "sink": 0.15,
+   "spacing": 5.0,
+   "triangles": 328
+  },
+  {
+   "name": "Spruce F",
+   "kind": "tree",
+   "block": 2.2,
+   "scaleMin": 0.75,
+   "scaleMax": 1.25,
+   "sink": 0.15,
+   "spacing": 5.0,
+   "triangles": 308
+  }
+ ]
+}

@@ -1,0 +1,821 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using Debug = UnityEngine.Debug;
+
+namespace Rts.Ui
+{
+    /// <summary>
+    /// Editor-only automated check of the map editor and of editor maps in the game view.
+    /// Runs when Logs/RtsUiCheck/editor-check-request.json exists: enters Play Mode, writes screenshots and
+    /// editor-check-report.txt next to the request, then quits Unity if the request asks for it.
+    /// </summary>
+    [InitializeOnLoad]
+    internal sealed class MapEditorCheck : MonoBehaviour
+    {
+        [Serializable] private sealed class Request { public string stage = "all"; public bool quit = true; }
+
+        private const int ShotWidth = 960, ShotHeight = 540;
+        private static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/RtsUiCheck"));
+        private static string RequestPath => Path.Combine(Folder, "editor-check-request.json");
+
+        private Request request;
+        private readonly List<string> report = new();
+        private readonly List<string> errors = new();
+
+        static MapEditorCheck()
+        {
+            EditorApplication.delayCall += () =>
+            {
+                if (!EditorApplication.isPlayingOrWillChangePlaymode && File.Exists(RequestPath))
+                    EditorApplication.isPlaying = true;
+            };
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Schedule()
+        {
+            if (!File.Exists(RequestPath)) return;
+            var host = new GameObject("Map editor check");
+            DontDestroyOnLoad(host);
+            var run = host.AddComponent<MapEditorCheck>();
+            run.request = JsonUtility.FromJson<Request>(File.ReadAllText(RequestPath));
+            File.Delete(RequestPath);
+        }
+
+        private void OnEnable() => Application.logMessageReceived += Log;
+        private void OnDisable() => Application.logMessageReceived -= Log;
+
+        private void Log(string message, string stack, LogType type)
+        {
+            if (type is LogType.Error or LogType.Exception or LogType.Assert)
+                errors.Add($"{type}: {message} | {stack.Split('\n')[0]}");
+        }
+
+        private void Note(string line)
+        {
+            report.Add(line);
+            File.WriteAllLines(Path.Combine(Folder, "editor-check-report.txt"), report);
+        }
+
+        private IEnumerator Start()
+        {
+            yield return null;
+            var ui = FindAnyObjectByType<RtsInterface>();
+            if (ui != null && request.stage != "loading") ui.gameObject.SetActive(false);
+            Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
+            if (request.stage is "diag") yield return Diagnose();
+            if (request.stage is "look" or "visual") yield return Looks();
+            if (request.stage is "all" or "game" or "visual") yield return GameViews();
+            if (request.stage is "all" or "editor") yield return EditorRun();
+            if (request.stage is "match") yield return MatchRun();
+            if (request.stage is "shots") yield return ShotsRun();
+            if (request.stage is "zoom") yield return ZoomRun();
+            if (request.stage is "loading") yield return LoadingRun(ui);
+            if (request.stage is "rocks") yield return RocksRun();
+            if (request.stage is "icons") yield return IconsRun();
+            if (request.stage is "build") yield return BuildRun();
+            if (request.stage is "tracks") yield return TracksRun();
+            if (request.stage is "scars") yield return ScarsRun();
+            if (request.stage is "release") yield return ReleaseRun();
+            foreach (string error in errors) Note("ERROR " + error);
+            Note(errors.Count == 0 ? "DONE no errors" : $"DONE {errors.Count} errors");
+            Destroy(gameObject);
+            if (request.quit) EditorApplication.Exit(errors.Count == 0 ? 0 : 3);
+            else EditorApplication.isPlaying = false;
+        }
+
+        // ---------------------------------------------------------------- game views
+
+        // Fire test (10 Light Tanks shooting): are tracers moving every rendered frame, or in steps?
+        private IEnumerator ShotsRun()
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, fireTest: true, mapKey: "galangan", mapTitle: "Galangan"); }
+            catch (Exception exception) { Note($"FAIL fire test: {exception.Message}"); yield break; }
+            var combat = match.GetComponent<CombatEffects>();
+            var world = match.GetComponent<GalanganPathTest>();
+            var heads = new List<Vector3>();
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 120 && combat.TestTracers(heads) == 0) yield return null;
+            Note($"SHOTS first tracer after {watch.Elapsed.TotalSeconds:0} s");
+            var previous = new List<Vector3>();
+            Vector3? lastHead = null;
+            var steps = new List<float>();
+            int frames = 0;
+            watch.Restart();
+            while (watch.Elapsed.TotalSeconds < 4)
+            {
+                yield return null;
+                frames++;
+                combat.TestTracers(heads);
+                if (heads.Count > 0) lastHead = heads[0];
+                foreach (var head in heads)
+                {
+                    float best = 15f;
+                    foreach (var before in previous) best = Mathf.Min(best, Vector3.Distance(head, before));
+                    if (best < 15f) steps.Add(best);
+                }
+                previous.Clear();
+                previous.AddRange(heads);
+            }
+            if (steps.Count > 0)
+            {
+                steps.Sort();
+                float still = steps.FindAll(d => d < .01f).Count / (float)steps.Count;
+                float mean = 0f;
+                foreach (float d in steps) mean += d;
+                mean /= steps.Count;
+                Note($"SHOTS {frames} frames in 4 s ({frames / 4f:0} fps), {steps.Count} tracer steps: " +
+                     $"standing still {still:P0}, median {steps[steps.Count / 2]:0.00} m, mean {mean:0.00} m, " +
+                     $"p90 {steps[steps.Count * 9 / 10]:0.00} m, max {steps[^1]:0.00} m");
+            }
+            else Note("SHOTS no tracer steps measured");
+            yield return Capture(world.View, "shots.png");
+            // Close look at the firing line: gun smoke left at the muzzles.
+            if (lastHead is Vector3 near)
+            {
+                world.Suspended = true;
+                Pose(world.View, world.SurfaceHeight, near, 14f, 42f, 25f);
+                yield return new WaitForSecondsRealtime(1.2f);
+                yield return Capture(world.View, "shots-mid.png");
+                yield return new WaitForSecondsRealtime(.3f);
+                yield return Capture(world.View, "shots-close.png");
+            }
+            match.gameObject.SetActive(false);
+            Destroy(match.gameObject);
+            yield return new WaitForSecondsRealtime(1f);
+        }
+
+        // Start a match through the real menu UI: log each loading stage with its time, screenshot the page
+        // (screen capture, so the UI Toolkit page is included) and the first frame after it closes.
+        private IEnumerator LoadingRun(RtsInterface ui)
+        {
+            if (ui == null) { Note("FAIL no RtsInterface"); yield break; }
+            yield return null;
+            var watch = Stopwatch.StartNew();
+            ui.TestStartMatch("puncakedit");
+            string last = null;
+            bool early = false, mid = false;
+            while (watch.Elapsed.TotalSeconds < 240)
+            {
+                yield return new WaitForSecondsRealtime(.1f);
+                var match = ui.TestMatch;
+                if (match == null) continue;
+                if (match.LoadError != null) { Note($"LOADING error after {watch.Elapsed.TotalSeconds:0.0} s: {match.LoadError}"); break; }
+                var (text, progress, _) = match.Loading;
+                if (text != last) Note($"LOADING {watch.Elapsed.TotalSeconds,5:0.0} s  {progress:P0}  {text}");
+                last = text;
+                if (!early && watch.Elapsed.TotalSeconds > 2) { early = true; yield return ScreenShot("loading-early.png"); }
+                if (!mid && progress > .55f) { mid = true; yield return ScreenShot("loading-mid.png"); }
+                if (match.Loaded) break;
+            }
+            Note($"LOADING loaded={ui.TestMatch?.Loaded} after {watch.Elapsed.TotalSeconds:0.0} s");
+            yield return new WaitForSecondsRealtime(1f);
+            yield return ScreenShot("loading-done.png");
+        }
+
+        // Do rocks block in Recoil? Drive our mobile units straight through the biggest rock cluster near the base
+        // and measure how deep any unit centre gets inside a rock's blocking radius.
+        private IEnumerator RocksRun()
+        {
+            string text = Resources.Load<TextAsset>("PathTest/puncakedit/Map").text;
+            int start = text.IndexOf("\"trees\":[", StringComparison.Ordinal) + 9, end = text.IndexOf(",\"heights\":", StringComparison.Ordinal);
+            var rocks = new List<Vector3>();   // x, z, radius; trees block 2.2 / 1.606 m
+            foreach (string entry in text.Substring(start, end - start - 1).Split(new[] { "],[" }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var v = Array.ConvertAll(entry.Trim('[', ']').Split(','), s => float.Parse(s, System.Globalization.CultureInfo.InvariantCulture));
+                if (Mathf.Abs(v[2] - 2.2f) > .001f && Mathf.Abs(v[2] - 1.606f) > .001f) rocks.Add(new Vector3(v[0], v[1], v[2]));
+            }
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }
+            catch (Exception exception) { Note($"FAIL match: {exception.Message}"); yield break; }
+            var world = match.GetComponent<GalanganPathTest>();
+            var mobile = new List<(int Id, Vector3 Position)>();
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 150 && !match.Loaded) yield return new WaitForSecondsRealtime(.25f);
+            yield return new WaitForSecondsRealtime(1f);
+            match.TestMobile(mobile);
+            Note($"ROCKS {rocks.Count} rocks, loaded after {watch.Elapsed.TotalSeconds:0} s, {mobile.Count} mobile units");
+            if (mobile.Count == 0) yield break;
+            var from = new Vector2(mobile[0].Position.x, mobile[0].Position.z);
+            // Biggest rock within 200 m, aim 45 m past it so the straight line crosses it.
+            Vector3 best = default;
+            foreach (var r in rocks)
+                if (Vector2.Distance(new Vector2(r.x, r.y), from) < 200f && r.z > best.z) best = r;
+            var centre = new Vector2(best.x, best.y);
+            var goal2 = centre + (centre - from).normalized * 45f;
+            var goal = new Vector3(goal2.x, 0f, goal2.y);
+            int crossed = 0;
+            foreach (var r in rocks)
+            {
+                var p = new Vector2(r.x, r.y);
+                float t = Mathf.Clamp01(Vector2.Dot(p - from, goal2 - from) / (goal2 - from).sqrMagnitude);
+                if (Vector2.Distance(from + (goal2 - from) * t, p) < r.z) crossed++;
+            }
+            Note($"ROCKS order from ({from.x:0},{from.y:0}) to ({goal.x:0},{goal.z:0}) through rock r={best.z:0.0} m; straight line crosses {crossed} rocks");
+            match.TestMove(goal, mobile.ConvertAll(m => m.Id));
+            float deepest = 0f;
+            int samples = 0, inside = 0;
+            watch.Restart();
+            while (watch.Elapsed.TotalSeconds < 75)
+            {
+                yield return new WaitForSecondsRealtime(.1f);
+                match.TestMobile(mobile);
+                foreach (var (_, position) in mobile)
+                {
+                    samples++;
+                    var p = new Vector2(position.x, position.z);
+                    foreach (var r in rocks)
+                    {
+                        float depth = r.z - Vector2.Distance(p, new Vector2(r.x, r.y));
+                        if (depth > deepest) deepest = depth;
+                        if (depth > .75f) { inside++; break; }
+                    }
+                }
+                if (mobile.Count > 0 && Vector2.Distance(new Vector2(mobile[0].Position.x, mobile[0].Position.z), goal2) < 6f) break;
+            }
+            match.TestMobile(mobile);
+            float left = mobile.Count > 0 ? Vector2.Distance(new Vector2(mobile[0].Position.x, mobile[0].Position.z), goal2) : -1f;
+            Note($"ROCKS after {watch.Elapsed.TotalSeconds:0} s: {left:0.0} m from goal, deepest inside a rock radius {deepest:0.00} m, " +
+                 $"samples deeper than 0.75 m: {inside}/{samples}");
+            world.Suspended = true;
+            Pose(world.View, world.SurfaceHeight, new Vector3(best.x, 0f, best.y), 40f, 60f, 0f);
+            yield return new WaitForSecondsRealtime(.3f);
+            yield return Capture(world.View, "rocks.png");
+            match.gameObject.SetActive(false);
+            Destroy(match.gameObject);
+            yield return new WaitForSecondsRealtime(1f);
+        }
+
+        // Strategic icons: the base at close, mid and far zoom (the match's own camera, wheel-zoom path).
+        private IEnumerator IconsRun()
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }
+            catch (Exception exception) { Note($"FAIL match: {exception.Message}"); yield break; }
+            var world = match.GetComponent<GalanganPathTest>();
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 150 && !match.Loaded) yield return new WaitForSecondsRealtime(.25f);
+            // Let the AI build a little so there are several unit types.
+            yield return new WaitForSecondsRealtime(25f);
+            match.SelectArmy();
+            Note($"ICONS loaded after {watch.Elapsed.TotalSeconds:0} s, selection '{match.SelectionText}'");
+            var view = world.View;
+            var centre = new Vector2(view.pixelWidth * .5f, view.pixelHeight * .5f);
+            foreach (var (name, scale) in new[] { ("close", 40f), ("mid", 100f), ("far", 320f) })
+            {
+                world.TestZoom(scale, centre);
+                yield return new WaitForSecondsRealtime(1.2f);
+                yield return Capture(view, $"icons-{name}.png");
+            }
+            match.gameObject.SetActive(false);
+            Destroy(match.gameObject);
+            yield return new WaitForSecondsRealtime(1f);
+        }
+
+        // Engineer builds next to the base: printing look and build laser, a close shot every few seconds.
+        private IEnumerator BuildRun()
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }
+            catch (Exception exception) { Note($"FAIL match: {exception.Message}"); yield break; }
+            var world = match.GetComponent<GalanganPathTest>();
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 150 && !match.Loaded) yield return new WaitForSecondsRealtime(.25f);
+            yield return new WaitForSecondsRealtime(1f);
+            var (name, site) = match.TestBuild();
+            Note($"BUILD order '{name}' at ({site.x:0},{site.z:0})");
+            if (name == null) yield break;
+            world.Suspended = true;
+            for (int shot = 0; shot < 8; shot++)
+            {
+                yield return new WaitForSecondsRealtime(shot == 0 ? 5f : 3f);
+                Pose(world.View, world.SurfaceHeight, site + new Vector3(-6f, 0f, -4f), 18f, 36f, 35f);
+                Note($"BUILD t={watch.Elapsed.TotalSeconds:0} s {match.TestConstruction()} · {match.SelectionText}");
+                yield return Capture(world.View, $"build-{shot}.png");
+            }
+            match.gameObject.SetActive(false);
+            Destroy(match.gameObject);
+            yield return new WaitForSecondsRealtime(1f);
+        }
+
+        // Our engineer drives a curve away from the base: track marks behind it, close shot.
+        private IEnumerator TracksRun()
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }
+            catch (Exception exception) { Note($"FAIL match: {exception.Message}"); yield break; }
+            var world = match.GetComponent<GalanganPathTest>();
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 150 && !match.Loaded) yield return new WaitForSecondsRealtime(.25f);
+            yield return new WaitForSecondsRealtime(1f);
+            var mobile = new List<(int Id, Vector3 Position)>();
+            match.TestMobile(mobile);
+            if (mobile.Count == 0) { Note("TRACKS no mobile unit"); yield break; }
+            var from = mobile[0].Position;
+            var ids = mobile.ConvertAll(m => m.Id);
+            match.TestMove(from + new Vector3(-26f, 0f, -14f), ids);
+            yield return new WaitForSecondsRealtime(7f);
+            match.TestMove(from + new Vector3(-40f, 0f, 12f), ids);
+            yield return new WaitForSecondsRealtime(8f);
+            match.TestMobile(mobile);
+            Note($"TRACKS engineer drove {Vector3.Distance(from, mobile[0].Position):0} m, {match.TestTrackPoints()} mark points");
+            world.Suspended = true;
+            Pose(world.View, world.SurfaceHeight, from + new Vector3(-22f, 0f, -2f), 22f, 50f, 20f);
+            yield return new WaitForSecondsRealtime(.4f);
+            yield return Capture(world.View, "tracks.png");
+            Pose(world.View, world.SurfaceHeight, from + new Vector3(-24f, 0f, -10f), 8f, 40f, 30f);
+            yield return new WaitForSecondsRealtime(.4f);
+            yield return Capture(world.View, "tracks-close.png");
+            match.gameObject.SetActive(false);
+            Destroy(match.gameObject);
+            yield return new WaitForSecondsRealtime(1f);
+        }
+
+        // Permanent explosion scars: stamp a mix of hits beside the start units (engineer also drives, so its
+        // track marks show up too), then look from the RTS camera and close up.
+        private IEnumerator ScarsRun()
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }
+            catch (Exception exception) { Note($"FAIL match: {exception.Message}"); yield break; }
+            var world = match.GetComponent<GalanganPathTest>();
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 150 && !match.Loaded) yield return new WaitForSecondsRealtime(.25f);
+            yield return new WaitForSecondsRealtime(1f);
+            var mobile = new List<(int Id, Vector3 Position)>();
+            match.TestMobile(mobile);
+            if (mobile.Count == 0) { Note("SCARS no mobile unit"); yield break; }
+            var from = mobile[0].Position;
+            match.TestMove(from + new Vector3(-26f, 0f, -14f), mobile.ConvertAll(m => m.Id));
+            var centre = from + new Vector3(-36f, 0f, 26f);
+            var random = new System.Random(7);
+            float Spread() => (float)(random.NextDouble() * 2 - 1);
+            match.TestScar(centre, "artileri", 1);
+            match.TestScar(centre + new Vector3(7f, 0f, 4f), "artileri", 2);
+            for (int i = 0; i < 8; i++)
+                match.TestScar(centre + new Vector3(Spread() * 12f, 0f, Spread() * 9f), "", 10 + i);
+            for (int i = 0; i < 20; i++)
+                match.TestScar(centre + new Vector3(-6f + Spread() * 5f, 0f, -7f + Spread() * 3f), "small", 40 + i);
+            // Same spot hit again: marks must pile up, not replace each other.
+            match.TestScar(centre + new Vector3(.6f, 0f, .4f), "", 99);
+            yield return new WaitForSecondsRealtime(8f);
+            Note($"SCARS stamped {match.TestScarCount()}, peak {match.TestScarPeak()}, at {centre}, {match.TestScarInfo()}, track points {match.TestTrackPoints()}");
+            world.Suspended = true;
+            Pose(world.View, world.SurfaceHeight, centre, 24f, 52f, 20f);
+            yield return new WaitForSecondsRealtime(.5f);
+            yield return Capture(world.View, "scars.png");
+            Pose(world.View, world.SurfaceHeight, centre + new Vector3(2f, 0f, 1f), 7f, 38f, 30f);
+            yield return new WaitForSecondsRealtime(.4f);
+            yield return Capture(world.View, "scars-close.png");
+            Pose(world.View, world.SurfaceHeight, centre, 110f, 55f, 20f);
+            yield return new WaitForSecondsRealtime(.4f);
+            yield return Capture(world.View, "clouds.png");
+            yield return new WaitForSecondsRealtime(4f);
+            yield return Capture(world.View, "clouds-later.png");
+            match.gameObject.SetActive(false);
+            Destroy(match.gameObject);
+            yield return new WaitForSecondsRealtime(1f);
+        }
+
+        // The packaged Recoil (StreamingAssets/Recoil, no Python) as a standalone build would run it.
+        private IEnumerator ReleaseRun()
+        {
+            RecoilMoveSession.ForceRelease = true;
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }
+            catch (Exception exception) { Note($"FAIL match: {exception.Message}"); RecoilMoveSession.ForceRelease = false; yield break; }
+            var world = match.GetComponent<GalanganPathTest>();
+            var watch = Stopwatch.StartNew();
+            string last = null;
+            while (watch.Elapsed.TotalSeconds < 150 && !match.Loaded && match.LoadError == null)
+            {
+                var (text, _, _) = match.Loading;
+                if (text != last) Note($"RELEASE {watch.Elapsed.TotalSeconds,5:0.0} s  {text}");
+                last = text;
+                yield return new WaitForSecondsRealtime(.25f);
+            }
+            Note($"RELEASE loaded={match.Loaded} error={match.LoadError} after {watch.Elapsed.TotalSeconds:0.0} s");
+            var mobile = new List<(int Id, Vector3 Position)>();
+            match.TestMobile(mobile);
+            if (mobile.Count > 0)
+            {
+                var from = mobile[0].Position;
+                match.TestMove(from + new Vector3(-20f, 0f, -10f), mobile.ConvertAll(m => m.Id));
+                yield return new WaitForSecondsRealtime(8f);
+                match.TestMobile(mobile);
+                Note($"RELEASE {mobile.Count} own mobile units, first moved {Vector3.Distance(from, mobile[0].Position):0.0} m (Recoil pathfinding)");
+            }
+            else Note("RELEASE no mobile units");
+            yield return new WaitForSecondsRealtime(20f);
+            Note($"RELEASE after 28 s: {match.TestReport()}");
+            yield return Capture(world.View, "release.png");
+            match.gameObject.SetActive(false);
+            Destroy(match.gameObject);
+            RecoilMoveSession.ForceRelease = false;
+            yield return new WaitForSecondsRealtime(1f);
+        }
+
+        private IEnumerator ScreenShot(string name)
+        {
+            yield return new WaitForEndOfFrame();
+            var shot = ScreenCapture.CaptureScreenshotAsTexture();
+            var scaled = Downscale(shot, ShotWidth);
+            File.WriteAllBytes(Path.Combine(Folder, name), scaled.EncodeToPNG());
+            Destroy(shot);
+            Destroy(scaled);
+            Note($"SHOT {name}");
+        }
+
+        // Wheel zoom of the game camera: does it glide every frame, and how far / close does it look?
+        private IEnumerator ZoomRun()
+        {
+            var map = GalanganPathTest.Create("puncakedit", "Green Peak", terrainOnly: true);
+            yield return null;
+            yield return null;
+            var camera = map.View;
+            yield return Capture(camera, "zoom-overview.png");
+            var centre = new Vector2(camera.pixelWidth * .6f, camera.pixelHeight * .45f);
+            map.GroundPoint(centre, out var anchor);
+            foreach (var (name, goal) in new[] { ("mid", 60f), ("close", 4.5f), ("out", 200f) })
+            {
+                map.TestZoom(goal, centre);
+                var scales = new List<float> { camera.orthographicSize };
+                var heights = new List<float> { camera.transform.position.y };
+                var watch = Stopwatch.StartNew();
+                while (watch.Elapsed.TotalSeconds < 1.2)
+                {
+                    yield return null;
+                    scales.Add(camera.orthographicSize);
+                    heights.Add(camera.transform.position.y);
+                }
+                // Per-frame zoom steps in log space: smooth = no frame stands still before arriving, no spikes.
+                int settle = scales.FindIndex(s => Mathf.Abs(s / goal - 1f) < .01f);
+                float biggest = 0f;
+                int still = 0;
+                for (int i = 2; i < scales.Count && (settle < 0 || i <= settle); i++)
+                {
+                    float step = Mathf.Abs(Mathf.Log(scales[i] / scales[i - 1]));
+                    biggest = Mathf.Max(biggest, step);
+                    if (step < 1e-5f) still++;
+                }
+                float drift = map.GroundPoint(centre, out var under) && goal < 100f ? Vector2.Distance(
+                    new Vector2(under.x, under.z), new Vector2(anchor.x, anchor.z)) : -1f;
+                Note($"ZOOM {name}: {scales[0]:0.0} -> {camera.orthographicSize:0.0} in {(settle < 0 ? -1 : settle)} frames " +
+                     $"({scales.Count - 1} frames / 1.2 s), largest step {biggest * 100f:0.0}%, still frames {still}, " +
+                     $"camera y {heights[0]:0.0} -> {heights[^1]:0.0}, pitch {camera.transform.eulerAngles.x:0.0}, " +
+                     $"cursor drift {drift:0.00} m");
+                yield return Capture(camera, $"zoom-{name}.png");
+            }
+            map.gameObject.SetActive(false);
+            Destroy(map.gameObject);
+            yield return new WaitForSecondsRealtime(.5f);
+        }
+
+        // Faction II match on Puncak with Recoil: selection ring and move-order feedback (ping + dashed arrow).
+        private IEnumerator MatchRun()
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncak", mapTitle: "Puncak Hijau"); }
+            catch (Exception exception) { Note($"FAIL match: {exception.Message}"); yield break; }
+            var world = match.GetComponent<GalanganPathTest>();
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 150)
+            {
+                match.SelectArmy();
+                if (match.SelectionText != "Select a unit or building") break;
+                yield return new WaitForSecondsRealtime(.5f);
+            }
+            Note($"MATCH status '{match.Status}' after {watch.Elapsed.TotalSeconds:0} s, selection '{match.SelectionText}'");
+            yield return new WaitForSecondsRealtime(1f);
+            yield return Capture(world.View, "match-selected.png");
+            match.PointerOverWorld = true;
+            var view = world.View;
+            match.Click(new Vector2(view.pixelWidth * .7f, view.pixelHeight * .62f), true, false);
+            yield return new WaitForSecondsRealtime(.15f);
+            yield return Capture(world.View, "match-order-ping.png");
+            yield return new WaitForSecondsRealtime(.8f);
+            yield return Capture(world.View, "match-order-arrow.png");
+            Note($"MATCH after order: '{match.Status}'");
+            // Weapon ranges of everything we own, and the fog of war from further out.
+            match.TestSelectAll();
+            yield return new WaitForSecondsRealtime(1.5f);
+            Note($"MATCH ranges/fog: {match.TestReport()}");
+            yield return Capture(world.View, "match-ranges.png");
+            world.Suspended = true;   // stops the RTS camera from overriding the pose (no game pause here)
+            Pose(world.View, world.SurfaceHeight, Vector3.zero, 470f, 60f, 0f);
+            yield return new WaitForSecondsRealtime(.5f);
+            yield return Capture(world.View, "match-fog.png");
+            match.gameObject.SetActive(false);
+            Destroy(match.gameObject);
+            yield return new WaitForSecondsRealtime(1f);
+        }
+
+        private IEnumerator GameViews()
+        {
+            foreach (var (key, title) in new[] { ("puncak", "Puncak Hijau"), ("puncakedit", "Green Peak") })
+            {
+                GalanganPathTest map = null;
+                var watch = Stopwatch.StartNew();
+                try { map = GalanganPathTest.Create(key, title, terrainOnly: true); }
+                catch (Exception exception) { Note($"FAIL {key} create: {exception.Message}"); continue; }
+                map.Suspended = true;
+                Note($"MAP {key} created in {watch.ElapsedMilliseconds} ms");
+                yield return null;
+                yield return null;
+                var camera = map.View;
+                foreach (var (name, focus, size, pitch, yaw) in new[]
+                {
+                    ("overview", Vector3.zero, 445f, 55f, 0f),
+                    ("mid", new Vector3(-300f, 0f, 40f), 120f, 50f, 0f),
+                    ("close", new Vector3(-384f, 0f, -60f), 42f, 46f, 20f),
+                })
+                {
+                    Pose(camera, map.SurfaceHeight, focus, size, pitch, yaw);
+                    yield return null;
+                    yield return null;
+                    yield return Capture(camera, $"game-{key}-{name}.png");
+                }
+                Pose(camera, map.SurfaceHeight, new Vector3(-300f, 0f, 40f), 120f, 50f, 0f);
+                yield return Benchmark(camera, fps => Note($"FPS {key} mid 1080p {fps:0.0}"));
+                map.gameObject.SetActive(false);
+                Destroy(map.gameObject);
+                yield return null;
+            }
+        }
+
+        // ---------------------------------------------------------------- daylight candidates
+
+        // Looks compared by the "look" stage: the old default and the current one.
+        internal static Daylight[] Candidates() => new[] { Daylight.Clean, Daylight.Sanctuary };
+
+        // Why is the editor terrain darker than expected? Same pose, original vs editor map, shadows on/off.
+        private IEnumerator Diagnose()
+        {
+            var look = Daylight.Sanctuary;
+            foreach (var key in new[] { "puncak", "puncakedit" })
+            {
+                var map = GalanganPathTest.Create(key, key, terrainOnly: true);
+                map.Suspended = true;
+                yield return null;
+                var camera = map.View;
+                var graphics = camera.GetComponent<RtsGraphics>();
+                graphics.Apply(look);
+                var sun = RenderSettings.sun;
+                if (sun == null)
+                    foreach (var light in FindObjectsByType<Light>())
+                        if (light.type == LightType.Directional) { sun = light; break; }
+                var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+                Pose(camera, map.SurfaceHeight, new Vector3(-300f, 0f, 40f), 120f, 50f, 0f);
+                yield return null;
+                yield return null;
+                Note($"DIAG {key} sun={(sun != null ? sun.name : "none")} on={sun?.isActiveAndEnabled} i={sun?.intensity} " +
+                     $"shadows={sun?.shadows} mask={sun?.cullingMask} layers={sun?.renderingLayerMask} " +
+                     $"dist={pipeline?.shadowDistance} casc={pipeline?.shadowCascadeCount} cam={camera.name} " +
+                     $"far={camera.farClipPlane} near={camera.nearClipPlane} ortho={camera.orthographic}");
+                yield return Capture(camera, $"diag-{key}-shadow.png");
+                if (sun != null)
+                {
+                    sun.shadows = LightShadows.None;
+                    yield return null;
+                    yield return Capture(camera, $"diag-{key}-noshadow.png");
+                    sun.shadows = LightShadows.Soft;
+                    sun.intensity = 0f;
+                    yield return null;
+                    yield return Capture(camera, $"diag-{key}-nosun.png");
+                    sun.intensity = look.SunIntensity;
+                }
+                RtsGraphics.Look = Daylight.Sanctuary;
+                map.gameObject.SetActive(false);
+                Destroy(map.gameObject);
+                yield return null;
+            }
+        }
+
+        private IEnumerator Looks()
+        {
+            var map = GalanganPathTest.Create("puncakedit", "Green Peak", terrainOnly: true);
+            map.Suspended = true;
+            yield return null;
+            var camera = map.View;
+            var graphics = camera.GetComponent<RtsGraphics>();
+            foreach (var look in Candidates())
+            {
+                graphics.Apply(look);
+                foreach (var (name, focus, size, pitch, yaw) in new[]
+                {
+                    ("mid", new Vector3(-300f, 0f, 40f), 120f, 50f, 0f),
+                    ("close", new Vector3(-384f, 0f, 200f), 45f, 46f, 20f),
+                    ("wide", new Vector3(-120f, 0f, 0f), 260f, 38f, 30f),
+                })
+                {
+                    Pose(camera, map.SurfaceHeight, focus, size, pitch, yaw);
+                    yield return null;
+                    yield return null;
+                    yield return Capture(camera, $"look-{look.Name}-{name}.png");
+                }
+            }
+            RtsGraphics.Look = Daylight.Sanctuary;
+            map.gameObject.SetActive(false);
+            Destroy(map.gameObject);
+            yield return null;
+        }
+
+        // ---------------------------------------------------------------- editor
+
+        private IEnumerator EditorRun()
+        {
+            MapEditor editor = null;
+            string closedWith = "none";
+            editor = MapEditor.Open(key => closedWith = key ?? "menu");
+            yield return null;
+            yield return null;
+            Note($"EDITOR opened: {editor.Status}");
+
+            var watch = Stopwatch.StartNew();
+            editor.TestLoad("puncakedit");
+            Note($"EDITOR load puncakedit {watch.ElapsedMilliseconds} ms: {editor.Status}");
+            yield return null;
+            editor.TestLook(new Vector3(-330f, 0f, 60f), 140f, 55f, 0f);
+            yield return null;
+            yield return null;
+            yield return Shot("editor-puncakedit.png");
+            watch.Restart();
+            editor.TestStroke(1, 3, new Vector2(-330f, 60f), 1f, 18f);
+            Note($"EDITOR paint 18 m on 1024 map, 30 steps: {watch.ElapsedMilliseconds} ms");
+            editor.TestUndo();
+
+            // A fresh 512 m map exercising every tool with 180 degree symmetry.
+            editor.TestNew(512);
+            var map = editor.Document;
+            watch.Restart();
+            editor.TestStroke(0, 0, new Vector2(0f, 0f), 2.5f, 70f, 1f);          // hill in the middle
+            editor.TestStroke(0, 0, new Vector2(-120f, 140f), 2f, 40f, 1f);      // side hill (+ twin)
+            editor.TestStroke(0, 5, new Vector2(-60f, 40f), 2f, 50f, 1f);        // roughen
+            editor.TestStroke(0, 2, new Vector2(0f, 0f), 1f, 60f, 1f);           // smooth the top
+            editor.TestStroke(0, 3, new Vector2(-180f, -40f), 2f, 45f, 1f);      // flatten the west base
+            Note($"EDITOR height strokes {watch.ElapsedMilliseconds} ms, peak {map.HeightAt(0f, 0f):0.0} m, " +
+                 $"symmetric {Mathf.Abs(map.HeightAt(-120f, 140f) - map.HeightAt(120f, -140f)) < .01f}");
+            watch.Restart();
+            for (int i = 0; i < 9; i++)
+                editor.TestStroke(1, 3, new Vector2(-200f + i * 22f, -40f + i * 4f), .5f, 6f, 1.5f);   // dirt road
+            editor.TestStroke(1, 4, new Vector2(-40f, -170f), 1f, 30f, 1.5f);  // sand
+            editor.TestStroke(1, 2, new Vector2(-120f, 140f), 1f, 45f, 1f);    // dry grass on the hill
+            editor.TestStroke(1, 7, new Vector2(80f, 170f), 1f, 50f, 1.5f);    // forest floor
+            Note($"EDITOR paint strokes {watch.ElapsedMilliseconds} ms, road weight {map.Weight(3, -112f, -20f):0.00}, " +
+                 $"mirrored {map.Weight(3, 112f, 20f):0.00}");
+            editor.TestStroke(3, 0, new Vector2(-180f, -40f), .1f, 10f);       // start 1 (+ start 2)
+            editor.TestStroke(3, 2, new Vector2(-180f, 120f), .1f, 10f);       // start 3 (+ start 4)
+            foreach (var p in new[] { new Vector2(-150f, -80f), new Vector2(-210f, -10f), new Vector2(-150f, 0f),
+                         new Vector2(-60f, 150f), new Vector2(-20f, -60f) })
+                editor.TestStroke(4, 0, p, .1f, 10f);
+            watch.Restart();
+            editor.TestStroke(2, 1, new Vector2(80f, 170f), 2f, 50f, .5f);      // forest
+            editor.TestStroke(2, 1, new Vector2(-40f, 60f), 1.5f, 35f, .5f);
+            editor.TestStroke(2, 2, new Vector2(10f, 10f), 1f, 40f, .5f);       // rocks on the hill
+            Note($"EDITOR flora strokes {watch.ElapsedMilliseconds} ms, {map.Flora.Count} instances");
+            int before = map.Flora.Count;
+            editor.TestStroke(2, -1, new Vector2(80f, 170f), .3f, 15f);         // erase a gap
+            Note($"EDITOR erase removed {before - map.Flora.Count}, undo steps {editor.UndoCount}");
+            editor.TestUndo();
+            Note($"EDITOR undo restored flora: {map.Flora.Count == before}");
+            Note($"EDITOR starts {map.StartCount}, deposits {map.Iron.Count}");
+            editor.TestValidate();
+            foreach (var issue in editor.Issues) Note($"  ISSUE {(issue.Error ? "error" : "warn")} {issue.Text}");
+            Note($"EDITOR validate: {editor.Status}");
+
+            editor.TestLook(Vector3.zero, 290f, 55f, 0f);
+            yield return null;
+            yield return null;
+            yield return Shot("editor-new-overview.png");
+            editor.TestLook(new Vector3(-150f, 0f, -40f), 80f, 48f, 25f);
+            yield return null;
+            yield return null;
+            yield return Shot("editor-new-close.png");
+
+            watch.Restart();
+            editor.TestSave("ujieditor", "Uji Editor");
+            Note($"EDITOR save {watch.ElapsedMilliseconds} ms: {editor.Status}");
+            int flora = map.Flora.Count, iron = map.Iron.Count;
+            float peak = map.HeightAt(0f, 0f);
+            editor.TestLoad("ujieditor");
+            var loaded = editor.Document;
+            Note($"EDITOR reload flora {loaded.Flora.Count}/{flora} iron {loaded.Iron.Count}/{iron} " +
+                 $"peak {loaded.HeightAt(0f, 0f):0.00}/{peak:0.00} road {loaded.Weight(3, -112f, -20f):0.00}");
+            Destroy(editor.gameObject);
+            yield return null;
+
+            // The saved map as the game draws it (Resources after AssetDatabase.Refresh).
+            GalanganPathTest game = null;
+            try { game = GalanganPathTest.Create("ujieditor", "Uji Editor", terrainOnly: true); }
+            catch (Exception exception) { Note($"FAIL ujieditor in game: {exception.Message}"); }
+            if (game != null)
+            {
+                game.Suspended = true;
+                yield return null;
+                yield return null;
+                Pose(game.View, game.SurfaceHeight, Vector3.zero, 290f, 55f, 0f);
+                yield return null;
+                yield return Capture(game.View, "game-ujieditor-overview.png");
+                Pose(game.View, game.SurfaceHeight, new Vector3(-150f, 0f, -40f), 80f, 48f, 25f);
+                yield return null;
+                yield return Capture(game.View, "game-ujieditor-close.png");
+                Note($"GAME ujieditor editor terrain: {game.GetComponent<FloraRenderer>() != null}");
+                Destroy(game.gameObject);
+            }
+            Note($"EDITOR closed with {closedWith}");
+        }
+
+        // Full game view including the IMGUI panel.
+        private IEnumerator Shot(string name)
+        {
+            yield return new WaitForEndOfFrame();
+            var texture = ScreenCapture.CaptureScreenshotAsTexture();
+            var scaled = Downscale(texture, ShotWidth);
+            File.WriteAllBytes(Path.Combine(Folder, name), scaled.EncodeToPNG());
+            Note($"SHOT {name} (screen {texture.width}x{texture.height})");
+            Destroy(texture);
+            Destroy(scaled);
+        }
+
+        private static Texture2D Downscale(Texture2D source, int width)
+        {
+            int height = Mathf.Max(1, Mathf.RoundToInt(width * source.height / (float)source.width));
+            // Linear: the screenshot holds sRGB bytes already; an sRGB target would encode them twice.
+            var target = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+            Graphics.Blit(source, target);
+            var previous = RenderTexture.active;
+            RenderTexture.active = target;
+            var result = new Texture2D(width, height, TextureFormat.RGB24, false);
+            result.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+            result.Apply();
+            RenderTexture.active = previous;
+            RenderTexture.ReleaseTemporary(target);
+            return result;
+        }
+
+        private static void Pose(Camera camera, Func<Vector3, float> height, Vector3 target, float scale, float pitch, float yaw)
+        {
+            target.y = height(target);
+            var rotation = Quaternion.Euler(pitch, yaw, 0f);
+            float distance = camera.orthographic
+                ? Mathf.Max(11f, scale * Mathf.Max(1.95f, 1.1f / Mathf.Sin(pitch * Mathf.Deg2Rad)))
+                : scale / Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
+            camera.orthographicSize = scale;
+            if (!camera.orthographic) camera.farClipPlane = Mathf.Max(camera.farClipPlane, distance + 2000f);
+            camera.transform.SetPositionAndRotation(target - rotation * Vector3.forward * distance, rotation);
+        }
+
+        // Through the camera's normal frame, so instanced flora and post-processing are included.
+        private IEnumerator Capture(Camera camera, string name)
+        {
+            var previous = camera.targetTexture;
+            float aspect = camera.aspect;
+            var target = new RenderTexture(ShotWidth, ShotHeight, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
+            target.Create();
+            camera.targetTexture = target;
+            camera.aspect = ShotWidth / (float)ShotHeight;
+            yield return null;
+            yield return new WaitForEndOfFrame();
+            var active = RenderTexture.active;
+            RenderTexture.active = target;
+            var image = new Texture2D(ShotWidth, ShotHeight, TextureFormat.RGB24, false);
+            image.ReadPixels(new Rect(0, 0, ShotWidth, ShotHeight), 0, 0);
+            RenderTexture.active = active;
+            File.WriteAllBytes(Path.Combine(Folder, name), image.EncodeToPNG());
+            Note($"SHOT {name}");
+            Destroy(image);
+            camera.targetTexture = previous;
+            camera.aspect = aspect;
+            target.Release();
+            Destroy(target);
+        }
+
+        private static IEnumerator Benchmark(Camera camera, Action<double> done)
+        {
+            var previous = camera.targetTexture;
+            float aspect = camera.aspect;
+            var target = new RenderTexture(1920, 1080, 24, RenderTextureFormat.DefaultHDR) { antiAliasing = 4 };
+            target.Create();
+            camera.targetTexture = target;
+            camera.aspect = 1920f / 1080f;
+            for (int i = 0; i < 15; i++) yield return null;
+            var watch = Stopwatch.StartNew();
+            for (int i = 0; i < 60; i++) yield return null;
+            done(60 / watch.Elapsed.TotalSeconds);
+            camera.targetTexture = previous;
+            camera.aspect = aspect;
+            target.Release();
+            Destroy(target);
+        }
+    }
+}
+#endif

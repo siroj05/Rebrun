@@ -1,0 +1,1072 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
+
+namespace Rts.Ui
+{
+    internal sealed class Faction2Match : MonoBehaviour
+    {
+        private const string LightTank = "tank_ringan_f2";
+        private const string DefenseTower = "menara_pertahanan_f2";
+        private static readonly HashSet<string> MobileUnits = new()
+        {
+            "tank_insinyur_f2", "pengintai_f2", LightTank, "medium_tank_f2", "heavy_tank_f2",
+            "medium_tank_destroyer_f2", "riot_tank_f2", "artileri_ringan_f2", "medium_artileri_f2",
+            "robot_infanteri_f2", "robot_roket_f2", "robot_anti_swarm_f2"
+        };
+
+        // Archived pre-configuration Light Tank captures are still replayable in the Editor.
+        private static TrackedVehicleMotion.Track ArchivedLightTrack(string side, float gauge) => new()
+        {
+            Wheels = Enumerable.Range(0, 8).Select(index =>
+                ($"roda_{index}_{side}", (index == 0 || index == 7 ? 2.052732f : 3.2265568f) / 8f)).ToArray(),
+            Phases = Enumerable.Range(0, 8).Select(index =>
+                index == 0 ? $"track_{side}" : $"track_{side}_{index}").ToArray(),
+            Pitch = 2.0441864f / 8f,
+            HalfGauge = gauge / 8f,
+        };
+
+        internal sealed class Definition
+        {
+            internal int Id, Iron, Energy;
+            internal string Key, Name;
+            internal float Speed;
+            // Metres: weapon range, artillery minimum range, sight.
+            internal float Range, MinRange, Sight;
+            // Atlas cell of the strategic icon shown at far zoom (UnitIcons).
+            internal int Icon;
+            internal int[] Options;
+            internal TrackedVehicleMotion.Rig Rig;
+            internal WalkerMotion.Rig Gait;
+        }
+        private sealed class Unit
+        {
+            internal int Id, Team, Seen;
+            internal int LaunchSnapshot = -1;
+            internal Definition Definition;
+            internal Transform Model;
+            internal BoxCollider Hit;
+            internal LineRenderer Ring;
+            // Fog of war: an enemy seen only on radar shows as a blip instead of its model.
+            internal bool Visible = true;
+            internal GameObject Blip;
+            internal Vector3 Position, PreviousPosition;
+            internal Quaternion Rotation, PreviousRotation;
+            internal float Hp, MaxHp, Build;
+            internal float SlopePitch, SlopeRoll;
+            internal bool Grounded;
+            internal Dictionary<string, Transform> Parts;
+            internal TrackedVehicleMotion TrackedMotion;
+            internal WalkerMotion WalkerMotion;
+            internal BuildingCycle BuildingCycle;
+            internal readonly Dictionary<Transform, (PartPose Previous, PartPose Current, int Frame)> Poses = new();
+        }
+
+        private readonly struct PartPose
+        {
+            internal readonly Vector3 Position;
+            internal readonly Quaternion Rotation;
+            internal readonly bool Visible;
+
+            internal PartPose(Vector3 position, Quaternion rotation, bool visible)
+            {
+                Position = position;
+                Rotation = rotation;
+                Visible = visible;
+            }
+        }
+
+        private readonly Dictionary<int, Definition> definitions = new();
+        private readonly Dictionary<int, Unit> units = new();
+        private readonly Dictionary<Vector2, GameObject> deposits = new();
+        private readonly HashSet<Vector2> occupiedDeposits = new();
+        private readonly Dictionary<string, GameObject> prefabs = new();
+        private readonly Dictionary<string, Dictionary<string, WalkerMotion.Binding>> modelBindings = new();
+        private readonly Dictionary<int, (GameObject model, int frame)> wrecks = new();
+        private readonly List<string> snapshot = new();
+        private readonly HashSet<int> selection = new();
+        private readonly List<UnityEngine.Object> assets = new();
+        private GalanganPathTest terrain;
+        private RecoilMoveSession live;
+        private Material ringMaterial, rimMaterial;
+        private OrderFeedback feedback;
+        private RangeRings ranges;
+        private UnitIcons icons;
+        private ConstructionEffects construction;
+        private TrackMarks trackMarks;
+        private ScarMap scars;
+        // BEAM lines of the snapshot being received: builder, B/R/C, target unit (or wreck for C).
+        private readonly List<(int Builder, string Kind, int Target)> pendingBeams = new();
+        private readonly List<UnitIcons.Icon> iconList = new();
+        private readonly List<int> iconIds = new();
+        private FogOfWar fog;
+        private Material blipMaterial;
+        private readonly List<RangeRings.Circle> rangeCircles = new();
+        private Texture2D cursorNormal, cursorMove, cursorFight;
+        private int cursorShown = -1;
+        private CombatEffects combat;
+        private bool nativeEffects;
+        private int frame, builder, building;
+        // Complete snapshots received; the loading screen waits for the first ones with units.
+        private int snapshots;
+        private float firstUnitsAt = -1f;
+        private float snapshotTime;
+        // Recoil reports positions above the Unity terrain by a constant (1 m on Galangan).
+        // Learned from ground units and removed from effect positions.
+        private float groundBias = float.NaN;
+        private bool consecutiveSnapshot;
+        private bool focusedBase, fight;
+        private bool unityMotion = true;
+        private string notice = "";
+        private string bank = "";
+        private Vector3? lastImpact;
+        internal event Action SelectionChanged;
+        internal bool ProductionTest { get; private set; }
+        internal bool FireTest { get; private set; }
+        internal bool Spectator { get; private set; }
+        internal int Players { get; private set; } = 2;
+        // Set by the HUD: the pointer is over the map, not over a panel.
+        internal bool PointerOverWorld { get; set; }
+        // Attack move or building placement waits for a left click: no selection box then.
+        internal bool Armed => fight || building != 0;
+
+        // Same defaults as the skirmish menu: you blue, opponent red, ally teal, second opponent orange.
+        private static readonly Color[] TeamColors =
+            { new(.25f, .65f, 1f), new(1f, .24f, .18f), new(.10f, .80f, .72f), new(1f, .56f, .14f) };
+        internal string MatchClock => $"{frame / 1800:00}:{frame / 30 % 60:00}";
+        internal bool HasImpact => lastImpact.HasValue;
+        internal string MotionModeText => unityMotion ? "Unit motion: Unity" : "Unit motion: Recoil";
+        internal string ResourcesText => bank;
+        // Loading screen: everything is in once Recoil is connected, units have arrived and their models had a
+        // moment to settle (first instantiation hitches), or the session failed.
+        internal bool Loaded => live != null && live.Ready && firstUnitsAt >= 0f && Time.unscaledTime - firstUnitsAt > .6f;
+        internal string LoadError => live?.Error;
+        internal (string text, float progress, float seconds) Loading
+        {
+            get
+            {
+                if (live == null) return ("", 0f, 0f);
+                var (text, progress) = live.Stage;
+                if (live.Ready && !Loaded) (text, progress) = snapshots == 0 ? ("Waiting for the first game frame", .94f)
+                    : ("Placing units", .98f);
+                return (text, progress, live.Elapsed);
+            }
+        }
+        internal string Status => live.Error ?? (!live.Ready ? "Starting Recoil v3..."
+            : building != 0 ? $"Place {definitions[building].Name} · Right-click cancels"
+            : fight ? "Attack Move · Left-click a destination" : notice);
+        internal string SelectionText
+        {
+            get
+            {
+                if (selection.Count == 0) return "Select a unit or building";
+                if (selection.Count > 1) return $"{selection.Count} selected";
+                var unit = units[selection.First()];
+                return $"{unit.Definition.Name}   {unit.Hp:0}/{unit.MaxHp:0} HP"
+                    + (unit.Build < 1f ? $"   {unit.Build:P0} built" : "");
+            }
+        }
+        internal IEnumerable<Definition> BuildOptions => selection.Count == 1
+            ? units[selection.First()].Definition.Options.Where(definitions.ContainsKey).Select(id => definitions[id])
+            : Enumerable.Empty<Definition>();
+
+        internal static Faction2Match Create(bool productionTest, bool connect = true, bool fireTest = false,
+            bool spectator = false, string mapKey = "galangan", string mapTitle = "Galangan Runtuh", int players = 2)
+        {
+            var world = GalanganPathTest.Create(mapKey, mapTitle + " | Faction II", terrainOnly: true,
+                hideIron: true);
+            var match = world.gameObject.AddComponent<Faction2Match>();
+            match.terrain = world;
+            match.ProductionTest = productionTest;
+            match.FireTest = fireTest;
+            match.Spectator = spectator;
+            match.Players = players;
+            // Selection ring, cursors and order feedback in the style of the Galangan path test.
+            match.ringMaterial = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            // HDR green: a little above 1 so the ring catches the bloom and stays bright under the haze.
+            match.ringMaterial.SetColor("_BaseColor", new Color(.62f, 1.45f, .42f));
+            match.assets.Add(match.ringMaterial);
+            match.rimMaterial = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            match.rimMaterial.SetColor("_BaseColor", new Color(.015f, .05f, .01f));
+            match.assets.Add(match.rimMaterial);
+            match.cursorNormal = GalanganPathTest.LoadCursor("normal");
+            match.cursorMove = GalanganPathTest.LoadCursor("move");
+            match.cursorFight = Resources.Load<Texture2D>("RtsUi/Cursors/fight");
+            if (match.cursorNormal != null) match.assets.Add(match.cursorNormal);
+            if (match.cursorMove != null) match.assets.Add(match.cursorMove);
+            match.feedback = OrderFeedback.Attach(world, match.SelectionCentre);
+            match.ranges = RangeRings.Attach(world);
+            match.icons = UnitIcons.Attach(world.transform, world.View);
+            match.construction = ConstructionEffects.Attach(world.transform, world.View);
+            match.trackMarks = TrackMarks.Attach(world);
+            match.scars = ScarMap.Attach(world);
+            CloudShadows.Attach(match.gameObject);
+            match.fog = new FogOfWar(-world.HalfWidth, -world.HalfDepth);
+            match.blipMaterial = new Material(Shader.Find("Universal Render Pipeline/Unlit")) { name = "Radar blip" };
+            match.blipMaterial.SetColor("_BaseColor", new Color(1.3f, .22f, .16f));
+            match.assets.Add(match.blipMaterial);
+            match.combat = world.gameObject.AddComponent<CombatEffects>();
+            match.combat.Initialize(world);
+            if (connect)
+            {
+                string project = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+                match.live = new RecoilMoveSession(project, mapKey, false, faction2: true, productionTest: productionTest,
+                    fireTest: fireTest, spectator: spectator, players: players);
+                match.live.Message += match.Receive;
+            }
+            return match;
+        }
+
+        internal void SetPaused(bool paused)
+        {
+            terrain.Suspended = paused;
+            combat.Pause(paused);
+            live.Send(paused ? "PAUSE" : "RESUME");
+        }
+
+        // The loading page keeps the camera still until the match is in.
+        internal void HoldCamera(bool hold) => terrain.Suspended = hold;
+        internal void Overview() => terrain.ShowOverview();
+        internal void FocusAction()
+        {
+            if (lastImpact is Vector3 point) terrain.Focus(point);
+        }
+        internal void SetSpectatorSpeed(int speed) => live.Send($"SPEED {speed}");
+        internal void ArmFight() { building = 0; fight = selection.Count > 0; }
+        internal void Stop() => live.Send("STOP " + string.Join(",", selection));
+        internal void Toggle() => live.Send("TOGGLE " + string.Join(",", selection));
+        internal void ToggleMotionMode() => live.Send(unityMotion ? "POSEMODE RECOIL" : "POSEMODE UNITY");
+        internal bool Cancel()
+        {
+            bool active = fight || building != 0;
+            fight = false;
+            building = 0;
+            return active;
+        }
+
+        internal void Build(int option)
+        {
+            if (selection.Count != 1) return;
+            var unit = units[selection.First()];
+            if (!unit.Definition.Options.Contains(option)) return;
+            fight = false;
+            notice = "";
+            if (unit.Definition.Speed == 0)
+                live.Send($"BUILD {unit.Id} {option} 0 0");
+            else
+            {
+                builder = unit.Id;
+                building = option;
+            }
+        }
+
+        // Test hooks (MapEditorCheck "match" stage).
+        internal void TestSelectAll()
+        {
+            selection.Clear();
+            foreach (var unit in units.Values)
+                if (unit.Team == 0 && unit.Visible) selection.Add(unit.Id);
+            RefreshSelection();
+        }
+
+        // Check hooks for the blocker test: own mobile units, and a plain move order to a world point.
+        internal void TestMobile(List<(int Id, Vector3 Position)> into)
+        {
+            into.Clear();
+            foreach (var unit in units.Values)
+                if (unit.Team == 0 && unit.Definition.Speed > 0) into.Add((unit.Id, unit.Model.position));
+        }
+        internal void TestMove(Vector3 point, IEnumerable<int> ids) =>
+            live.Send(FormattableString.Invariant(
+                $"MOVE {(point.x + terrain.HalfWidth) * 8f:0.000} {(point.z + terrain.HalfDepth) * 8f:0.000} {string.Join(",", ids)}"));
+
+        internal string TestReport()
+        {
+            var armed = selection.Select(id => units[id]).Where(u => u.Definition.Range > 0f)
+                .Select(u => $"{u.Definition.Key} {u.Definition.Range:0}/{u.Definition.MinRange:0} m");
+            int enemies = units.Values.Count(u => u.Team % 2 == 1), blips = units.Values.Count(u => !u.Visible);
+            return $"selected {selection.Count}, armed [{string.Join(", ", armed)}], enemies sent {enemies}, " +
+                   $"radar blips {blips}, fog on {Shader.GetGlobalFloat("_FogOfWarOn")}";
+        }
+
+        internal void SelectArmy()
+        {
+            Cancel();
+            selection.Clear();
+            foreach (var unit in units.Values)
+                if (unit.Team == 0 && unit.Definition.Speed > 0) selection.Add(unit.Id);
+            RefreshSelection();
+        }
+
+        internal void Click(Vector2 screen, bool right, bool additive)
+        {
+            if (right && Cancel()) return;
+            if (right || fight || building != 0)
+            {
+                if (!terrain.GroundPoint(screen, out var point)) return;
+                float x = (point.x + terrain.HalfWidth) * 8f, z = (point.z + terrain.HalfDepth) * 8f;
+                if (building != 0)
+                {
+                    live.Send(FormattableString.Invariant($"BUILD {builder} {building} {x:0.000} {z:0.000}"));
+                    building = 0;
+                }
+                else if (selection.Count > 0)
+                {
+                    var enemy = right ? HitUnit(screen, own: false) : null;
+                    string ids = string.Join(",", selection);
+                    string context = enemy != null ? $"TARGET {enemy.Id} {ids}" : null;
+                    if (right && context == null && selection.Any(id =>
+                        units[id].Definition.Key == "tank_insinyur_f2"))
+                    {
+                        var ally = HitUnit(screen, own: true);
+                        if (ally != null && ally.Hp < ally.MaxHp && !selection.Contains(ally.Id))
+                            context = $"REPAIR {ally.Id} {ids}";
+                        else
+                        {
+                            foreach (var entry in wrecks)
+                            {
+                                if ((entry.Value.model.transform.position - point).sqrMagnitude > 5f) continue;
+                                context = $"RECLAIM {entry.Key} {ids}";
+                                break;
+                            }
+                        }
+                    }
+                    live.Send(context ?? FormattableString.Invariant($"{(fight ? "FIGHT" : "MOVE")} {x:0.000} {z:0.000} {ids}"));
+                    bool attackOrder = fight || enemy != null;
+                    feedback.Show(enemy != null ? enemy.Model.position : point, attackOrder);
+                    fight = false;
+                }
+                return;
+            }
+            var selected = HitUnit(screen, own: true);
+            if (!additive) selection.Clear();
+            if (selected != null && !selection.Add(selected.Id) && additive) selection.Remove(selected.Id);
+            RefreshSelection();
+        }
+
+        internal void SelectRectangle(Vector2 origin, Vector2 end, bool additive)
+        {
+            if (fight || building != 0) { Click(end, false, additive); return; }
+            if (!additive) selection.Clear();
+            var bounds = Rect.MinMaxRect(Mathf.Min(origin.x, end.x), Mathf.Min(origin.y, end.y),
+                Mathf.Max(origin.x, end.x), Mathf.Max(origin.y, end.y));
+            foreach (var unit in units.Values)
+                if (unit.Team == 0 && unit.Definition.Speed > 0 && bounds.Contains(terrain.View.WorldToScreenPoint(unit.Model.position)))
+                    selection.Add(unit.Id);
+            RefreshSelection();
+        }
+
+        private Unit HitUnit(Vector2 screen, bool own)
+        {
+            Physics.SyncTransforms();
+            var ray = terrain.View.ScreenPointToRay(screen);
+            Unit best = null;
+            float distance = terrain.View.farClipPlane;
+            foreach (var unit in units.Values)
+            {
+                // Own = the player's team 0. Enemies are the odd teams; even teams 2+ are allies (2v2).
+                if ((own ? unit.Team == 0 : unit.Team % 2 == 1) == false || !unit.Hit.Raycast(ray, out var hit, distance)) continue;
+                distance = hit.distance;
+                best = unit;
+            }
+            // Far out the models are a few pixels: the icon is what the player clicks.
+            if (best == null && icons.Hit(screen) is int index and >= 0 && units.TryGetValue(iconIds[index], out var iconUnit)
+                && (own ? iconUnit.Team == 0 : iconUnit.Team % 2 == 1))
+                best = iconUnit;
+            return best;
+        }
+
+        private void RefreshSelection()
+        {
+            foreach (var value in units.Values) value.Ring.gameObject.SetActive(selection.Contains(value.Id));
+            if (selection.Count == 0) feedback.Clear();
+            SelectionChanged?.Invoke();
+        }
+
+        private static LineRenderer RingLine(string name, Transform parent, Material material, float radius, float y)
+        {
+            var ring = new GameObject(name).AddComponent<LineRenderer>();
+            ring.transform.SetParent(parent, false);
+            ring.useWorldSpace = false;
+            ring.loop = true;
+            ring.sharedMaterial = material;
+            ring.receiveShadows = false;
+            ring.shadowCastingMode = ShadowCastingMode.Off;
+            ring.numCornerVertices = 2;
+            ring.positionCount = 48;
+            for (int i = 0; i < ring.positionCount; i++)
+            {
+                float angle = 2f * Mathf.PI * i / ring.positionCount;
+                ring.SetPosition(i, new Vector3(Mathf.Cos(angle) * radius, y, Mathf.Sin(angle) * radius));
+            }
+            return ring;
+        }
+
+        private void UpdateBeams()
+        {
+            construction.BeginBeams();
+            foreach (var (builderId, kind, targetId) in pendingBeams)
+            {
+                if (!units.TryGetValue(builderId, out var builder) || !builder.Visible) continue;
+                Transform target = null;
+                if (kind == "C") { if (wrecks.TryGetValue(targetId, out var wreck)) target = wreck.model.transform; }
+                else if (units.TryGetValue(targetId, out var unit) && unit.Visible) target = unit.Model;
+                if (target != null)
+                    construction.AddBeam(builder.Model, target, kind == "B" ? ConstructionEffects.Work.Build
+                        : kind == "C" ? ConstructionEffects.Work.Reclaim : ConstructionEffects.Work.Repair);
+            }
+            construction.EndBeams();
+        }
+
+        // Check hook: our engineer starts the first building it can make, 14 m beside itself. Returns the site.
+        internal (string Name, Vector3 Site) TestBuild()
+        {
+            var engineer = units.Values.FirstOrDefault(u => u.Team == 0 && u.Definition.Speed > 0 && u.Definition.Options.Length > 0);
+            if (engineer == null) return (null, default);
+            int option = engineer.Definition.Options.Where(definitions.ContainsKey)
+                .OrderBy(o => definitions[o].Iron)
+                .Where(o => definitions[o].Speed == 0 && !definitions[o].Key.Contains("ekstraktor"))
+                .OrderBy(o => definitions[o].Key.Contains("pabrik") ? 0 : 1).FirstOrDefault();
+            if (option == 0) return (null, default);
+            var site = engineer.Model.position + engineer.Model.right * 22f;
+            live.Send(FormattableString.Invariant(
+                $"BUILD {engineer.Id} {option} {(site.x + terrain.HalfWidth) * 8f:0.000} {(site.z + terrain.HalfDepth) * 8f:0.000}"));
+            return (definitions[option].Name, site);
+        }
+
+        // Check hook: sites being printed and lasers active.
+        internal string TestConstruction() => $"sites {construction.ActiveSites}, lasers {construction.ActiveBeams}";
+
+        // Team-coloured icons over every unit we can see (radar-only enemies keep their blip).
+        private void UpdateIcons()
+        {
+            iconList.Clear();
+            iconIds.Clear();
+            foreach (var unit in units.Values)
+            {
+                if (!unit.Visible) continue;
+                iconList.Add(new UnitIcons.Icon
+                {
+                    Position = unit.Model.position, Type = unit.Definition.Icon,
+                    Color = TeamColors[unit.Team % TeamColors.Length], Selected = selection.Contains(unit.Id),
+                });
+                iconIds.Add(unit.Id);
+            }
+            icons.Draw(iconList);
+        }
+
+        private void UpdateRanges()
+        {
+            rangeCircles.Clear();
+            foreach (int id in selection)
+            {
+                if (!units.TryGetValue(id, out var unit) || unit.Definition.Range <= 0f) continue;
+                rangeCircles.Add(new RangeRings.Circle
+                {
+                    Centre = unit.Model.position, Range = unit.Definition.Range, Minimum = unit.Definition.MinRange
+                });
+            }
+            ranges.Draw(rangeCircles);
+        }
+
+        private void LateUpdate()
+        {
+            if (live == null) return;
+            UpdateRanges();
+            UpdateIcons();
+            UpdateTrackMarks();
+        }
+
+        // Tracked vehicles we can see leave a mark under each belt (finished units only, not in the factory).
+        private void UpdateTrackMarks()
+        {
+            foreach (var unit in units.Values)
+            {
+                var rig = unit.Definition.Rig;
+                if (!unit.Visible || unit.Build < 1f || rig == null || rig.Tracks.Count == 0) continue;
+                var track = rig.Tracks[0];
+                unit.Parts.TryGetValue(track.Phases[0], out var belt);
+                trackMarks.Drive(unit.Id, unit.Model, track.HalfGauge, belt);
+            }
+        }
+
+        // Check hook: number of track mark points alive.
+        internal int TestTrackPoints() => trackMarks.PointCount;
+        internal int TestScarCount() => scars.Count;
+        internal Color TestScarPeak() => scars.TestPeak();
+        internal string TestScarInfo() => $"soot centre {scars.TestSootCentre} rect {scars.TestRect} on {Shader.GetGlobalFloat("_ScarOn")}";
+        internal void TestScar(Vector3 point, string kind, int seed) => scars.Hit(point, kind, 1f, seed);
+
+        // About 4 px bright ring on a 7 px dark rim at any zoom, never thinner than 0.4 m.
+        private void UpdateRingWidths()
+        {
+            var view = terrain.View;
+            if (view == null || selection.Count == 0) return;
+            float metersPerPixel = 2f * view.orthographicSize / Mathf.Max(1, view.pixelHeight);
+            float width = Mathf.Max(.4f, 4f * metersPerPixel), rim = Mathf.Max(.7f, 7f * metersPerPixel);
+            foreach (int id in selection)
+            {
+                if (!units.TryGetValue(id, out var unit)) continue;
+                unit.Ring.widthMultiplier = width;
+                unit.Ring.transform.GetChild(0).GetComponent<LineRenderer>().widthMultiplier = rim;
+            }
+        }
+
+        // Middle of the selected mobile units (start of the order arrow).
+        private Vector3? SelectionCentre()
+        {
+            Vector3 sum = Vector3.zero;
+            int count = 0;
+            foreach (int id in selection)
+            {
+                if (!units.TryGetValue(id, out var unit) || unit.Definition.Speed <= 0) continue;
+                sum += unit.Model.position;
+                count++;
+            }
+            return count == 0 ? null : sum / count;
+        }
+
+        // Normal arrow; move cursor with units selected over open ground; crosshair while attack move is armed.
+        private void UpdateCursor()
+        {
+            var mouse = Mouse.current;
+            int want = 0;
+            if (!terrain.Suspended && PointerOverWorld && mouse != null && !Spectator)
+            {
+                if (fight) want = 2;
+                else if (building == 0 && selection.Count > 0 && HitUnit(mouse.position.ReadValue(), own: true) == null)
+                    want = 1;
+            }
+            if (want == cursorShown) return;
+            cursorShown = want;
+            Texture2D texture = want == 2 ? cursorFight : want == 1 ? cursorMove : cursorNormal;
+            Vector2 hotspot = want != 0 && texture != null ? new Vector2(texture.width, texture.height) * .5f : Vector2.zero;
+            Cursor.SetCursor(texture, hotspot, CursorMode.Auto);
+        }
+
+        private void Update()
+        {
+            if (live == null) return;
+            UpdateCursor();
+            UpdateRingWidths();
+            fog.Update(Time.unscaledDeltaTime);
+            live.Tick();
+            // Interpolate between authoritative ticks. Blending from a lagging wheel
+            // transform can take the shortest arc in the wrong direction.
+            float blend = consecutiveSnapshot
+                ? Mathf.Clamp01((Time.unscaledTime - snapshotTime) * TrackedVehicleMotion.SampleRate) : 1f;
+            Present(blend, terrain.Suspended ? 0f : Time.unscaledDeltaTime);
+            combat.Present(blend);
+        }
+
+        internal void Present(float blend, float deltaTime)
+        {
+            float renderFrame = consecutiveSnapshot ? frame - 1 + blend : frame;
+            foreach (var unit in units.Values)
+            {
+                var t = unit.Model;
+                // The launch already uses the current Recoil tick's muzzle pose.
+                bool launching = unit.LaunchSnapshot == frame;
+                float unitBlend = launching ? 1f : blend;
+                t.SetPositionAndRotation(Vector3.Lerp(unit.PreviousPosition, unit.Position, unitBlend),
+                    Quaternion.Slerp(unit.PreviousRotation, unit.Rotation, unitBlend));
+                if (!unit.Visible)
+                {
+                    if (unit.Blip != null) unit.Blip.transform.position = t.position;
+                    continue;
+                }
+                Seat(unit, deltaTime);
+                foreach (var pair in unit.Poses)
+                {
+                    var motion = pair.Value;
+                    float step = motion.Frame == frame ? unitBlend : 1f;
+                    pair.Key.SetLocalPositionAndRotation(
+                        Vector3.Lerp(motion.Previous.Position, motion.Current.Position, step),
+                        Quaternion.Slerp(motion.Previous.Rotation, motion.Current.Rotation, step));
+                    bool visible = step < .5f ? motion.Previous.Visible : motion.Current.Visible;
+                    if (pair.Key.gameObject.activeSelf != visible) pair.Key.gameObject.SetActive(visible);
+                }
+                unit.TrackedMotion?.Present(deltaTime, launching ? frame : renderFrame);
+                unit.WalkerMotion?.Present(deltaTime);
+                unit.BuildingCycle?.Present(renderFrame);
+            }
+        }
+
+        private static float F(string value) => float.Parse(value, CultureInfo.InvariantCulture);
+        private static Vector2 Planar(Vector3 point) => new(point.x, point.z);
+
+        private void SyncIronDeposits()
+        {
+            foreach (var deposit in deposits)
+            {
+                bool free = !occupiedDeposits.Contains(deposit.Key);
+                foreach (Transform child in deposit.Value.transform)
+                {
+                    if (child.name == "soil") continue;
+                    if (child.gameObject.activeSelf != free) child.gameObject.SetActive(free);
+                }
+            }
+        }
+
+        internal void Receive(string line)
+        {
+            if (line.StartsWith("FRAME|", StringComparison.Ordinal)) snapshot.Clear();
+            else if (snapshot.Count == 0)
+            {
+                Apply(line);
+                return;
+            }
+
+            snapshot.Add(line);
+            if (line != "END") return;
+            foreach (string packet in snapshot) Apply(packet);
+            snapshot.Clear();
+        }
+
+        private void Apply(string line)
+        {
+            var p = line.Split('|');
+            switch (p[0])
+            {
+                case "DEF":
+                    int id = int.Parse(p[1]);
+                    definitions[id] = new Definition
+                    {
+                        Id = id, Key = p[2], Name = p[3], Speed = F(p[4]), Iron = Mathf.RoundToInt(F(p[5])),
+                        Energy = Mathf.RoundToInt(F(p[6])),
+                        Options = p[7].Length == 0 ? Array.Empty<int>() : Array.ConvertAll(p[7].Split(','), int.Parse),
+                        Range = p.Length > 8 ? F(p[8]) / 8f : 0f,
+                        MinRange = p.Length > 9 ? F(p[9]) / 8f : 0f,
+                        Sight = p.Length > 10 ? F(p[10]) / 8f : 0f,
+                        Icon = icons.TypeIndex(p.Length > 12 ? p[12] : ""),
+                    };
+                    break;
+                case "FOG": fog.Receive(p); break;
+                case "TRACKRIG":
+                    RigFor(definitions[int.Parse(p[1])]).Tracks.Add(new TrackedVehicleMotion.Track
+                    {
+                        Pitch = F(p[2]) / 8f,
+                        HalfGauge = F(p[3]) / 8f,
+                        Phases = p[4].Split(','),
+                        Wheels = p[5].Split(';').Select(wheel =>
+                        {
+                            var entry = wheel.Split(',');
+                            return (entry[0], F(entry[1]) / 8f);
+                        }).ToArray()
+                    });
+                    break;
+                case "TIRERIG":
+                    RigFor(definitions[int.Parse(p[1])]).Tires.Add(
+                        new TrackedVehicleMotion.Tire(p[2], p[3], F(p[4]) / 8f, F(p[7])));
+                    break;
+                case "RECOILRIG":
+                    var kick = RigFor(definitions[int.Parse(p[1])]);
+                    kick.Barrel = p[2];
+                    kick.RecoilDistance = F(p[3]) / 8f;
+                    kick.RecoilAttack = F(p[4]);
+                    kick.RecoilReturn = F(p[5]);
+                    break;
+                case "WALKRIG":
+                    var walker = definitions[int.Parse(p[1])];
+                    walker.Gait ??= new WalkerMotion.Rig { Stride = F(p[3]) / 8f };
+                    walker.Gait.Joints.Add(p[2], p[4].Length == 0 ? Array.Empty<float>() : Array.ConvertAll(p[4].Split(','), F));
+                    break;
+                case "FRAME":
+                    int nextFrame = int.Parse(p[1]);
+                    consecutiveSnapshot = nextFrame == frame + 1;
+                    snapshotTime = Time.unscaledTime;
+                    frame = nextFrame;
+                    combat.BeginSnapshot(frame);
+                    pendingBeams.Clear();
+                    occupiedDeposits.Clear();
+                    break;
+                case "DEPOSIT":
+                    var site = World(p, 2);
+                    deposits.Add(Planar(site), terrain.AddIronDeposit(site));
+                    SyncIronDeposits();
+                    break;
+                case "BANK":
+                    bank = $"Iron {p[1]} ({F(p[3]):+0.0;-0.0;0})    Energy {p[2]} ({F(p[4]):+0.0;-0.0;0})";
+                    break;
+                case "UNIT": ReceiveUnit(p); break;
+                case "BEAM": pendingBeams.Add((int.Parse(p[1]), p[2], int.Parse(p[3]))); break;
+                case "CYCLE":
+                    if (units.TryGetValue(int.Parse(p[1]), out var buildingUnit))
+                        buildingUnit.BuildingCycle?.SetActive(p[2] == "1");
+                    break;
+                case "POSEMODE":
+                    SwitchMotionMode(p[1] == "UNITY");
+                    break;
+                case "FXMODE": nativeEffects = p[1] == "V3"; break;
+                case "COMBATFX": ReceiveCombatEffect(p); break;
+                case "FIRE":
+                    if (units.TryGetValue(int.Parse(p[3]), out var shooter))
+                        shooter.TrackedMotion?.Fire(int.Parse(p[2]));
+                    break;
+                case "PIECE":
+                    if (units.TryGetValue(int.Parse(p[1]), out var owner) && owner.Parts.TryGetValue(p[2], out var part))
+                    {
+                        float xBasis = ModelXBasis(owner.Definition.Key);
+                        Vector3 forward = new(xBasis * F(p[6]), F(p[7]), F(p[8]));
+                        Vector3 up = new(xBasis * F(p[9]), F(p[10]), F(p[11]));
+                        if (forward.sqrMagnitude <= .01f || up.sqrMagnitude <= .01f) break;
+                        var pose = new PartPose(new Vector3(xBasis * F(p[3]), F(p[4]), F(p[5])),
+                            Quaternion.LookRotation(forward, up), p[12] == "0");
+                        var previous = owner.Poses.TryGetValue(part, out var motion) ? motion.Current : pose;
+                        owner.Poses[part] = (previous, pose, frame);
+                    }
+                    break;
+                case "WRECK":
+                    int wreckId = int.Parse(p[1]);
+                    if (!wrecks.TryGetValue(wreckId, out var wreck))
+                    {
+                        if (Resources.Load<TextAsset>("Faction2/Models/" + p[2].Replace('_', '-')) == null) break;
+                        wreck.model = Instantiate(LoadModel(p[2]), transform);
+                        wreck.model.name = p[2];
+                        wreck.model.SetActive(true);
+                        var wreckPosition = World(p, 3);
+                        wreckPosition.y = terrain.SurfaceHeight(wreckPosition);
+                        wreck.model.transform.SetPositionAndRotation(wreckPosition,
+                            Quaternion.Euler(0f, F(p[6]) * (360f / 65536f), 0f));
+                    }
+                    wrecks[wreckId] = (wreck.model, frame);
+                    break;
+                case "SHOT":
+                    combat.Projectile(World(p, 1), Vector(p, 4), p.Length > 7 ? int.Parse(p[7]) : -1,
+                        p.Length > 8 ? p[8] : "");
+                    break;
+                case "HIT":
+                    var impact = World(p, 1);
+                    if (Spectator) lastImpact = impact;
+                    // Archived captures predate the original v3 effect events.
+                    if (!nativeEffects)
+                    {
+                        combat.FallbackImpact(impact, true, false, frame);
+                        scars.Hit(impact, "small", 1f, frame);
+                    }
+                    break;
+                case "NOTICE": notice = p[1]; break;
+                case "END":
+                    snapshots++;
+                    if (firstUnitsAt < 0f && units.Count > 0) firstUnitsAt = Time.unscaledTime;
+                    bool changed = false;
+                    foreach (int unitId in units.Where(entry => entry.Value.Seen != frame).Select(entry => entry.Key).ToArray())
+                    {
+                        Destroy(units[unitId].Model.gameObject);
+                        if (units[unitId].Blip != null) Destroy(units[unitId].Blip);
+                        units.Remove(unitId);
+                        changed |= selection.Remove(unitId);
+                        if (unitId == builder) building = 0;
+                    }
+                    foreach (int wreckKey in wrecks.Where(entry => entry.Value.frame != frame).Select(entry => entry.Key).ToArray())
+                    {
+                        Destroy(wrecks[wreckKey].model);
+                        wrecks.Remove(wreckKey);
+                    }
+                    combat.EndSnapshot();
+                    UpdateBeams();
+                    SyncIronDeposits();
+                    if (changed) RefreshSelection();
+                    break;
+            }
+        }
+
+        private static TrackedVehicleMotion.Rig RigFor(Definition def) => def.Rig ??= new TrackedVehicleMotion.Rig
+        {
+            ChassisParts = new[] { "badan" },
+            Barrel = def.Key == LightTank ? "laras" : null,
+            RecoilDistance = .18f,
+            RecoilAttack = .04f,
+            RecoilReturn = .18f
+        };
+
+        private void SwitchMotionMode(bool useUnity)
+        {
+            if (unityMotion == useUnity) return;
+            unityMotion = useUnity;
+            foreach (var unit in units.Values)
+            {
+                if (unit.TrackedMotion != null)
+                {
+                    foreach (var part in unit.TrackedMotion.DriveParts) unit.Poses.Remove(part);
+                    unit.TrackedMotion.SetMode(useUnity);
+                }
+                if (unit.WalkerMotion != null)
+                {
+                    foreach (var part in unit.WalkerMotion.DriveParts) unit.Poses.Remove(part);
+                    unit.WalkerMotion.SetMode(useUnity);
+                }
+            }
+        }
+
+        private Vector3 World(string[] values, int index) =>
+            new(F(values[index]) / 8f - terrain.HalfWidth, F(values[index+1]) / 8f - (float.IsNaN(groundBias) ? 0f : groundBias),
+                F(values[index+2]) / 8f - terrain.HalfDepth);
+
+        // Puts a unit on the Unity terrain. Vehicles tilt with the ground under their footprint,
+        // walkers stay upright, and buildings sit on the lowest footprint corner so no edge floats.
+        private void Seat(Unit unit, float deltaTime)
+        {
+            var t = unit.Model;
+            Vector3 p = t.position;
+            float yaw = t.eulerAngles.y;
+            var heading = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 size = unit.Hit.size;
+            Vector3 forward = heading * Vector3.forward * Mathf.Max(.5f, size.z * .4f);
+            Vector3 right = heading * Vector3.right * Mathf.Max(.5f, size.x * .4f);
+            float frontLeft = terrain.SurfaceHeight(p + forward - right), frontRight = terrain.SurfaceHeight(p + forward + right);
+            float backLeft = terrain.SurfaceHeight(p - forward - right), backRight = terrain.SurfaceHeight(p - forward + right);
+            float center = terrain.SurfaceHeight(p);
+            if (!MobileUnits.Contains(unit.Definition.Key))
+            {
+                p.y = Mathf.Min(center, Mathf.Min(Mathf.Min(frontLeft, frontRight), Mathf.Min(backLeft, backRight)));
+                t.position = p;
+                return;
+            }
+            if (unit.Definition.Gait != null)
+            {
+                p.y = center;
+                t.position = p;
+                return;
+            }
+            float pitch = -Mathf.Atan((frontLeft + frontRight - backLeft - backRight) / (4f * forward.magnitude)) * Mathf.Rad2Deg;
+            float roll = Mathf.Atan((frontRight + backRight - frontLeft - backLeft) / (4f * right.magnitude)) * Mathf.Rad2Deg;
+            float follow = unit.Grounded ? 1f - Mathf.Exp(-12f * deltaTime) : 1f;
+            unit.SlopePitch = Mathf.Lerp(unit.SlopePitch, pitch, follow);
+            unit.SlopeRoll = Mathf.Lerp(unit.SlopeRoll, roll, follow);
+            unit.Grounded = true;
+            p.y = Mathf.Max(center, (frontLeft + frontRight + backLeft + backRight) * .25f);
+            t.SetPositionAndRotation(p, Quaternion.Euler(unit.SlopePitch, yaw, unit.SlopeRoll));
+        }
+
+        private static Vector3 Vector(string[] values, int index) =>
+            new(F(values[index]), F(values[index + 1]), F(values[index + 2]));
+
+        private void ReceiveCombatEffect(string[] p)
+        {
+            int seed = int.Parse(p[1]);
+            switch (p[2])
+            {
+                case "v2_muzzle":
+                    if (units.TryGetValue(int.Parse(p[10]), out var shooter)) shooter.LaunchSnapshot = frame;
+                    combat.Muzzle(int.Parse(p[13]), World(p, 3), Vector(p, 6), F(p[9]), p[14], seed);
+                    break;
+                case "rts_benturan":
+                    combat.FinishProjectile(int.Parse(p[7]), World(p, 4));
+                    combat.Impact(p[3], World(p, 4), new Vector3(F(p[10]), 0, F(p[11])), F(p[9]), seed);
+                    // Shells that miss and hit the ground leave a permanent scar; "baja" is a hit on armour.
+                    if (p[3] != "baja") scars.Hit(World(p, 4), p[3], F(p[9]), seed);
+                    break;
+                case "v2_impact":
+                    combat.FinishProjectile(int.Parse(p[6]), World(p, 3));
+                    combat.FallbackImpact(World(p, 3), p[7] == "true", p[8] == "true", seed);
+                    if (p[8] == "true") scars.Hit(World(p, 3), p[7] == "true" ? "small" : "", 1f, seed);
+                    break;
+                case "v2_hit_unit":
+                    combat.FinishProjectile(int.Parse(p[12]), World(p, 3));
+                    combat.ArtilleryUnitImpact(World(p, 3), Vector(p, 6), Vector(p, 9), seed);
+                    break;
+                case "v2_death":
+                    bool building = p[9] == "true";
+                    combat.Death(World(p, 3), building ? .55f * F(p[10]) : 3.8f * F(p[6]), building, seed);
+                    break;
+            }
+        }
+
+        private void ReceiveUnit(string[] p)
+        {
+            int id = int.Parse(p[1]), type = int.Parse(p[2]), team = int.Parse(p[3]);
+            if (!definitions.TryGetValue(type, out var def)) return;
+            Vector3 position = World(p, 4);
+            float surface = terrain.SurfaceHeight(position);
+            if (MobileUnits.Contains(def.Key))
+            {
+                float offset = F(p[5]) / 8f - surface;
+                groundBias = float.IsNaN(groundBias) ? offset : Mathf.Lerp(groundBias, offset, .02f);
+            }
+            position.y = surface;
+            if (def.Key == "ekstraktor_besi") occupiedDeposits.Add(Planar(position));
+            Quaternion rotation = Quaternion.Euler(0f, F(p[7]) * (360f / 65536f), 0f);
+            if (!units.TryGetValue(id, out var unit))
+            {
+                var model = Instantiate(LoadModel(def.Key), transform);
+                model.name = def.Name + " " + id;
+                model.SetActive(true);
+                var hit = model.AddComponent<BoxCollider>();
+                var block = new MaterialPropertyBlock();
+                block.SetColor("_Team", TeamColors[team % TeamColors.Length]);
+                var renderers = model.GetComponentsInChildren<MeshRenderer>();
+                Bounds bounds = new(Vector3.zero, Vector3.zero);
+                foreach (var renderer in renderers)
+                {
+                    renderer.SetPropertyBlock(block);
+                    bounds.Encapsulate(renderer.bounds);
+                }
+                hit.center = bounds.center;
+                hit.size = Vector3.Max(bounds.size, Vector3.one);
+                // Bold selection ring: a bright ring over a darker, wider rim so it reads on bright grass.
+                // Widths follow the zoom (UpdateRingWidths).
+                float radius = Mathf.Max(1.6f, Mathf.Max(hit.size.x, hit.size.z) * .6f);
+                var ring = RingLine("Selection", model.transform, ringMaterial, radius, .3f);
+                RingLine("Selection rim", ring.transform, rimMaterial, radius, .22f);
+                ring.gameObject.SetActive(false);
+                var parts = new Dictionary<string, Transform>();
+                foreach (Transform part in model.transform)
+                    if (part != ring.transform) parts[part.name] = part;
+                unit = units[id] = new Unit
+                {
+                    Id = id, Team = team, Model = model.transform, Hit = hit, Ring = ring, Definition = def, Parts = parts
+                };
+                model.transform.SetPositionAndRotation(position, rotation);
+                if (def.Key == LightTank && def.Rig == null)
+                {
+                    var archived = RigFor(def);
+                    archived.Tracks.Add(ArchivedLightTrack("kanan", 10.141686f));
+                    archived.Tracks.Add(ArchivedLightTrack("kiri", 10.141687f));
+                }
+                if (def.Rig != null)
+                {
+                    unit.TrackedMotion = model.AddComponent<TrackedVehicleMotion>();
+                    unit.TrackedMotion.Configure(def.Rig, parts, modelBindings[def.Key], unityMotion);
+                }
+                if (def.Gait != null)
+                {
+                    unit.WalkerMotion = model.AddComponent<WalkerMotion>();
+                    unit.WalkerMotion.Configure(def.Gait, modelBindings[def.Key], parts, unityMotion);
+                }
+                unit.BuildingCycle = BuildingCycle.Create(def.Key, parts);
+                if (!Spectator && !focusedBase && team == 0 && def.Key == (FireTest ? LightTank : "inti_komando_f2"))
+                {
+                    terrain.Focus(position);
+                    focusedBase = true;
+                }
+            }
+            unit.PreviousPosition = unit.Seen > 0 ? unit.Position : position;
+            unit.PreviousRotation = unit.Seen > 0 ? unit.Rotation : rotation;
+            unit.Seen = frame;
+            unit.Position = position;
+            unit.Rotation = rotation;
+            unit.Hp = F(p[8]);
+            unit.MaxHp = F(p[9]);
+            unit.Build = F(p[10]);
+            construction.Progress(unit.Model, unit.Build);
+            SetVisible(unit, p.Length <= 11 || p[11] != "0");
+        }
+
+        private void SetVisible(Unit unit, bool visible)
+        {
+            if (unit.Visible == visible) return;
+            unit.Visible = visible;
+            unit.Model.gameObject.SetActive(visible);
+            if (!visible && unit.Blip == null)
+            {
+                var blip = new GameObject("Radar blip " + unit.Id).AddComponent<LineRenderer>();
+                blip.transform.SetParent(transform, false);
+                blip.sharedMaterial = blipMaterial;
+                blip.useWorldSpace = false;
+                blip.loop = true;
+                blip.positionCount = 4;
+                blip.widthMultiplier = .6f;
+                blip.shadowCastingMode = ShadowCastingMode.Off;
+                blip.receiveShadows = false;
+                for (int i = 0; i < 4; i++)
+                {
+                    float angle = i * Mathf.PI * .5f;
+                    blip.SetPosition(i, new Vector3(Mathf.Cos(angle) * 2.4f, .5f, Mathf.Sin(angle) * 2.4f));
+                }
+                unit.Blip = blip.gameObject;
+            }
+            if (unit.Blip != null) unit.Blip.SetActive(!visible);
+            if (!visible && selection.Remove(unit.Id)) RefreshSelection();
+        }
+
+        private GameObject LoadModel(string key)
+        {
+            if (prefabs.TryGetValue(key, out var prefab)) return prefab;
+            string path = "Faction2/Models/" + key.Replace('_', '-');
+            var source = Resources.Load<TextAsset>(path);
+            if (source == null) throw new IOException("Missing Faction II mesh " + key);
+            var material = new Material(Resources.Load<Shader>("Faction2/V3Material"));
+            material.SetTexture("_BaseMap", Resources.Load<Texture2D>(path + "-t1"));
+            material.SetTexture("_Mask", Resources.Load<Texture2D>(path + "-t2"));
+            assets.Add(material);
+            prefab = new GameObject(key + " source");
+            prefab.transform.SetParent(transform, false);
+            prefab.SetActive(false);
+            using var stream = new BinaryReader(new MemoryStream(source.bytes));
+            float xBasis = ModelXBasis(key);
+            int count = stream.ReadInt32();
+            var parts = new Transform[count];
+            var parents = new int[count];
+            for (int i = 0; i < count; i++)
+            {
+                int nameLength = stream.ReadInt32();
+                parents[i] = stream.ReadInt32();
+                Vector3 pivot = new(xBasis * stream.ReadSingle(), stream.ReadSingle(), stream.ReadSingle());
+                var part = new GameObject(Encoding.UTF8.GetString(stream.ReadBytes(nameLength)));
+                parts[i] = part.transform;
+                part.transform.localPosition = pivot;
+                int numVertices = stream.ReadInt32(), numIndices = stream.ReadInt32();
+                if (numIndices == 0) continue;
+                var vertices = new Vector3[numVertices];
+                var normals = new Vector3[numVertices];
+                var uv = new Vector2[numVertices];
+                var indices = new int[numIndices];
+                for (int j = 0; j < numVertices; j++)
+                {
+                    vertices[j] = new Vector3(xBasis * stream.ReadSingle(), stream.ReadSingle(), stream.ReadSingle());
+                    normals[j] = new Vector3(xBasis * stream.ReadSingle(), stream.ReadSingle(), stream.ReadSingle());
+                    uv[j] = new Vector2(stream.ReadSingle(), stream.ReadSingle());
+                }
+                for (int j = 0; j < indices.Length; j++) indices[j] = stream.ReadInt32();
+                if (xBasis < 0f)
+                    for (int j = 0; j < indices.Length; j += 3)
+                        (indices[j + 1], indices[j + 2]) = (indices[j + 2], indices[j + 1]);
+                var mesh = new Mesh { name = part.name, indexFormat = numVertices > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
+                mesh.vertices = vertices;
+                mesh.normals = normals;
+                mesh.uv = uv;
+                mesh.triangles = indices;
+                assets.Add(mesh);
+                part.AddComponent<MeshFilter>().sharedMesh = mesh;
+                part.AddComponent<MeshRenderer>().sharedMaterial = material;
+            }
+            for (int i = 0; i < count; i++)
+                parts[i].SetParent(parents[i] == -1 ? prefab.transform : parts[parents[i]], false);
+            if (MobileUnits.Contains(key))
+            {
+                var binding = modelBindings[key] = new Dictionary<string, WalkerMotion.Binding>();
+                for (int i = 0; i < count; i++)
+                    binding.Add(parts[i].name, new WalkerMotion.Binding(
+                        parents[i] < 0 ? null : parts[parents[i]].name, parts[i].localPosition));
+            }
+            // Recoil sends model-space matrices, so each mesh uses the model as its parent.
+            foreach (var part in parts) part.SetParent(prefab.transform, true);
+            return prefabs[key] = prefab;
+        }
+
+        // World positions and headings already use Recoil's map axes. Reflect tracked
+        // and walking units, plus the tower's entire rig, together with their native poses.
+        private static float ModelXBasis(string key)
+        {
+            const string wreck = "_bangkai";
+            string model = key.EndsWith(wreck, StringComparison.Ordinal) ? key[..^wreck.Length] : key;
+            return model == DefenseTower || MobileUnits.Contains(model) ? -1f : 1f;
+        }
+
+        private void OnDestroy()
+        {
+            Cursor.SetCursor(null, Vector2.zero, CursorMode.Auto);
+            fog?.Dispose();
+            if (scars != null) Destroy(scars);
+            live?.Dispose();
+            foreach (var asset in assets) Destroy(asset);
+        }
+    }
+}

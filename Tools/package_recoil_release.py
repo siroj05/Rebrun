@@ -1,0 +1,82 @@
+"""Package Recoil for a standalone build: engine + prepared Faction II game + compiled maps.
+
+Run once on the development PC before building the player (no Python on the player's PC):
+    python Tools/package_recoil_release.py [map keys...]      (default: every map in RtsUi/Maps.json)
+Output: Assets/StreamingAssets/Recoil (read-only at run time). RecoilMoveSession writes start.txt and
+bridge.cfg per match into a write folder under the user's local app data. Port, token, playable depth and
+spectator go in through MODOPTIONS; the scenario (iron fields, starts) is picked by the skenario modoption.
+"""
+import json
+import shutil
+import sys
+
+from prepare_recoil_live import prepare
+from test_recoil_paths import ENGINE, PROJECT, WORK, map_dimensions
+
+OUT = PROJECT / "Assets/StreamingAssets/Recoil"
+ENGINE_FOLDERS = ("base", "fonts", "AI/Interfaces", "AI/Skirmish/NullAI", "doc")  # doc: GPL texts, AUTHORS
+
+CONFIG_LUA = """-- Release build: the session values come from the start script's MODOPTIONS.
+local options = Spring.GetModOptions and Spring.GetModOptions() or {}
+return {
+    port = tonumber(options.unity_port),
+    token = options.unity_token,
+    playableZ = tonumber(options.unity_playablez),
+    spectator = options.unity_spectator == "1",
+}
+"""
+
+
+def map_keys():
+    maps = json.loads((PROJECT / "Assets/Resources/RtsUi/Maps.json").read_text(encoding="utf-8-sig"))["maps"]
+    return [m["key"] for m in maps]
+
+
+def main(keys):
+    keys = keys or map_keys()
+    if OUT.exists():
+        shutil.rmtree(OUT)
+    OUT.mkdir(parents=True)
+    # Engine: the headless binary, its DLLs and the data folders the session copies used.
+    shutil.copy2(ENGINE / "spring-headless.exe", OUT)
+    shutil.copy2(ENGINE / "README-SDL.txt", OUT)
+    for dll in ENGINE.glob("*.dll"):
+        shutil.copy2(dll, OUT)
+    for folder in ENGINE_FOLDERS:
+        shutil.copytree(ENGINE / folder, OUT / folder)
+    (OUT / "maps").mkdir()
+
+    scenarios, catalogue = {}, {}
+    for index, key in enumerate(keys):
+        port = 900 + index
+        print(f"MAP {key}", flush=True)
+        prepare(port, "release", False, map_key=key, faction2=True)
+        session = WORK / f"recoil-live-{port}"
+        if index == 0:
+            shutil.copytree(session / "games", OUT / "games")
+        shutil.copy2(session / "maps/open.sdz", OUT / "maps" / f"{key}.sdz")
+        scenarios[key] = (session / "games/RTSPC.sdd/gamedata/skenario.lua").read_text(encoding="utf-8")
+        start = (session / "start.txt").read_text(encoding="ascii")
+        (OUT / f"start-{key}.txt").write_text(start, encoding="ascii")
+        folder = PROJECT / "Assets/Resources/PathTest" / key
+        config = json.loads((folder / "Map.json").read_text(encoding="utf-8")) if (folder / "Map.json").is_file() else None
+        if config is None:
+            raise SystemExit(f"Map.json missing for {key}")
+        _, _, depth = map_dimensions(config)
+        catalogue[key] = {"playableZ": depth * 8, "start": f"start-{key}.txt"}
+
+    game = OUT / "games/RTSPC.sdd"
+    # One game for every map: the skenario modoption picks the map's iron fields and starts.
+    body = ",\n".join(f'    ["{key}"] = (function()\n{text.strip()}\nend)()' for key, text in scenarios.items())
+    (game / "gamedata/skenario.lua").write_text(
+        f"local all = {{\n{body}\n}}\n"
+        "local key = Spring.GetModOptions and (Spring.GetModOptions() or {}).skenario\n"
+        f'return all[key] or all["{keys[0]}"]\n', encoding="utf-8")
+    (game / "LuaUI/unity_config.lua").write_text(CONFIG_LUA, encoding="utf-8")
+    (OUT / "maps.json").write_text(json.dumps(catalogue, indent=1), encoding="utf-8")
+    size = sum(f.stat().st_size for f in OUT.rglob("*") if f.is_file())
+    print(f"DONE {len(keys)} map(s), {size / 1e6:.0f} MB in {OUT}", flush=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
