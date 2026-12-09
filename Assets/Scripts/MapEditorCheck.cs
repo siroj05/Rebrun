@@ -324,7 +324,7 @@ namespace Rts.Ui
         // a sequence of close shots per kind while it walks.
         private IEnumerator GaitRun()
         {
-            const string kinds = "robot_infanteri,robot_infanteri_f2,robot_roket,robot_roket_f2,robot_skirmisher,robot_anti_swarm,robot_anti_swarm_f2";
+            const string kinds = "robot_infanteri,robot_infanteri_f2,robot_roket,robot_roket_f2,robot_skirmisher,robot_skirmisher_f2,robot_anti_swarm,robot_anti_swarm_f2";
             Environment.SetEnvironmentVariable("EXPERIMENTAL_PARADE", kinds);
             Faction2Match match;
             try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }

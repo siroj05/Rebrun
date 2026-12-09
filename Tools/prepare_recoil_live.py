@@ -174,6 +174,92 @@ end
     )
 
 
+def prepare_marksman_f2(game, defs_code):
+    """Marksman Robot F2 (sniper), only in experimental. Model, textures and build picture come from
+    Tools/recoil_units/robot_skirmisher_f2 (blender-assets/fraksi-2/robot-marksman-f2). Piece names match the
+    F1 Marksman, so it uses the same unit script and a copy of its rig. Returns defs.lua with the unit added."""
+    source = PROJECT / "Tools/recoil_units/robot_skirmisher_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(game / "gamedata/robot_skirmisher-rig.lua", game / "gamedata/robot_skirmisher_f2-rig.lua")
+    anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
+    assert anchor in defs_code, "defs.lua changed in v3"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Marksman Robot F2, the sniper version of the F1 Marksman (user 2026-12-09: "gua pilih stat B").
+-- Outranges its own sight (48 m), so shots past 48 m need a spotter. Slower and more fragile than the F1 Marksman.
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local def = salin(units.robot_skirmisher)
+    def.name, def.description = "Marksman Robot", "Long-range sniper. Needs a spotter beyond 48 m"
+    def.objectname, def.buildpic = "robot-skirmisher-f2.glb", "robot-skirmisher-f2.png"
+    def.health, def.speed = 140, 3.0 * 8
+    def.customparams.dasar, def.customparams.fraksi = "robot_skirmisher", "2"
+    def.weapons[1].name = "rts_robot_skirmisher_f2"
+    units.robot_skirmisher_f2 = def
+    local weapon = salin(weapons.rts_robot_skirmisher)
+    weapon.name, weapon.range, weapon.reloadtime, weapon.weaponVelocity = "Long Coil Rifle", 60 * 8, 5, 200 * 8
+    weapon.damage = {default = 160, berat = 160 * .8, bangunan = 160 * .6}
+    weapons.rts_robot_skirmisher_f2 = weapon
+    table.insert(units.pabrik_robot_f2.buildOptions, "robot_skirmisher_f2")
+    padananF2.robot_skirmisher_f2 = "robot_skirmisher"
+    table.insert(fraksi.armor.ringan, "robot_skirmisher_f2")
+end
+""", 1)
+
+
+def marksman_ai_patches():
+    """AI production of the Marksman, following BARb's role system (user 2026-12-09: "kerjain"):
+    - F1 Marksman = BARb "skirmish": small routine weight, hard limit 8 (like the Rocketeer/Aggravator limit 10).
+    - F2 Marksman (sniper) = BARb "anti_heavy_ass" (Sharpshooter): tiny routine weight, hard limit 8, plus a
+      response to visible enemy heavy armour: order while sniper iron < 1.5 x visible heavy iron, capped at 40 %
+      of the army's iron (response.json max_percent .40).
+    F.versi resolves robot_skirmisher to each faction's own version; entries in `f2` override it for Faction II."""
+    return [
+        # Robot weights
+        ("""local bobotRobot = {
+    {nama = "robot_anti_swarm", dasar = .7, lawanBerat = 0, lawanRingan = 0, antiGerombolan = true},
+""", """local bobotRobot = {
+    {nama = "robot_anti_swarm", dasar = .7, lawanBerat = 0, lawanRingan = 0, antiGerombolan = true},
+    {nama = "robot_skirmisher", dasar = .4, lawanBerat = .1, lawanRingan = .1, maks = 8,
+        f2 = {dasar = .2, lawanBerat = 0, lawanRingan = 0, sniper = true}},
+"""),
+        # Faction II overrides
+        ("""            salinan.def = def
+""", """            salinan.def = def
+            if b.f2 and UnitDefs[def].customParams.fraksi == "2" then
+                for k, v in pairs(b.f2) do salinan[k] = v end
+            end
+"""),
+        # Iron value of visible heavy enemies
+        ("besiInfanteri = 0, besiRaider = 0}", "besiInfanteri = 0, besiRaider = 0, besiBerat = 0}"),
+        ("""                        hasil[kelas] = hasil[kelas] + 1
+""", """                        hasil[kelas] = hasil[kelas] + 1
+                        if kelas == "berat" then hasil.besiBerat = hasil.besiBerat + def.metalCost end
+"""),
+        # Sniper response
+        ("""    local function produksiBerbobot(""", """    local function bobotSniper(b, terlihat, anggaran, hidup)
+        if not b.sniper then return 0 end
+        local biaya = UnitDefs[b.def].metalCost
+        local besiSniper = (hidup + 1) * biaya
+        local ancaman = 1.5 * terlihat.besiBerat
+        local pagu = math.max(2 * biaya, (anggaran.pasukan + biaya) * .40)
+        if ancaman <= 0 or besiSniper > math.min(ancaman, pagu) then return 0 end
+        return math.min(10, 4 + 4 * ancaman / besiSniper)
+    end
+
+    local function produksiBerbobot("""),
+        ("""                local counter = bobotCounter(b, terlihat, anggaran)
+""", """                local counter = bobotCounter(b, terlihat, anggaran) + bobotSniper(b, terlihat, anggaran, hidup)
+"""),
+    ]
+
+
 def prepare_faction2(scratch, game, original_game, config, map_name, port, token, production_test, fire_test=False, spectator=False, map_key="galangan",
                      players=2, factions=None):
     # Keep the complete v3 game, including its economy, weapons, and both factions' AI.
@@ -197,7 +283,8 @@ end
         with (game / "scripts" / name).open("a", encoding="utf-8") as script:
             script.write('\nVFS.Include("scripts/experimental_aim_gate.lua")(unitID, script)\n')
     defs = game / "gamedata/defs.lua"
-    defs.write_text("local source = (function()\n" + defs.read_text(encoding="utf-8-sig") + """
+    defs_code = prepare_marksman_f2(game, defs.read_text(encoding="utf-8-sig"))
+    defs.write_text("local source = (function()\n" + defs_code + """
 end)()
 for key, unit in pairs(source.unitdefs) do
     if key:match("_f2$") then
@@ -232,6 +319,37 @@ return {{
     awal = {{{awal_lua}}},
 }}
 """, encoding="utf-8")
+    # AI build order: the robot factory (250 iron) first, the vehicle factory after the first extractor and pump.
+    # v3 built the robot factory only after three extractors, so robots arrived late in every match.
+    ai = game / "LuaRules/Gadgets/lawan_skenario.lua"
+    ai_code = ai.read_text(encoding="utf-8-sig")
+    v3_order = """    {unit = "pabrik_kendaraan", jumlah = 1},
+    {unit = "ekstraktor_besi", jumlah = 1},
+    {unit = "pompa_minyak", jumlah = 1},
+    {unit = "ekstraktor_besi", jumlah = 3},
+    {unit = "pabrik_robot", jumlah = 1},
+"""
+    robot_first = """    {unit = "pabrik_robot", jumlah = 1},
+    {unit = "ekstraktor_besi", jumlah = 1},
+    {unit = "pompa_minyak", jumlah = 1},
+    {unit = "pabrik_kendaraan", jumlah = 1},
+    {unit = "ekstraktor_besi", jumlah = 3},
+"""
+    # Idle engineers assist the vehicle factory; until it exists, the robot factory.
+    v3_assist = """                if not selesai and pabrikJadi[1] then
+                    local kx, _, kz = sp.GetUnitPosition(kerja)
+                    local dekat, d0
+                    for _, f in ipairs(pabrikJadi) do"""
+    assist_either = """                local bantuPabrik = pabrikJadi[1] and pabrikJadi or robotJadi
+                if not selesai and bantuPabrik[1] then
+                    local kx, _, kz = sp.GetUnitPosition(kerja)
+                    local dekat, d0
+                    for _, f in ipairs(bantuPabrik) do"""
+    patches = [(v3_order, robot_first), (v3_assist, assist_either)] + marksman_ai_patches()
+    for old, new in patches:
+        assert ai_code.count(old) == 1, f"lawan_skenario.lua changed in v3: {old[:60]!r}"
+        ai_code = ai_code.replace(old, new, 1)
+    ai.write_text(ai_code, encoding="utf-8")
     shutil.copy2(PROJECT / "Tools/recoil_unity_faction2.lua", game / "LuaUI/main.lua")
     shutil.copy2(PROJECT / "Tools/recoil_unity_hud.lua", game / "LuaUI/experimental_hud.lua")
     shutil.copy2(PROJECT / "Tools/recoil_unity_faction2_fx.lua", game / "LuaRules/Gadgets/experimental_fx.lua")

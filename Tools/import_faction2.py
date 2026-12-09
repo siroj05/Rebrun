@@ -16,7 +16,7 @@ COMPONENTS = {5126: "<f4", 5125: "<u4", 5123: "<u2", 5121: "u1"}
 DIMENSIONS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3}
 
 
-def model(source):
+def model(source, texture_dir=GAME / "unittextures"):
     glb = source.read_bytes()
     size, = struct.unpack_from("<I", glb, 12)
     data = json.loads(glb[20:20+size])
@@ -64,7 +64,7 @@ def model(source):
             vertices.tofile(out)
             faces.tofile(out)
     for i, texture in enumerate(textures, start=1):
-        shutil.copyfile(GAME / "unittextures" / texture, OUTPUT / f"{source.stem}-t{i}.png")
+        shutil.copyfile(texture_dir / texture, OUTPUT / f"{source.stem}-t{i}.png")
 
 
 def building_cycles():
@@ -96,5 +96,9 @@ if __name__ == "__main__":
     for source in sources:
         if source.exists():
             model(source)
+    # Units that exist only in experimental (prepare_recoil_live.py adds them to the Recoil copy).
+    extra = sorted((PROJECT / "Tools/recoil_units").glob("*/objects3d/*.glb"))
+    for source in extra:
+        model(source, source.parent.parent / "unittextures")
     building_cycles()
-    print(f"Imported {sum(source.exists() for source in sources)} models to {OUTPUT}")
+    print(f"Imported {sum(source.exists() for source in sources) + len(extra)} models to {OUTPUT}")

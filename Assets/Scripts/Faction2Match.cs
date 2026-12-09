@@ -20,7 +20,7 @@ namespace Rts.Ui
         {
             "tank_insinyur_f2", "pengintai_f2", LightTank, "medium_tank_f2", "heavy_tank_f2",
             "medium_tank_destroyer_f2", "riot_tank_f2", "artileri_ringan_f2", "medium_artileri_f2",
-            "robot_infanteri_f2", "robot_roket_f2", "robot_anti_swarm_f2",
+            "robot_infanteri_f2", "robot_roket_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2",
             "robot_insinyur", "pengintai", "tank_ringan", "medium_tank", "heavy_tank",
             "medium_tank_destroyer", "riot_tank", "artileri_ringan", "medium_artileri",
             "robot_infanteri", "robot_roket", "robot_anti_swarm", "robot_skirmisher"
