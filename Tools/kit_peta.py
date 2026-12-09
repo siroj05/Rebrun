@@ -40,26 +40,31 @@ COLOR_SIZE, NORMAL_SIZE = 2048, 1024
 
 # index, name, colour, normal, tile size, angle, target (linear), roughness, normal strength, triplanar
 LAYERS = [
-    (0, "Rumput hijau", SOURCES / "grass_ground_diff_4k.jpg", SOURCES / "grass_ground_nor_gl_4k.jpg",
-     3.6, 7, (0.105, 0.172, 0.072), 0.88, 1.5, 0),
-    (1, "Rumput lembap", SOURCES / "grass_ground_diff_4k.jpg", SOURCES / "grass_ground_nor_gl_4k.jpg",
-     4.3, -23, (0.082, 0.142, 0.060), 0.84, 1.5, 0),
-    (2, "Rumput kering", SOURCES / "leafy_grass_diff_2k.jpg", SOURCES / "leafy_grass_nor_gl_2k.jpg",
-     5.2, -39, (0.150, 0.180, 0.088), 0.9, 1.5, 0),
-    (3, "Tanah jalan", WADI / "MudSurface.png", WADI / "MudNormal.png",
-     4.4, 18, (0.271, 0.190, 0.104), 0.8, 1.0, 0),
-    (4, "Pasir", SOURCES / "coast_sand_02_diff_4k.jpg", SOURCES / "coast_sand_02_nor_gl_4k.jpg",
-     4.0, -11, (0.329, 0.271, 0.160), 0.92, 0.8, 0),
+    # Versions: "<name> 1" replaced "<name> 0" on 2026-12-09 (vivid green grass and pale sand, colour study
+    # blender-assets/peta/kit/studi-warna-bar.blend). Version 0 stays in kit-peta.blend, collection
+    # "Kit Lapisan | arsip". Version 0 targets: L0 (0.105, 0.172, 0.072), L1 (0.082, 0.142, 0.060),
+    # L2 (0.150, 0.180, 0.088), L3 (0.271, 0.190, 0.104), L4 (0.329, 0.271, 0.160), L7 (0.088, 0.083, 0.036). Version 1 targets are
+    # calibrated in Unity on the map "kalibrasi" (MapEditorCheck stage game, "map": "kalibrasi").
+    (0, "Rumput hijau 1", SOURCES / "grass_ground_diff_4k.jpg", SOURCES / "grass_ground_nor_gl_4k.jpg",
+     3.6, 7, (0.0030, 0.0185, 0.0004), 0.88, 1.5, 0),
+    (1, "Rumput lembap 1", SOURCES / "grass_ground_diff_4k.jpg", SOURCES / "grass_ground_nor_gl_4k.jpg",
+     4.3, -23, (0.0004, 0.0135, 0.0003), 0.84, 1.5, 0),
+    (2, "Rumput kering 1", SOURCES / "leafy_grass_diff_2k.jpg", SOURCES / "leafy_grass_nor_gl_2k.jpg",
+     5.2, -39, (0.0205, 0.032, 0.0004), 0.9, 1.5, 0),
+    (3, "Tanah jalan 1", WADI / "MudSurface.png", WADI / "MudNormal.png",
+     4.4, 18, (0.081, 0.061, 0.031), 0.8, 1.0, 0),
+    (4, "Pasir 1", SOURCES / "coast_sand_02_diff_4k.jpg", SOURCES / "coast_sand_02_nor_gl_4k.jpg",
+     4.0, -11, (0.1561, 0.1400, 0.0886), 0.92, 0.8, 0),
     (5, "Kerikil", CRAG / "dry_ground_rocks_diff_2k.jpg", CRAG / "dry_ground_rocks_nor_gl_2k.jpg",
      4.6, 31, (0.214, 0.174, 0.120), 0.85, 1.0, 0),
     (6, "Batu tebing", CRAG / "rock_face_03_diff_2k.jpg", CRAG / "rock_face_03_nor_gl_2k.jpg",
      9.0, -19, (0.176, 0.158, 0.112), 0.86, 0.6, 1),
-    (7, "Lantai hutan", SOURCES / "leafy_grass_diff_2k.jpg", SOURCES / "leafy_grass_nor_gl_2k.jpg",
-     3.9, 52, (0.088, 0.083, 0.036), 0.92, 1.0, 0),
+    (7, "Lantai hutan 1", SOURCES / "leafy_grass_diff_2k.jpg", SOURCES / "leafy_grass_nor_gl_2k.jpg",
+     3.9, 52, (0.0072, 0.0089, 0.0003), 0.92, 1.0, 0),
 ]
 
 # photo contrast around the target per layer index (kit_contrast), 1 when missing
-CONTRAST = {0: 1.6, 1: 1.6, 2: 1.5, 7: 1.3}
+CONTRAST = {0: 2.0, 1: 2.0, 2: 1.9, 7: 1.3}   # grass 1.6/1.6/1.5 before 2026-12-09
 
 # kit name, source collection or mesh, kind, block radius, scale min/max, sink, spacing
 # (rock block = footprint radius at scale 1; Recoil multiplies it by the rock's own scale)
@@ -76,6 +81,9 @@ FLORA = [
     ("Batu 3", "Pecahan singkapan 3", "rock", 1.0, 0.6, 1.6, 0.25, 3.0),
     ("Batu 4", "Pecahan singkapan 4", "rock", 1.0, 0.6, 1.6, 0.25, 3.0),
 ]
+# Linear multiplier on the rock photo (kit_tint on the rock prototypes): warm grey instead of the pink-orange
+# photo, to sit with the dark green grass (2026-12-09). Exported as the part colour (_BaseColor in Unity).
+ROCK_TINT = (0.35, 0.55, 0.69)
 
 
 # ---------------------------------------------------------------- plain Python (PIL)
@@ -294,6 +302,8 @@ def blender_build(spec_path):
         proto["kit_scale_max"] = smax
         proto["kit_sink"] = sink
         proto["kit_spacing"] = spacing
+        if kind == "rock":
+            proto["kit_tint"] = list(spec.get("rock_tint", ROCK_TINT))
         holder = bpy.data.objects.new("Pratinjau " + kit_name, None)
         holder.instance_type = "COLLECTION"
         holder.instance_collection = proto
@@ -406,7 +416,11 @@ def blender_export(manifest_path, out_dir):
                 else:
                     mesh, mats, kind = flora_tools.prototype_mesh(obj.name, obj)
                 mesh.transform(obj.matrix_world)
-                parts += flora_tools.mesh_parts(mesh, mats, kind)
+                new_parts = flora_tools.mesh_parts(mesh, mats, kind)
+                if "kit_tint" in proto:
+                    for info, _, _ in new_parts:
+                        info["color"] = tuple(float(c) * float(t) for c, t in zip(info["color"][:3], proto["kit_tint"])) + (1.0,)
+                parts += new_parts
             flora_tools.wstr(stream, name)
             stream.write(struct.pack("<I", len(parts)))
             tris = 0

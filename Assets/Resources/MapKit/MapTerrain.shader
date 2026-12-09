@@ -330,11 +330,11 @@ Shader "RTS/Map Terrain"
                 // Meadow mottling: darker lush patches and lighter dry ones, a few to tens of metres
                 // across, so open grass reads as a field from the RTS camera instead of a flat colour.
                 half grass = w[0] + w[1] + w[2];
-                half patch = Ramp(Noise(world + 311.0, 0.034), 0.22, 0.78);
+                half patch = Ramp(Noise(world + 311.0, 0.034), 0.36, 0.64);   // 0.22-0.78 before 2026-12-09: crisper blotches
                 half fleck = Noise(world - 97.0, 0.19);
                 // Clumps about 2 m across: darker tufts and lighter gaps, visible when zoomed in.
                 half clump = Noise(world + 53.0, 0.55);
-                half3 mottle = lerp(half3(0.70, 0.76, 0.78), half3(1.14, 1.08, 0.90), patch)
+                half3 mottle = lerp(half3(0.62, 0.70, 0.72), half3(1.18, 1.10, 0.90), patch)
                              * (0.9 + 0.2 * fleck) * (0.84 + 0.32 * clump);
                 albedo = lerp(albedo, albedo * mottle, grass);
 

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "rebrun-map": {
+      "command": "python",
+      "args": ["D:/code/GAME DEV/experimental/Tools/map_mcp.py"]
+    }
+  }
+}

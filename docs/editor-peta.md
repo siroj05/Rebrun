@@ -27,14 +27,16 @@ Ada 8 material `L0`–`L7`. Masing-masing punya node gambar **Warna** (foto) dan
 
 | # | Lapisan | Catatan |
 |---|---|---|
-| 0 | Rumput hijau | Dasar peta baru. |
+| 0 | Rumput hijau 1 | Dasar peta baru. Hijau pekat (2026-12-09, menggantikan Rumput hijau 0). |
 | 1 | Rumput lembap | |
 | 2 | Rumput kering | |
 | 3 | Tanah jalan | Flora otomatis menjauh dari lapisan ini. |
-| 4 | Pasir | |
+| 4 | Pasir 1 | Krem pucat (2026-12-09, menggantikan Pasir 0). |
 | 5 | Kerikil | |
 | 6 | Batu tebing | Muncul sendiri di lereng lebih dari ±21°. |
 | 7 | Lantai hutan | |
+
+Versi lama lapisan disimpan di `kit-peta.blend`, koleksi `Kit Lapisan | arsip` (material `Arsip L<i> <nama> 0`, tanpa `kit_index` sehingga tidak ikut export). Untuk kembali ke versi lama, salin target-nya ke material `L<i>` lalu jalankan export. Studi warna: `blender-assets/peta/kit/studi-warna-bar.blend`.
 
 Target warna sudah dikalibrasi ke cahaya default game, yaitu `Daylight.Sanctuary` di `RtsGraphics.cs` (2026-12-08), bukan ke AgX Blender. Karena itu pratinjau Blender tidak akan sama persis dengan game. Rumput (lapisan 0–2) diberi belang terang/gelap selebar beberapa sampai puluhan meter langsung di shader.
 
