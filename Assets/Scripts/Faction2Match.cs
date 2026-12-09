@@ -69,6 +69,7 @@ namespace Rts.Ui
             internal Dictionary<string, Transform> Parts;
             internal TrackedVehicleMotion TrackedMotion;
             internal WalkerMotion WalkerMotion;
+            internal RobotGait RobotGait;
             internal BuildingCycle BuildingCycle;
             internal readonly Dictionary<Transform, (PartPose Previous, PartPose Current, int Frame)> Poses = new();
         }
@@ -1067,6 +1068,12 @@ namespace Rts.Ui
                     unit.Parts.TryGetValue(tire.Name, out var wheel);
                     trackMarks.Drive(unit.Id, unit.Model, Mathf.Abs(tire.X), wheel);
                 }
+                else if (unit.RobotGait != null && unityMotion)
+                {
+                    // Footprints where the robot's feet actually landed.
+                    foreach (var (at, yaw, width, length) in unit.RobotGait.Landings) trackMarks.Stamp(at, yaw, width, length);
+                    unit.RobotGait.Landings.Clear();
+                }
                 else
                 {
                     // Legs (and anything else that moves): alternating footprints sized from the hit box.
@@ -1078,6 +1085,8 @@ namespace Rts.Ui
 
         // Check hook: number of track mark points alive.
         internal int TestTrackPoints() => trackMarks.PointCount;
+        internal string TestGaitInfo() => string.Join(", ", units.Values.Where(u => u.Team == 0 && u.Definition.Speed > 0)
+            .Select(u => $"{u.Definition.Key}:{(u.RobotGait != null ? "gait " + u.RobotGait.Describe() + " | " : u.WalkerMotion != null ? "walker" : u.TrackedMotion != null ? "tracked" : "none")}"));
         // Check hook: mobile kinds and their drive rig (tracks / tires / none).
         internal string TestDriveRigs() => string.Join(", ", definitions.Values.Where(d => d.Speed > 0).OrderBy(d => d.Key)
             .Select(d => $"{d.Key}={(d.Rig == null ? "none" : $"t{d.Rig.Tracks.Count}/b{d.Rig.Tires.Count}")}{(d.Gait != null ? "+walk" : "")}"));
@@ -1180,6 +1189,7 @@ namespace Rts.Ui
                 }
                 unit.TrackedMotion?.Present(deltaTime, launching ? frame : renderFrame);
                 unit.WalkerMotion?.Present(deltaTime);
+                unit.RobotGait?.Present(deltaTime);
                 unit.BuildingCycle?.Present(renderFrame);
             }
         }
@@ -1296,7 +1306,8 @@ namespace Rts.Ui
                         shooter.TrackedMotion?.Fire(int.Parse(p[2]));
                     break;
                 case "PIECE":
-                    if (units.TryGetValue(int.Parse(p[1]), out var owner) && owner.Parts.TryGetValue(p[2], out var part))
+                    if (units.TryGetValue(int.Parse(p[1]), out var owner) && owner.Parts.TryGetValue(p[2], out var part)
+                        && (owner.RobotGait == null || !owner.RobotGait.Owns(part)))
                     {
                         float xBasis = ModelXBasis(owner.Definition.Key);
                         Vector3 forward = new(xBasis * F(p[6]), F(p[7]), F(p[8]));
@@ -1393,6 +1404,11 @@ namespace Rts.Ui
                     foreach (var part in unit.WalkerMotion.DriveParts) unit.Poses.Remove(part);
                     unit.WalkerMotion.SetMode(useUnity);
                 }
+                if (unit.RobotGait != null)
+                {
+                    if (useUnity) foreach (var part in unit.RobotGait.DriveParts) unit.Poses.Remove(part);
+                    unit.RobotGait.SetMode(useUnity);
+                }
             }
         }
 
@@ -1420,7 +1436,7 @@ namespace Rts.Ui
                 t.position = p;
                 return;
             }
-            if (unit.Definition.Gait != null)
+            if (unit.Definition.Gait != null || unit.RobotGait != null)
             {
                 p.y = center;
                 t.position = p;
@@ -1521,12 +1537,22 @@ namespace Rts.Ui
                     archived.Tracks.Add(ArchivedLightTrack("kanan", 10.141686f));
                     archived.Tracks.Add(ArchivedLightTrack("kiri", 10.141687f));
                 }
-                if (def.Rig != null)
+                // Every two-legged robot (no tracks or tires) walks with the shared procedural gait.
+                if (MobileUnits.Contains(def.Key) && (def.Rig == null || def.Rig.Tracks.Count + def.Rig.Tires.Count == 0))
+                {
+                    var gait = model.AddComponent<RobotGait>();
+                    var owner = unit;
+                    if (gait.Configure(parts, def.Speed / 8f, terrain.SurfaceHeight, part => owner.Poses.ContainsKey(part), unityMotion))
+                        unit.RobotGait = gait;
+                    else
+                        Destroy(gait);
+                }
+                if (def.Rig != null && unit.RobotGait == null)
                 {
                     unit.TrackedMotion = model.AddComponent<TrackedVehicleMotion>();
                     unit.TrackedMotion.Configure(def.Rig, parts, modelBindings[def.Key], unityMotion);
                 }
-                if (def.Gait != null)
+                if (def.Gait != null && unit.RobotGait == null)
                 {
                     unit.WalkerMotion = model.AddComponent<WalkerMotion>();
                     unit.WalkerMotion.Configure(def.Gait, modelBindings[def.Key], parts, unityMotion);

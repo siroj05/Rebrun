@@ -85,6 +85,7 @@ namespace Rts.Ui
             if (request.stage is "build") yield return BuildRun();
             if (request.stage is "tracks") yield return TracksRun();
             if (request.stage is "marks") yield return MarksRun();
+            if (request.stage is "gait") yield return GaitRun();
             if (request.stage is "scars") yield return ScarsRun();
             if (request.stage is "release") yield return ReleaseRun();
             if (request.stage is "faction1") yield return Faction1Run();
@@ -314,6 +315,43 @@ namespace Rts.Ui
                 Note($"BUILD t={watch.Elapsed.TotalSeconds:0} s {match.TestConstruction()} · {match.SelectionText}");
                 yield return Capture(world.View, $"build-{shot}.png");
             }
+            match.gameObject.SetActive(false);
+            Destroy(match.gameObject);
+            yield return new WaitForSecondsRealtime(1f);
+        }
+
+        // Procedural robot walk: every legged kind is spawned beside our base and drives back and forth;
+        // a sequence of close shots per kind while it walks.
+        private IEnumerator GaitRun()
+        {
+            const string kinds = "robot_infanteri,robot_infanteri_f2,robot_roket,robot_roket_f2,robot_skirmisher,robot_anti_swarm,robot_anti_swarm_f2";
+            Environment.SetEnvironmentVariable("EXPERIMENTAL_PARADE", kinds);
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }
+            catch (Exception exception) { Note($"FAIL match: {exception.Message}"); yield break; }
+            finally { Environment.SetEnvironmentVariable("EXPERIMENTAL_PARADE", null); }
+            var world = match.GetComponent<GalanganPathTest>();
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 150 && !match.Loaded && match.LoadError == null) yield return null;
+            Note($"GAIT loaded={match.Loaded} error={match.LoadError}");
+            if (!match.Loaded) yield break;
+            yield return new WaitForSecondsRealtime(9.5f);
+            Note($"GAIT robots: {match.TestGaitInfo()}");
+            world.Suspended = true;
+            var list = new List<(string Key, int Team, Vector3 Position, bool Visible)>();
+            foreach (var key in kinds.Split(','))
+            {
+                for (int shot = 0; shot < 3; shot++)
+                {
+                    match.TestUnits(list);
+                    var found = list.FirstOrDefault(u => u.Key == key && u.Team == 0);
+                    if (found.Key == null) { Note($"GAIT missing {key}"); break; }
+                    Pose(world.View, world.SurfaceHeight, found.Position + Vector3.up * .6f, 1.6f, 14f, 90f);
+                    yield return new WaitForSecondsRealtime(.13f);
+                    yield return Capture(world.View, $"gait-{key}-{shot}.png");
+                }
+            }
+            Note($"GAIT footprints {match.TestTrackPoints()}");
             match.gameObject.SetActive(false);
             Destroy(match.gameObject);
             yield return new WaitForSecondsRealtime(1f);

@@ -142,6 +142,22 @@ namespace Rts.Ui
             dirty = true;
         }
 
+        // One footprint where a foot landed (world position, yaw in degrees, foot size in metres).
+        internal void Stamp(Vector3 at, float yaw, float width, float length)
+        {
+            if (mesh == null) return;
+            var rotation = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 forward = rotation * Vector3.forward, right = rotation * Vector3.right;
+            float half = Mathf.Clamp(length, .2f, 1.4f) * .5f;
+            var foot = new Strip { Width = Mathf.Clamp(width, .14f, .9f), Open = false, Stamp = true };
+            Lay(foot, at - forward * half, right);
+            Lay(foot, at, right);
+            Lay(foot, at + forward * half, right);
+            stamps.Add(foot);
+            if (stamps.Count > MaxStamps) stamps.RemoveAt(0);
+            dirty = true;
+        }
+
         private Strip NewStrip(float width)
         {
             var strip = new Strip { Width = width };
