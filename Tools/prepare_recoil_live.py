@@ -1,5 +1,6 @@
 """Prepare an isolated Recoil game for live orders from the Unity path test."""
 import argparse
+import os
 import hashlib
 import json
 import shutil
@@ -279,6 +280,8 @@ end
     if fire_test:
         start = start.replace("lawanuji=1;", "lawanuji=0;")
         prepare_fire_test(game)
+    if os.environ.get("EXPERIMENTAL_PARADE"):
+        prepare_parade(game, os.environ["EXPERIMENTAL_PARADE"])
     (scratch / "start.txt").write_text(start, encoding="ascii")
     (scratch / "bridge.cfg").write_text(
         f"TextureMemPoolSize = 1536\nLuaSocketEnabled = 1\nTCPAllowConnect = 127.0.0.1:{port}\n"
@@ -308,6 +311,42 @@ if not gadgetHandler:IsSyncedCode() then return end
 function gadget:GameStart()
     Spring.SetTeamResource(0, "metal", {PRODUCTION_IRON})
     Spring.SetTeamResource(0, "energy", {PRODUCTION_ENERGY})
+end
+""", encoding="utf-8")
+
+
+def prepare_parade(game, keys):
+    # Check-only: spawn the listed kinds for team 0 beside its first unit and drive them back and forth.
+    names = ", ".join(f'"{k}"' for k in keys.split(",") if k)
+    (game / "LuaRules/Gadgets/experimental_parade.lua").write_text("""
+function gadget:GetInfo() return {name="Parade Test", layer=3, enabled=true} end
+if not gadgetHandler:IsSyncedCode() then return end
+local sp, keys, row, flip, spawned = Spring, {""" + names + """}, {}, 1, false
+function gadget:GameFrame(frame)
+    if not spawned and frame >= 30 and frame % 15 == 0 then
+        local first = sp.GetTeamUnits(0)[1]
+        if not first then return end
+        spawned = frame
+        local x0, _, z0 = sp.GetUnitPosition(first)
+        for i, key in ipairs(keys) do
+            local x, z = x0 - 160, z0 - 200 + i * 48
+            local id = UnitDefNames[key] and sp.CreateUnit(key, x, sp.GetGroundHeight(x, z), z, 1, 0)
+            sp.Echo("PARADE " .. key .. " at " .. math.floor(x) .. "," .. math.floor(z) .. " -> " .. tostring(id))
+            if id then
+                row[#row + 1] = {id = id, x = x, z = z}
+                sp.GiveOrderToUnit(id, CMD.FIRE_STATE, {0}, 0)
+            end
+        end
+    end
+    if spawned and frame > spawned + 30 and frame % 240 == 45 then
+        flip = -flip
+        for _, u in ipairs(row) do
+            if sp.ValidUnitID(u.id) then
+                local x = u.x + (flip > 0 and 0 or -150)
+                sp.GiveOrderToUnit(u.id, CMD.MOVE, {x, sp.GetGroundHeight(x, u.z + 20 * flip), u.z + 20 * flip}, 0)
+            end
+        end
+    end
 end
 """, encoding="utf-8")
 

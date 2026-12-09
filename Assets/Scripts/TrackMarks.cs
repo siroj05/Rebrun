@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -13,7 +14,7 @@ namespace Rts.Ui
     {
         internal const float Life = 45f;
         private const float Spacing = .4f, Break = 4f, Lift = .04f;
-        private const int MaxPointsPerStrip = 260, MaxStrips = 400;
+        private const int MaxPointsPerStrip = 260, MaxStrips = 400, MaxStamps = 3000;
         private static readonly Color Tint = new(.62f, .56f, .48f, .62f);   // pressed soil, multiplied
         private static readonly int NowId = Shader.PropertyToID("_TrackNow");
         private static readonly int LifeId = Shader.PropertyToID("_TrackLife");
@@ -28,7 +29,7 @@ namespace Rts.Ui
         {
             internal readonly List<Point> Points = new();
             internal float Width;
-            internal bool Open = true;
+            internal bool Open = true, Stamp;
         }
 
         private sealed class Vehicle
@@ -37,13 +38,14 @@ namespace Rts.Ui
             internal Vector3 Last;
             internal float HalfGauge, Width;
             internal int Seen;
+            internal bool LeftFoot;
         }
 
         private GalanganPathTest terrain;
         private Mesh mesh;
         private Material material;
         private MeshRenderer view;
-        private readonly List<Strip> strips = new();
+        private readonly List<Strip> strips = new(), stamps = new();
         private readonly Dictionary<int, Vehicle> vehicles = new();
         private readonly List<Vector3> vertices = new();
         private readonly List<Vector2> uvs = new(), born = new();
@@ -105,6 +107,41 @@ namespace Rts.Ui
             dirty = true;
         }
 
+        // Call every frame for each visible walking unit: alternating left/right footprints, sized from the
+        // unit's width (metres), one per stride.
+        internal void Step(int id, Transform model, float width)
+        {
+            if (mesh == null) return;
+            if (!vehicles.TryGetValue(id, out var walker))
+                walker = vehicles[id] = new Vehicle
+                {
+                    HalfGauge = Mathf.Clamp(width * .2f, .12f, 1.1f),
+                    Width = Mathf.Clamp(width * .16f, .14f, .55f),
+                    Last = model.position
+                };
+            walker.Seen = frame;
+            Vector3 position = model.position;
+            float stride = Mathf.Clamp(width * .5f, .45f, 2.2f);
+            float moved = Vector3.Distance(new Vector3(position.x, 0, position.z), new Vector3(walker.Last.x, 0, walker.Last.z));
+            if (moved < stride) return;
+            walker.Last = position;
+            if (moved > Break + stride) return;
+            Vector3 forward = model.forward, right = model.right;
+            forward.y = right.y = 0f;
+            forward.Normalize();
+            right.Normalize();
+            walker.LeftFoot = !walker.LeftFoot;
+            Vector3 centre = position + right * (walker.LeftFoot ? -walker.HalfGauge : walker.HalfGauge);
+            float half = walker.Width * .85f;
+            var foot = new Strip { Width = walker.Width, Open = false, Stamp = true };
+            Lay(foot, centre - forward * half, right);
+            Lay(foot, centre, right);
+            Lay(foot, centre + forward * half, right);
+            stamps.Add(foot);
+            if (stamps.Count > MaxStamps) stamps.RemoveAt(0);
+            dirty = true;
+        }
+
         private Strip NewStrip(float width)
         {
             var strip = new Strip { Width = width };
@@ -148,6 +185,9 @@ namespace Rts.Ui
                 if (expired > 0) { points.RemoveRange(0, expired); dirty = true; }
                 if (points.Count == 0 && !strips[i].Open) strips.RemoveAt(i);
             }
+            int old = 0;
+            while (old < stamps.Count && stamps[old].Points[0].Born < oldest) old++;
+            if (old > 0) { stamps.RemoveRange(0, old); dirty = true; }
             if (dirty && Time.time - rebuiltAt > .1f) Rebuild();
         }
 
@@ -156,7 +196,7 @@ namespace Rts.Ui
             dirty = false;
             rebuiltAt = Time.time;
             vertices.Clear(); uvs.Clear(); born.Clear(); colors.Clear(); triangles.Clear();
-            foreach (var strip in strips)
+            foreach (var strip in strips.Concat(stamps))
             {
                 var points = strip.Points;
                 if (points.Count < 2) continue;
@@ -173,7 +213,8 @@ namespace Rts.Ui
                         uvs.Add(new Vector2(p.Distance, s));
                         born.Add(new Vector2(p.Born, 0f));
                         // Ribbon ends taper in so a mark does not start or stop with a hard edge.
-                        float ends = Mathf.Min(1f, Mathf.Min(i, points.Count - 1 - i) / 3f + .25f);
+                        float ends = strip.Stamp ? (i == 1 ? 1f : .55f)
+                            : Mathf.Min(1f, Mathf.Min(i, points.Count - 1 - i) / 3f + .25f);
                         var color = Tint;
                         color.a *= ends;
                         colors.Add(color);
@@ -200,6 +241,7 @@ namespace Rts.Ui
             {
                 int count = 0;
                 foreach (var strip in strips) count += strip.Points.Count;
+                foreach (var strip in stamps) count += strip.Points.Count;
                 return count;
             }
         }

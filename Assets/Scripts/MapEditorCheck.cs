@@ -21,7 +21,7 @@ namespace Rts.Ui
     [InitializeOnLoad]
     internal sealed class MapEditorCheck : MonoBehaviour
     {
-        [Serializable] private sealed class Request { public string stage = "all"; public bool quit = true; }
+        [Serializable] private sealed class Request { public string stage = "all"; public bool quit = true; public string map = ""; }
 
         private const int ShotWidth = 960, ShotHeight = 540;
         private static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/RtsUiCheck"));
@@ -84,6 +84,7 @@ namespace Rts.Ui
             if (request.stage is "icons") yield return IconsRun();
             if (request.stage is "build") yield return BuildRun();
             if (request.stage is "tracks") yield return TracksRun();
+            if (request.stage is "marks") yield return MarksRun();
             if (request.stage is "scars") yield return ScarsRun();
             if (request.stage is "release") yield return ReleaseRun();
             if (request.stage is "faction1") yield return Faction1Run();
@@ -318,6 +319,40 @@ namespace Rts.Ui
             yield return new WaitForSecondsRealtime(1f);
         }
 
+        // Ground marks for every drive type: tracked, wheeled and legged units spawned beside our base
+        // (prepare_recoil_live parade gadget) drive back and forth; close shot of each kind.
+        private IEnumerator MarksRun()
+        {
+            const string kinds = "medium_tank,riot_tank,riot_tank_f2,robot_infanteri,robot_skirmisher,robot_anti_swarm,robot_roket_f2";
+            Environment.SetEnvironmentVariable("EXPERIMENTAL_PARADE", kinds);
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }
+            catch (Exception exception) { Note($"FAIL match: {exception.Message}"); yield break; }
+            finally { Environment.SetEnvironmentVariable("EXPERIMENTAL_PARADE", null); }
+            var world = match.GetComponent<GalanganPathTest>();
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 150 && !match.Loaded && match.LoadError == null) yield return null;
+            Note($"MARKS loaded={match.Loaded} error={match.LoadError}");
+            if (!match.Loaded) yield break;
+            yield return new WaitForSecondsRealtime(30f);
+            Note($"MARKS drive rigs: {match.TestDriveRigs()}");
+            Note($"MARKS mark points {match.TestTrackPoints()}");
+            world.Suspended = true;
+            var list = new List<(string Key, int Team, Vector3 Position, bool Visible)>();
+            match.TestUnits(list);
+            foreach (var key in kinds.Split(','))
+            {
+                var found = list.FirstOrDefault(u => u.Key == key && u.Team == 0);
+                if (found.Key == null) { Note($"MARKS missing {key}"); continue; }
+                Pose(world.View, world.SurfaceHeight, found.Position, 12f, 55f, 20f);
+                yield return new WaitForSecondsRealtime(.4f);
+                yield return Capture(world.View, $"marks-{key}.png");
+            }
+            match.gameObject.SetActive(false);
+            Destroy(match.gameObject);
+            yield return new WaitForSecondsRealtime(1f);
+        }
+
         // Our engineer drives a curve away from the base: track marks behind it, close shot.
         private IEnumerator TracksRun()
         {
@@ -472,6 +507,7 @@ namespace Rts.Ui
                 yield return Capture(world.View, $"f1-{u.Key}.png");
             }
             Note($"F1 team 0 kinds shot: {string.Join(", ", done)}");
+            Note($"F1 drive rigs: {match.TestDriveRigs()}");
             match.gameObject.SetActive(false);
             Destroy(match.gameObject);
             yield return new WaitForSecondsRealtime(1f);
@@ -846,7 +882,11 @@ namespace Rts.Ui
 
         private IEnumerator GameViews()
         {
-            foreach (var (key, title) in new[] { ("puncak", "Puncak Hijau"), ("puncakedit", "Green Peak") })
+            // "map": shoot only that map (e.g. a colour calibration map made with Tools/map_mcp.py).
+            var maps = string.IsNullOrEmpty(request.map)
+                ? new[] { ("puncak", "Puncak Hijau"), ("puncakedit", "Green Peak") }
+                : new[] { (request.map, request.map) };
+            foreach (var (key, title) in maps)
             {
                 GalanganPathTest map = null;
                 var watch = Stopwatch.StartNew();
@@ -857,11 +897,12 @@ namespace Rts.Ui
                 yield return null;
                 yield return null;
                 var camera = map.View;
+                bool custom = !string.IsNullOrEmpty(request.map);
                 foreach (var (name, focus, size, pitch, yaw) in new[]
                 {
                     ("overview", Vector3.zero, 445f, 55f, 0f),
-                    ("mid", new Vector3(-300f, 0f, 40f), 120f, 50f, 0f),
-                    ("close", new Vector3(-384f, 0f, -60f), 42f, 46f, 20f),
+                    ("mid", custom ? new Vector3(-95f, 0f, 0f) : new Vector3(-300f, 0f, 40f), 120f, 50f, 0f),
+                    ("close", custom ? new Vector3(-95f, 0f, 0f) : new Vector3(-384f, 0f, -60f), 42f, 46f, 20f),
                 })
                 {
                     Pose(camera, map.SurfaceHeight, focus, size, pitch, yaw);

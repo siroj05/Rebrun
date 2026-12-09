@@ -33,6 +33,23 @@ local function driveRig(id, def)
         local path = "gamedata/" .. def.name .. "-rig.lua"
         if VFS.FileExists(path) then rig = VFS.Include(path) end
     end
+    if not rig then
+        -- Older rigs (medium_tank) use a flat file: fase/pitch/gauge plus one wheel list
+        -- whose pieces get a "_kiri"/"_kanan" suffix. Same layout as scripts/medium_tank.lua.
+        local path = "gamedata/" .. def.name .. "_rig.lua"
+        local flat = VFS.FileExists(path) and VFS.Include(path)
+        if flat and flat.fase and flat.pitch and flat.gauge and flat.roda then
+            rig = {track = {}, roda = {}}
+            for _, side in ipairs({"kiri", "kanan"}) do
+                local phases = {"track_" .. side}
+                for phase = 1, flat.fase - 1 do phases[#phases+1] = "track_" .. side .. "_" .. phase end
+                local wheels = {}
+                for i, wheel in ipairs(flat.roda) do wheels[i] = {wheel[1] .. "_" .. side, wheel[2]} end
+                rig.track[side] = {fase = phases, pitch = flat.pitch, jarak = flat.gauge}
+                rig.roda[side] = wheels
+            end
+        end
+    end
     if not rig then return end
     local parts = {}
     for _, side in ipairs({"kiri", "kanan"}) do

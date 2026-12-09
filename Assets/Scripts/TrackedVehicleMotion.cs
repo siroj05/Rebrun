@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -24,9 +25,9 @@ namespace Rts.Ui
         internal readonly struct Tire
         {
             internal readonly string Name, Steering;
-            internal readonly float Radius, Limit;
-            internal Tire(string name, string steering, float radius, float limit) =>
-                (Name, Steering, Radius, Limit) = (name, steering, radius, limit);
+            internal readonly float Radius, Limit, X;
+            internal Tire(string name, string steering, float radius, float limit, float x = 0f) =>
+                (Name, Steering, Radius, Limit, X) = (name, steering, radius, limit, x);
         }
 
         internal const float MaxPitch = 2.5f, MaxRoll = 3.0f, LevelReturn = 9f;
@@ -154,7 +155,17 @@ namespace Rts.Ui
         {
             chassis = new GameObject("Visual chassis").transform;
             chassis.SetParent(transform, false);
-            foreach (string name in rig.ChassisParts) parts[name].SetParent(chassis, false);
+            // Rigs name the hull "badan"; flat models (Medium Tank F1) have none, so every part that is not a
+            // wheel, belt phase or tire rides the chassis instead.
+            var hull = rig.ChassisParts.Where(parts.ContainsKey).ToList();
+            if (hull.Count == 0)
+            {
+                var drive = new HashSet<string>();
+                foreach (var track in rig.Tracks) { drive.UnionWith(track.Phases); drive.UnionWith(track.Wheels.Select(w => w.Item1)); }
+                foreach (var tire in rig.Tires) { drive.Add(tire.Name); drive.Add(tire.Steering); }
+                hull = parts.Keys.Where(name => !drive.Contains(name)).ToList();
+            }
+            foreach (string name in hull) parts[name].SetParent(chassis, false);
             foreach (var track in rig.Tracks)
             {
                 tracks.Add(new Side(track, parts, chassis));

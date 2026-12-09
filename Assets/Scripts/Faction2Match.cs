@@ -1050,16 +1050,37 @@ namespace Rts.Ui
         {
             foreach (var unit in units.Values)
             {
-                var rig = unit.Definition.Rig;
-                if (!unit.Visible || unit.Build < 1f || rig == null || rig.Tracks.Count == 0) continue;
-                var track = rig.Tracks[0];
-                unit.Parts.TryGetValue(track.Phases[0], out var belt);
-                trackMarks.Drive(unit.Id, unit.Model, track.HalfGauge, belt);
+                var def = unit.Definition;
+                var rig = def.Rig;
+                if (!unit.Visible || unit.Build < 1f || def.Speed <= 0) continue;
+                if (rig != null && rig.Tracks.Count > 0)
+                {
+                    var track = rig.Tracks[0];
+                    unit.Parts.TryGetValue(track.Phases[0], out var belt);
+                    trackMarks.Drive(unit.Id, unit.Model, track.HalfGauge, belt);
+                }
+                else if (rig != null && rig.Tires.Count > 0)
+                {
+                    // Wheeled: one rut per side, at the outermost tire.
+                    var tire = rig.Tires[0];
+                    foreach (var t in rig.Tires) if (Mathf.Abs(t.X) > Mathf.Abs(tire.X)) tire = t;
+                    unit.Parts.TryGetValue(tire.Name, out var wheel);
+                    trackMarks.Drive(unit.Id, unit.Model, Mathf.Abs(tire.X), wheel);
+                }
+                else
+                {
+                    // Legs (and anything else that moves): alternating footprints sized from the hit box.
+                    float width = unit.Hit != null ? unit.Hit.size.x : 1.2f;
+                    trackMarks.Step(unit.Id, unit.Model, width);
+                }
             }
         }
 
         // Check hook: number of track mark points alive.
         internal int TestTrackPoints() => trackMarks.PointCount;
+        // Check hook: mobile kinds and their drive rig (tracks / tires / none).
+        internal string TestDriveRigs() => string.Join(", ", definitions.Values.Where(d => d.Speed > 0).OrderBy(d => d.Key)
+            .Select(d => $"{d.Key}={(d.Rig == null ? "none" : $"t{d.Rig.Tracks.Count}/b{d.Rig.Tires.Count}")}{(d.Gait != null ? "+walk" : "")}"));
         internal int TestScarCount() => scars.Count;
         internal Color TestScarPeak() => scars.TestPeak();
         internal string TestScarInfo() => $"soot centre {scars.TestSootCentre} rect {scars.TestRect} on {Shader.GetGlobalFloat("_ScarOn")}";
@@ -1228,7 +1249,7 @@ namespace Rts.Ui
                     break;
                 case "TIRERIG":
                     RigFor(definitions[int.Parse(p[1])]).Tires.Add(
-                        new TrackedVehicleMotion.Tire(p[2], p[3], F(p[4]) / 8f, F(p[7])));
+                        new TrackedVehicleMotion.Tire(p[2], p[3], F(p[4]) / 8f, F(p[7]), F(p[5]) / 8f));
                     break;
                 case "RECOILRIG":
                     var kick = RigFor(definitions[int.Parse(p[1])]);
