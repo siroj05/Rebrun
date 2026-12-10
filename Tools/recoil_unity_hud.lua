@@ -69,12 +69,15 @@ local function satu(v) return (string.format("%.1f", v):gsub("%.0$", "")) end
 
 local function batasSenjata(def)
     local lontar = (def.customParams.dasar or def.name) == "artileri_ringan" or def.customParams.lontar == "1"
-    local jarak, jarakMin = 0, lontar and minArtileri or 0
+    -- A weapon's own jarak_min replaces the shared artillery minimum (Artillery Robot: 15 m).
+    local jarak, jarakMin, sendiri = 0, 0, false
     for _, slot in ipairs(def.weapons) do
         local weapon = WeaponDefs[slot.weaponDef]
         jarak = math.max(jarak, weapon.range)
-        jarakMin = math.max(jarakMin, tonumber(weapon.customParams.jarak_min) or 0)
+        local min = tonumber(weapon.customParams.jarak_min)
+        if min then jarakMin, sendiri = math.max(jarakMin, min), true end
     end
+    if lontar and not sendiri then jarakMin = minArtileri end
     return jarak, jarakMin
 end
 

@@ -44,13 +44,13 @@ namespace Rts.Ui
 
         internal RecoilMoveSession(string projectPath, string mapKey, bool closedGate, bool faction2 = false,
             bool productionTest = false, bool fireTest = false, bool spectator = false, int players = 2,
-            string factions = null)
+            string factions = null, bool slopeTest = false, bool sandbox = false)
         {
             try
             {
                 if (UseRelease)
                 {
-                    StartRelease(mapKey, spectator, players, factions);
+                    StartRelease(mapKey, spectator, players, factions, slopeTest, sandbox);
                     return;
                 }
                 string tool = Path.Combine(projectPath, "Tools", "prepare_recoil_live.py");
@@ -66,7 +66,8 @@ namespace Rts.Ui
                     + (faction2 ? " --faction2" : "") + (productionTest ? " --production-test" : "")
                     + (fireTest ? " --fire-test" : "") + (spectator ? " --spectator" : "")
                     + (players == 4 ? " --players 4" : "")
-                    + (string.IsNullOrEmpty(factions) ? "" : " --factions " + factions);
+                    + (string.IsNullOrEmpty(factions) ? "" : " --factions " + factions)
+                    + (slopeTest ? " --slope-test" : "") + (sandbox ? " --sandbox" : "");
                 preparation = Launch("python", options, projectPath, captureErrors: true, captureOutput: true);
                 preparation.OutputDataReceived += (_, line) =>
                 {
@@ -98,7 +99,7 @@ namespace Rts.Ui
 
         // Standalone build: no Python. Write this match's start script and bridge config into a session folder
         // under the user's local app data (the install folder may be read-only) and run the packaged engine.
-        private void StartRelease(string mapKey, bool spectator, int players, string factions)
+        private void StartRelease(string mapKey, bool spectator, int players, string factions, bool slopeTest, bool sandbox)
         {
             string release = ReleaseFolder;
             engineExecutable = Path.Combine(release, "spring-headless.exe");
@@ -121,8 +122,9 @@ namespace Rts.Ui
 
             string start = File.ReadAllText(Path.Combine(release, map.start));
             string session = $"unity_port={port};unity_token={token};unity_playablez={map.playableZ};" +
-                             $"unity_spectator={(spectator ? 1 : 0)};skenario=";
+                             $"unity_spectator={(spectator ? 1 : 0)};{(slopeTest ? "ujinanjak=1;" : "")}skenario=";
             start = start.Replace("skenario=", session);
+            if (sandbox) start = start.Replace("lawanuji=1;", "lawanuji=0;sandbox=1;");
             if (players == 4)
             {
                 start = start.Replace("[MODOPTIONS]", string.Join("\n    ",

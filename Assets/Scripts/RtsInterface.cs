@@ -347,6 +347,11 @@ namespace Rts.Ui
                 if (CurrentMap.starts.Length >= 4)
                     Button(right, "WATCH AI 2 VS 2   →", () => ShowFactionMatch(false, spectator: true, players: 4), "heading galangan-mode");
                 Button(right, "WATCH AI 1 VS 1   →", () => ShowFactionMatch(false, spectator: true), "heading galangan-mode");
+                // Slope test (user 2026-12-09): a 1 vs 1 skirmish plus two Rocket Artillery Robots F2 walking up and
+                // down the biggest climb on the map; the camera starts on them.
+                Button(right, "SLOPE TEST   →", () => ShowFactionMatch(false, slopeTest: true), "heading galangan-mode");
+                // Sandbox (user 2026-12-09): spawn any unit or building for either side, free resources, no AI.
+                Button(right, "SANDBOX   →", () => ShowFactionMatch(false, sandbox: true), "heading galangan-mode");
             }
             else
             {
@@ -526,7 +531,8 @@ namespace Rts.Ui
             factionMatch = null;
         }
 
-        private void ShowFactionMatch(bool productionTest, bool fireTest = false, bool spectator = false, int players = 2)
+        private void ShowFactionMatch(bool productionTest, bool fireTest = false, bool spectator = false, int players = 2,
+            bool slopeTest = false, bool sandbox = false)
         {
             ClosePause();
             EndPathTest();
@@ -536,7 +542,7 @@ namespace Rts.Ui
             bool forceGalangan = productionTest || fireTest || CurrentMap.key == "galangan";
             string mapKey = forceGalangan ? "galangan" : CurrentMap.key;
             string mapTitle = forceGalangan ? "Galangan Runtuh" : CurrentMap.title;
-            string mode = spectator ? "AI VS AI · SPECTATOR" : fireTest ? "LIGHT TANK FIRE TEST"
+            string mode = sandbox ? "SANDBOX" : slopeTest ? "SLOPE TEST · ROCKET ARTILLERY ROBOT" : spectator ? "AI VS AI · SPECTATOR" : fireTest ? "LIGHT TANK FIRE TEST"
                 : productionTest ? "PRODUCTION TEST" : "RECOIL DEATHMATCH";
             ShowLoading(mapKey, mapTitle, mode);
             int ticket = ++matchTicket;
@@ -545,7 +551,7 @@ namespace Rts.Ui
             {
                 if (ticket == matchTicket)
                     StartFactionMatch(productionTest, fireTest, spectator, forceGalangan ? 2 : players, mapKey, mapTitle,
-                        productionTest || fireTest ? null : SlotFactions(forceGalangan ? 2 : players));
+                        productionTest || fireTest ? null : SlotFactions(forceGalangan ? 2 : players), slopeTest, sandbox);
             }).ExecuteLater(80);
         }
 
@@ -555,6 +561,18 @@ namespace Rts.Ui
             int index = Array.FindIndex(maps, map => map.key == key);
             if (index >= 0) mapIndex = index;
             ShowFactionMatch(false);
+        }
+        internal void TestStartSandbox(string key)
+        {
+            int index = Array.FindIndex(maps, map => map.key == key);
+            if (index >= 0) mapIndex = index;
+            ShowFactionMatch(false, sandbox: true);
+        }
+        internal void TestStartSlopeMatch(string key)
+        {
+            int index = Array.FindIndex(maps, map => map.key == key);
+            if (index >= 0) mapIndex = index;
+            ShowFactionMatch(false, slopeTest: true);
         }
         internal Faction2Match TestMatch => factionMatch;
         internal string TestHudLayout() => matchHud?.TestLayout() ?? "no hud";
@@ -645,10 +663,10 @@ namespace Rts.Ui
         }
 
         private void StartFactionMatch(bool productionTest, bool fireTest, bool spectator, int players, string mapKey,
-            string mapTitle, string factions = null)
+            string mapTitle, string factions = null, bool slopeTest = false, bool sandbox = false)
         {
             var match = factionMatch = Faction2Match.Create(productionTest, fireTest: fireTest, spectator: spectator,
-                mapKey: mapKey, mapTitle: mapTitle, players: players, factions: factions);
+                mapKey: mapKey, mapTitle: mapTitle, players: players, factions: factions, slopeTest: slopeTest, sandbox: sandbox);
             match.HoldCamera(true);
             var hud = Element(root, "screen");
             hud.pickingMode = PickingMode.Position;
@@ -656,8 +674,9 @@ namespace Rts.Ui
             {
                 // Skirmish: the final v3 HUD (MatchHud). Restart keeps the same map, players and factions.
                 matchHud = new MatchHud(hud, match, Resources.Load<Texture2D>(Assets + "Maps/" + mapKey),
-                    () => ShowFactionMatch(false, players: players), ShowMenu);
+                    () => ShowFactionMatch(false, players: players, slopeTest: slopeTest, sandbox: sandbox), ShowMenu);
                 AddWorldInput(hud, match);
+                if (sandbox) AddSandboxPanel(hud, match);
                 return;
             }
             matchHud = null;
@@ -788,6 +807,115 @@ namespace Rts.Ui
             });
             hud.RegisterCallback<PointerCaptureOutEvent>(_ => EndDrag());
                 }
+
+        // Sandbox panel (left edge): side, count, every unit and building; pick one, then left-click the map to spawn
+        // it (repeatedly) until right-click or picking it again. Remove the selection or every enemy unit but the core.
+        private static void AddSandboxPanel(VisualElement hud, Faction2Match match)
+        {
+            var panel = Element(hud, "framed");
+            panel.pickingMode = PickingMode.Position;
+            panel.style.position = Position.Absolute;
+            panel.style.right = 12;
+            panel.style.top = 64;
+            panel.style.width = 280;
+            panel.style.maxHeight = Length.Percent(62);
+            panel.style.paddingLeft = panel.style.paddingRight = 10;
+            panel.style.paddingTop = panel.style.paddingBottom = 8;
+            Text(panel, "SANDBOX", "heading");
+            var hint = Text(panel, "Pick a unit, then left-click the map. Right-click stops.", "muted");
+            hint.style.whiteSpace = WhiteSpace.Normal;
+            int team = 0, count = 1;
+            var teamButtons = new List<(Button Button, int Value)>();
+            var countButtons = new List<(Button Button, int Value)>();
+            var unitButtons = new List<(Button Button, int Id)>();
+            void Mark()
+            {
+                foreach (var (b, v) in teamButtons) b.EnableInClassList("pause-default", v == team);
+                foreach (var (b, v) in countButtons) b.EnableInClassList("pause-default", v == count);
+                foreach (var (b, id) in unitButtons) b.EnableInClassList("pause-default", id == match.SpawnDef);
+            }
+            VisualElement Row()
+            {
+                var row = new VisualElement();
+                row.style.flexDirection = FlexDirection.Row;
+                row.style.marginTop = 4;
+                row.style.flexShrink = 0;
+                row.style.minHeight = 28;
+                panel.Add(row);
+                return row;
+            }
+            Button Small(VisualElement parent, string label, Action action, bool grow = true)
+            {
+                var b = Button(parent, label, action, "settings-mode");
+                b.style.flexGrow = grow ? 1 : 0;
+                b.style.flexBasis = grow ? 0 : StyleKeyword.Auto;
+                b.style.minWidth = 0;
+                b.style.height = 26;
+                b.style.marginLeft = b.style.marginRight = 2;
+                b.style.marginTop = b.style.marginBottom = 1;
+                b.style.paddingLeft = b.style.paddingRight = 6;
+                b.style.fontSize = 13;
+                return b;
+            }
+            void Rearm()
+            {
+                if (match.SpawnDef != 0) match.ArmSpawn(match.SpawnDef, team, count);
+                Mark();
+            }
+            var sides = Row();
+            foreach (var (label, value) in new[] { ("Yours", 0), ("Enemy", 1) })
+            {
+                var b = Small(sides, label, () => { team = value; Rearm(); });
+                teamButtons.Add((b, value));
+            }
+            var counts = Row();
+            foreach (int value in new[] { 1, 5, 10 })
+            {
+                var b = Small(counts, "×" + value, () => { count = value; Rearm(); });
+                countButtons.Add((b, value));
+            }
+            var list = new ScrollView(ScrollViewMode.Vertical);
+            list.style.flexShrink = 1;
+            list.style.minHeight = 120;
+            list.style.marginTop = 6;
+            panel.Add(list);
+            var actions = Row();
+            Small(actions, "Remove Selected", match.SandboxRemoveSelected);
+            Small(actions, "Clear Enemy", () => match.SandboxClear(1));
+            Mark();
+            bool filled = false;
+            panel.schedule.Execute(() =>
+            {
+                if (!filled)
+                {
+                    var catalog = new List<(int Id, string Key, string Name, bool Mobile)>(match.SandboxCatalog());
+                    if (catalog.Count > 0)
+                    {
+                        filled = true;
+                        catalog.Sort((a, b) => a.Mobile != b.Mobile ? (a.Mobile ? -1 : 1) : string.CompareOrdinal(a.Name + a.Key, b.Name + b.Key));
+                        bool? section = null;
+                        foreach (var (id, key, name, mobile) in catalog)
+                        {
+                            if (section != mobile)
+                            {
+                                section = mobile;
+                                Text(list, mobile ? "UNITS" : "BUILDINGS", "muted");
+                            }
+                            string label = name + (key.EndsWith("_f2") ? "  · II" : "");
+                            int pick = id;
+                            var b = Small(list, label, () =>
+                            {
+                                match.ArmSpawn(match.SpawnDef == pick ? 0 : pick, team, count);
+                                Mark();
+                            }, false);
+                            b.style.unityTextAlign = TextAnchor.MiddleLeft;
+                            unitButtons.Add((b, pick));
+                        }
+                    }
+                }
+                Mark();
+            }).Every(250).Until(() => panel.panel == null);
+        }
 
         // Green drag-select rectangle shared by the path test and the Faction II match.
         private static VisualElement SelectionBox(VisualElement hud)

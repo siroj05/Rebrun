@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Rts.Ui
 {
     /// <summary>
-    /// Procedural walk for every two-legged robot, the same rule as Tools/demo_gerak_robot.py (Blender demo).
+    /// Procedural walk for every two- or four-legged robot, the same rule as Tools/demo_gerak_robot.py (Blender demo).
     /// Legs are found from piece names (paha / betis / telapak, kiri / kanan, optional poros_ pivots); feet stay
     /// planted in the world and step when the body leaves them behind, so walking, turning, turning in place,
     /// stopping and slopes all come from one rule. Two-bone IK keeps the model's own knee bend (a straight leg
@@ -27,6 +27,10 @@ namespace Rts.Ui
 
         private sealed class Leg
         {
+            internal string Side, Row;
+            // Legs that may not lift while this one swings: the other leg of a biped; on a four-legged robot the
+            // side and front/back neighbours, so diagonal pairs step together (trot).
+            internal readonly List<Leg> Neighbours = new();
             internal float Sign, Upper, Lower;
             internal Vector3 Hip, Knee, Ankle, Sole, End, Bend;
             internal bool HasAnkle;
@@ -51,16 +55,18 @@ namespace Rts.Ui
         }
 
         private readonly List<Piece> pieces = new();
-        private readonly Leg[] legs = new Leg[2];
+        private readonly List<Leg> legs = new();
         private readonly Dictionary<string, Vector3> armPivots = new();
         private readonly HashSet<Transform> owned = new();
         private Func<Transform, bool> hasRecoilPose;
         private Func<Vector3, float> ground;
-        private float legLength, hipHeight, soleHeight, metres, maxSpeed, footWidth;
+        // body: length that scales the pelvis motion. A biped's legs hang under the hip, so it equals legLength;
+        // a spider's legs reach out sideways, so its body motion follows the hip height instead.
+        private float legLength, body, hipHeight, soleHeight, metres, maxSpeed, footWidth;
         private Spring bob = new(260f, .55f), lateral = new(120f, .8f), roll = new(150f, .7f), twist = new(150f, .7f),
             pitch = new(90f, .8f), upperPitch = new(140f, .35f), upperRoll = new(140f, .4f), armPitch = new(70f, .25f),
             baseline = new(60f, 1f);
-        private bool active, started;
+        private bool active, started, quadruped;
         private float runFraction, accumulator, clock, stopped, yawRate, speed, accel, lastYaw;
         private Vector3 velocity, lastPosition;
 
@@ -70,6 +76,9 @@ namespace Rts.Ui
         internal bool Owns(Transform part) => active && owned.Contains(part);
         internal string Describe()
         {
+            if (clip != null)
+                return $"clip stride {clip.stride:0.00} phase {travel / clip.stride:0.00} weight {weight:0.00} speed {speed:0.00} "
+                    + $"pelvisY {(pelvisTrack != null ? pelvisTrack.Piece.Part.localPosition.y : 0f):0.000} tilt {Quaternion.Angle(Quaternion.identity, tilt):0.0} sink {sink:0.00}";
             var l = legs[0];
             return $"L {legLength:0.00} hipY {hipHeight:0.00} soleY {soleHeight:0.00} scale {transform.lossyScale} rot {transform.rotation.eulerAngles} "
                 + $"bob {bob.X:0.00} base {baseline.X:0.00} lat {lateral.X:0.00} pitch {pitch.X:0.00} active {active} started {started} "
@@ -90,8 +99,9 @@ namespace Rts.Ui
         }
 
         private static string SideOf(string name) => name.Contains("kiri") ? "kiri" : name.Contains("kanan") ? "kanan" : "";
+        private static string RowOf(string name) => name.Contains("depan") ? "depan" : name.Contains("belakang") ? "belakang" : "";
 
-        /// <summary>Find two legs in the model; false (and nothing changes) when the model is not a two-legged robot.</summary>
+        /// <summary>Find the legs (two, or four named depan / belakang); false (and nothing changes) otherwise.</summary>
         internal bool Configure(IReadOnlyDictionary<string, Transform> parts, float speed, Func<Vector3, float> surface,
             Func<Transform, bool> recoilPose, bool useUnity)
         {
@@ -101,13 +111,15 @@ namespace Rts.Ui
                     Part = pair.Value, Name = pair.Key, Role = RoleOf(pair.Key), Side = SideOf(pair.Key),
                     RestPosition = pair.Value.localPosition, RestRotation = pair.Value.localRotation
                 });
-            int found = 0;
+            bool fourLegs = pieces.Exists(p => p.Role == "thigh" && RowOf(p.Name) != "");
+            quadruped = fourLegs;
+            foreach (var row in fourLegs ? new[] { "depan", "belakang" } : new[] { "" })
             foreach (var side in new[] { "kiri", "kanan" })
             {
-                List<Piece> Of(string role) => pieces.FindAll(p => p.Side == side && p.Role == role);
+                List<Piece> Of(string role) => pieces.FindAll(p => p.Side == side && p.Role == role && RowOf(p.Name) == row);
                 var thigh = Of("thigh");
                 var shin = Of("shin");
-                if (thigh.Count == 0 || shin.Count == 0 || found == 2) continue;
+                if (thigh.Count == 0 || shin.Count == 0) continue;
                 var hip = Of("hip");
                 var knee = Of("knee");
                 var ankle = Of("ankle");
@@ -139,22 +151,30 @@ namespace Rts.Ui
                     leg.Pistons.Add((housings[i], rods[i]));
                 }
                 leg.Sign = leg.Hip.x > 0f ? 1f : -1f;
-                legs[found++] = leg;
+                leg.Side = side;
+                leg.Row = row;
+                legs.Add(leg);
             }
-            if (found != 2)
+            if (legs.Count != (fourLegs ? 4 : 2))
             {
                 pieces.Clear();
+                legs.Clear();
                 return false;
             }
+            legLength = hipHeight = 0f;
+            soleHeight = float.MaxValue;
             foreach (var leg in legs)
             {
                 foreach (var p in leg.Thigh) owned.Add(p.Part);
                 foreach (var p in leg.Shin) owned.Add(p.Part);
                 foreach (var p in leg.Foot) owned.Add(p.Part);
+                foreach (var other in legs)
+                    if (other != leg && (other.Side == leg.Side || other.Row == leg.Row)) leg.Neighbours.Add(other);
+                legLength += (leg.Upper + leg.Lower) / legs.Count;
+                hipHeight += leg.Hip.y / legs.Count;
+                soleHeight = Mathf.Min(soleHeight, leg.Sole.y);
             }
-            legLength = (legs[0].Upper + legs[0].Lower + legs[1].Upper + legs[1].Lower) * .5f;
-            hipHeight = (legs[0].Hip.y + legs[1].Hip.y) * .5f;
-            soleHeight = Mathf.Min(legs[0].Sole.y, legs[1].Sole.y);
+            body = fourLegs ? Mathf.Min(legLength, 1.3f * (hipHeight - soleHeight)) : legLength;
             metres = Mathf.Abs(transform.lossyScale.y);
             maxSpeed = Mathf.Max(.5f, speed);
             ground = surface;
@@ -205,6 +225,197 @@ namespace Rts.Ui
 
         private float footLengthLocal;
 
+        // ----- Keyframed walk (Blender demo played 1:1) -----
+        // A unit with Resources/Faction2/Gaits/<model>.json walks with the poses exported from its Blender demo
+        // (blender-assets/fraksi-2/robot-artileri-f2/ekspor_jalan_artileri_f2.py) instead of the procedural rule
+        // (user 2026-12-09: "cara jalan harus sama persis ketika di game"; the procedural legs looked bad on them).
+        // The pose is looked up by distance walked (clip `dist` table), so every foot lands where it does in Blender.
+        // Slopes (user: "mainin elevasinya kalau ada tanjakan"): the hull tilts with part of the slope, each leg is
+        // re-solved (two bones, the clip's own knee bend) so its foot reaches the ground under it, and the sole lies
+        // on the ground. On flat ground this changes nothing.
+        [Serializable] private sealed class ClipPiece { public string name; public float[] rest, pos, rot; }
+        [Serializable] private sealed class ClipData { public float stride, speed; public int samples; public float[] dist; public ClipPiece[] pieces; }
+
+        private sealed class ClipTrack
+        {
+            internal Piece Piece;
+            internal Vector3 RestPosition;
+            internal Quaternion RestRotation;
+            internal Vector3[] Position;
+            internal Quaternion[] Rotation;
+        }
+
+        private sealed class ClipLeg
+        {
+            internal ClipTrack Thigh, Shin, Foot;
+            internal float Upper, Lower;
+        }
+
+        private const float BodyTilt = .6f;
+        private ClipData clip;
+        private readonly List<ClipTrack> tracks = new();
+        private readonly List<ClipLeg> clipLegs = new();
+        private ClipTrack pelvisTrack;
+        private float travel, weight;
+        private Quaternion tilt = Quaternion.identity;
+        private float sink;
+
+        /// <summary>Use the keyframed walk from a gait clip (JSON). False (procedural walk stays) if it does not fit.</summary>
+        internal bool UseClip(string json)
+        {
+            var data = JsonUtility.FromJson<ClipData>(json);
+            if (data == null || data.samples < 2 || data.stride <= 0f || data.pieces == null) return false;
+            if (data.dist == null || data.dist.Length != data.samples)
+            {
+                data.dist = new float[data.samples];
+                for (int i = 0; i < data.samples; i++) data.dist[i] = data.stride * i / data.samples;
+            }
+            var made = new List<ClipTrack>();
+            foreach (var c in data.pieces)
+            {
+                var piece = pieces.Find(p => p.Name == c.name);
+                if (piece == null || c.rest.Length != 7 || c.pos.Length != 3 * data.samples || c.rot.Length != 4 * data.samples)
+                    return false;
+                var t = new ClipTrack
+                {
+                    Piece = piece, RestPosition = new Vector3(c.rest[0], c.rest[1], c.rest[2]),
+                    RestRotation = new Quaternion(c.rest[3], c.rest[4], c.rest[5], c.rest[6]),
+                    Position = new Vector3[data.samples], Rotation = new Quaternion[data.samples]
+                };
+                for (int i = 0; i < data.samples; i++)
+                {
+                    t.Position[i] = new Vector3(c.pos[3 * i], c.pos[3 * i + 1], c.pos[3 * i + 2]);
+                    t.Rotation[i] = new Quaternion(c.rot[4 * i], c.rot[4 * i + 1], c.rot[4 * i + 2], c.rot[4 * i + 3]);
+                }
+                made.Add(t);
+            }
+            var legTracks = new List<ClipLeg>();
+            foreach (var leg in legs)
+            {
+                ClipTrack Of(List<Piece> group, string role) => made.Find(t => group.Contains(t.Piece) && t.Piece.Role == role);
+                var l = new ClipLeg { Thigh = Of(leg.Thigh, "thigh"), Shin = Of(leg.Shin, "shin"), Foot = Of(leg.Foot, "foot") };
+                if (l.Thigh == null || l.Shin == null || l.Foot == null) return false;
+                l.Upper = (l.Shin.RestPosition - l.Thigh.RestPosition).magnitude;
+                l.Lower = (l.Foot.RestPosition - l.Shin.RestPosition).magnitude;
+                legTracks.Add(l);
+            }
+            clip = data;
+            tracks.Clear();
+            tracks.AddRange(made);
+            pelvisTrack = tracks.Find(t => t.Piece.Role == "pelvis");
+            tracks.Remove(pelvisTrack);
+            clipLegs.Clear();
+            clipLegs.AddRange(legTracks);
+            owned.Clear();
+            foreach (var t in tracks) owned.Add(t.Piece.Part);
+            return true;
+        }
+
+        // Ground normal around a world point (metres), in model space.
+        private Vector3 LocalNormal(Vector3 world, float e)
+        {
+            float dx = ground(world + Vector3.right * e) - ground(world - Vector3.right * e);
+            float dz = ground(world + Vector3.forward * e) - ground(world - Vector3.forward * e);
+            return Quaternion.Inverse(transform.rotation) * new Vector3(-dx, 2f * e, -dz).normalized;
+        }
+
+        private void ClipPresent(float deltaTime)
+        {
+            Vector3 position = transform.position, moved = position - lastPosition;
+            moved.y = 0f;
+            float turned = Mathf.DeltaAngle(lastYaw, Yaw) * Mathf.Deg2Rad;
+            lastPosition = position;
+            lastYaw = Yaw;
+            if (moved.magnitude > 4f * clip.stride) moved = Vector3.zero;   // teleport
+            float forward = Vector3.Dot(moved, transform.forward);
+            // Forward travel plays the cycle forward, backing up plays it backward; turning in place steps too.
+            float step = (forward >= 0f ? 1f : -1f) * moved.magnitude + Mathf.Abs(turned) * .5f * clip.stride / Mathf.PI;
+            travel = Mathf.Repeat(travel + step / metres, clip.stride);
+            float follow = 1f - Mathf.Exp(-10f * deltaTime);
+            speed = Mathf.Lerp(speed, moved.magnitude / deltaTime, follow);
+            yawRate = Mathf.Lerp(yawRate, turned * Mathf.Rad2Deg / deltaTime, follow);
+            bool moving = speed > .08f || Mathf.Abs(yawRate) > 10f;
+            // The demo starts and stops a walk in about 0.4 s.
+            weight = Mathf.MoveTowards(weight, moving ? 1f : 0f, deltaTime / .4f);
+            float w = weight * weight * (3f - 2f * weight);
+
+            // Sample index from the distance table (pose by distance, like the demo).
+            int n = clip.samples, a = n - 1;
+            for (int i = 0; i < n - 1; i++)
+                if (travel < clip.dist[i + 1]) { a = i; break; }
+            int b = (a + 1) % n;
+            float end = b == 0 ? clip.stride : clip.dist[b];
+            float f = Mathf.Clamp01((travel - clip.dist[a]) / Mathf.Max(1e-5f, end - clip.dist[a]));
+            Vector3 Pos(ClipTrack t) => Vector3.Lerp(t.RestPosition, Vector3.Lerp(t.Position[a], t.Position[b], f), w);
+            // Rotation relative to the clip's rest (the mesh rest is identity in model space).
+            Quaternion Rot(ClipTrack t) =>
+                Quaternion.Slerp(t.RestRotation, Quaternion.Slerp(t.Rotation[a], t.Rotation[b], f), w) * Quaternion.Inverse(t.RestRotation);
+
+            // Hull tilt: part of the ground slope under the body, smoothed.
+            Quaternion full = Quaternion.FromToRotation(Vector3.up, LocalNormal(position, 1.2f * metres));
+            tilt = Quaternion.Slerp(tilt, Quaternion.Slerp(Quaternion.identity, full, BodyTilt), 1f - Mathf.Exp(-6f * deltaTime));
+            Vector3 pivot = pelvisTrack != null ? pelvisTrack.RestPosition : new Vector3(0f, hipHeight, 0f);
+            Vector3 Body(Vector3 p) => pivot + tilt * (p - pivot) + Vector3.down * sink;
+
+            // Foot targets: the clip's foot, raised or lowered to the ground under it.
+            float originY = position.y;
+            var targets = new Vector3[clipLegs.Count];
+            float drop = 0f;
+            for (int i = 0; i < clipLegs.Count; i++)
+            {
+                var l = clipLegs[i];
+                Vector3 foot = Pos(l.Foot);
+                float g = (ground(transform.TransformPoint(foot)) - originY) / metres;
+                targets[i] = foot + Vector3.up * g;
+                Vector3 hip = Body(Pos(l.Thigh)) + Vector3.up * sink;
+                drop = Mathf.Max(drop, (targets[i] - hip).magnitude - .99f * (l.Upper + l.Lower));
+            }
+            // Lower the hull when a leg cannot reach (steep slopes), back up when it can.
+            sink = Mathf.Lerp(sink, Mathf.Max(0f, drop), 1f - Mathf.Exp(-12f * deltaTime));
+
+            for (int i = 0; i < clipLegs.Count; i++)
+            {
+                var l = clipLegs[i];
+                Vector3 h0 = Pos(l.Thigh), k0 = Pos(l.Shin), a0 = Pos(l.Foot);
+                Vector3 hip = Body(h0), kneeHint = Body(k0), target = targets[i];
+                Vector3 d = target - hip;
+                float reach = l.Upper + l.Lower - 1e-4f;
+                float dist = Mathf.Clamp(d.magnitude, Mathf.Abs(l.Upper - l.Lower) + 1e-4f, reach);
+                Vector3 u = d.normalized;
+                Vector3 bend = Vector3.ProjectOnPlane(kneeHint - hip, u);
+                bend = bend.sqrMagnitude > 1e-8f ? bend.normalized : tilt * Vector3.forward;
+                float along = (l.Upper * l.Upper - l.Lower * l.Lower + dist * dist) / (2f * dist);
+                float side = Mathf.Sqrt(Mathf.Max(0f, l.Upper * l.Upper - along * along));
+                Vector3 knee = hip + u * along + bend * side;
+                Vector3 ankle = hip + u * dist;
+                Quaternion thigh = Quaternion.FromToRotation(tilt * (k0 - h0), knee - hip) * tilt * Rot(l.Thigh);
+                Quaternion shinBase = Quaternion.FromToRotation(tilt * (k0 - h0), knee - hip) * tilt;
+                Quaternion shin = Quaternion.FromToRotation(shinBase * (a0 - k0), ankle - knee) * shinBase * Rot(l.Shin);
+                // The sole lies on the ground under the foot.
+                Quaternion sole = Quaternion.FromToRotation(Vector3.up, LocalNormal(transform.TransformPoint(ankle), .3f * metres));
+                l.Thigh.Piece.Part.SetLocalPositionAndRotation(hip, thigh * l.Thigh.Piece.RestRotation);
+                l.Shin.Piece.Part.SetLocalPositionAndRotation(knee, shin * l.Shin.Piece.RestRotation);
+                l.Foot.Piece.Part.SetLocalPositionAndRotation(ankle, sole * Rot(l.Foot) * l.Foot.Piece.RestRotation);
+            }
+
+            // Everything else (pelvis, turret, pods, muzzles) keeps Recoil's pose and rides the pelvis motion and tilt.
+            Vector3 offset = Vector3.zero;
+            Quaternion turn = Quaternion.identity;
+            if (pelvisTrack != null)
+            {
+                offset = Pos(pelvisTrack) - pelvisTrack.RestPosition;
+                turn = Rot(pelvisTrack);
+            }
+            foreach (var p in pieces)
+            {
+                if (owned.Contains(p.Part)) continue;
+                bool live = hasRecoilPose(p.Part);
+                Vector3 basePosition = live ? p.Part.localPosition : p.RestPosition;
+                Quaternion baseRotation = live ? p.Part.localRotation : p.RestRotation;
+                p.Part.SetLocalPositionAndRotation(Body(offset + pivot + turn * (basePosition - pivot)), tilt * turn * baseRotation);
+            }
+        }
+
         internal void SetMode(bool useUnity)
         {
             active = useUnity;
@@ -253,6 +464,11 @@ namespace Rts.Ui
         {
             if (!active || deltaTime <= 0f) return;
             if (!started) Begin();
+            if (clip != null)
+            {
+                ClipPresent(deltaTime);
+                return;
+            }
             // Body motion from the (interpolated) model transform.
             Vector3 position = transform.position;
             Vector3 moved = position - lastPosition;
@@ -287,11 +503,13 @@ namespace Rts.Ui
             runFraction = vfrac;
             Vector3 lead = velocity * (duration * .55f);
             float yawLead = yawRate * duration * .5f;
-            var order = Err(legs[0], lead, yawLead) >= Err(legs[1], lead, yawLead) ? new[] { 0, 1 } : new[] { 1, 0 };
-            foreach (int i in order)
+            // Furthest-behind foot first (stable for ties, so a biped keeps its old order).
+            order.Clear();
+            for (int i = 0; i < legs.Count; i++) order.Add((-Err(legs[i], lead, yawLead), i));
+            order.Sort();
+            foreach (var (_, i) in order)
             {
                 var leg = legs[i];
-                var other = legs[1 - i];
                 Vector3 predicted = Home(leg, lead, yawLead);
                 float predictedYaw = Yaw + yawLead;
                 if (leg.Swing)
@@ -303,7 +521,7 @@ namespace Rts.Ui
                         leg.Swing = false;
                         leg.Plant = leg.To;
                         leg.PlantYaw = leg.ToYaw;
-                        bob.V -= legLength * (1.1f + 1.4f * vfrac);
+                        bob.V -= body * (1.1f + 1.4f * vfrac) * share;
                         upperPitch.V += .25f + .5f * vfrac;
                         armPitch.V += .5f + .8f * vfrac;
                         Landings.Add((leg.Plant, leg.PlantYaw, footWidth * metres, footLengthLocal * metres));
@@ -314,7 +532,7 @@ namespace Rts.Ui
                 float yawError = Mathf.Abs(Mathf.DeltaAngle(leg.PlantYaw, predictedYaw));
                 float limit = moving ? L * (.28f + .10f * vfrac) : stopped > .15f ? L * .09f : float.MaxValue;
                 // Walking alternates strictly; running may start the next step before the other foot lands.
-                bool free = !other.Swing || (vfrac > .4f && other.S > .75f - .3f * vfrac);
+                bool free = leg.Neighbours.TrueForAll(other => !other.Swing || (vfrac > .4f && other.S > .75f - .3f * vfrac));
                 if (free && (error > limit || yawError > (moving ? 28f : 12f)))
                 {
                     leg.Swing = true;
@@ -334,16 +552,18 @@ namespace Rts.Ui
                     float s = leg.S, e = s * s * (3f - 2f * s), lift;
                     Vector3 p = Vector3.Lerp(leg.From, leg.To, e);
                     float distance = Planar(leg.To - leg.From).magnitude;
-                    lift = Mathf.Min(L * (.10f + .12f * vfrac), .25f * L + .4f * distance) * Mathf.Pow(Mathf.Sin(Mathf.PI * s), .8f);
+                    // Step height follows the body, not the leg: a spider's long legs would lift the feet half a metre.
+                    float B = body * metres;
+                    lift = Mathf.Min(B * (.10f + .12f * vfrac), .25f * B + .4f * distance) * Mathf.Pow(Mathf.Sin(Mathf.PI * s), .8f);
                     p.y = ground(p) + lift;
                     leg.Position = p;
                     leg.Yaw = leg.FromYaw + Mathf.DeltaAngle(leg.FromYaw, leg.ToYaw) * e;
-                    leg.Pitch = 24f * Mathf.Sin(2f * Mathf.PI * s) * (.35f + .65f * vfrac);
+                    leg.Pitch = (quadruped ? 6f : 24f) * Mathf.Sin(2f * Mathf.PI * s) * (.35f + .65f * vfrac);
                     float sine = Mathf.Sin(Mathf.PI * s);
-                    swingSum += sine;
-                    lat += -leg.Sign * legLength * .06f * sine;
-                    rollTarget += -leg.Sign * 4f * Mathf.Deg2Rad * sine;
-                    twistTarget += -leg.Sign * 6f * Mathf.Deg2Rad * sine;
+                    swingSum += sine * share;
+                    lat += -leg.Sign * body * .06f * sine * share;
+                    rollTarget += -leg.Sign * 4f * Mathf.Deg2Rad * sine * share;
+                    twistTarget += -leg.Sign * 6f * Mathf.Deg2Rad * sine * share;
                 }
                 else
                 {
@@ -352,8 +572,8 @@ namespace Rts.Ui
                     leg.Pitch = 0f;
                 }
             }
-            float breath = moving ? 0f : legLength * .006f * Mathf.Sin(2f * Mathf.PI * .45f * clock);
-            float bobTarget = swingSum * legLength * (.03f + .03f * vfrac) - legLength * .015f * vfrac - legLength * (.03f + .11f * vfrac) + breath;
+            float breath = moving ? 0f : body * .006f * Mathf.Sin(2f * Mathf.PI * .45f * clock);
+            float bobTarget = swingSum * body * (.03f + .03f * vfrac) - body * .015f * vfrac - body * (.03f + .11f * vfrac) + breath;
             float bobAccel = bob.Acceleration(bobTarget);
             bob.Step(bobTarget);
             lateral.Step(lat * (1f - .5f * vfrac));
@@ -361,15 +581,21 @@ namespace Rts.Ui
             twist.Step(twistTarget * (.3f + .7f * vfrac));
             Vector3 fwd = transform.forward;
             float slope = (ground(transform.position + fwd) - ground(transform.position - fwd)) * .5f;
-            float lean = (5f * vfrac + 4f * Mathf.Clamp(accel / (maxSpeed * 2.5f), -1f, 1f)) * Mathf.Deg2Rad;
+            // A biped leans into its run; a four-legged walker keeps its hull level (user 2026-12-09).
+            float lean = quadruped ? 0f : (5f * vfrac + 4f * Mathf.Clamp(accel / (maxSpeed * 2.5f), -1f, 1f)) * Mathf.Deg2Rad;
             pitch.Step(lean - .3f * Mathf.Atan(slope));
-            upperPitch.Step(moving ? 0f : 1.2f * Mathf.Deg2Rad * Mathf.Sin(2f * Mathf.PI * .45f * clock), bobAccel * .002f / Mathf.Max(.01f, legLength));
+            upperPitch.Step(moving ? 0f : 1.2f * Mathf.Deg2Rad * Mathf.Sin(2f * Mathf.PI * .45f * clock), bobAccel * .002f / Mathf.Max(.01f, body));
             upperRoll.Step(-roll.X * .5f);
-            armPitch.Step(0f, accel / (maxSpeed * 2.5f) * 8f + bobAccel * .004f / Mathf.Max(.01f, legLength));
-            float planted = (ground(legs[0].Plant) + ground(legs[1].Plant)) * .5f - transform.position.y;
+            armPitch.Step(0f, accel / (maxSpeed * 2.5f) * 8f + bobAccel * .004f / Mathf.Max(.01f, body));
+            float planted = -transform.position.y;
+            foreach (var leg in legs) planted += ground(leg.Plant) / legs.Count;
             baseline.Step(planted / metres);
             clock += Tick;
         }
+
+        // Per-leg weight of the body motion: a biped's two legs give the old full amount, four legs half each.
+        private float share => 2f / legs.Count;
+        private readonly List<(float, int)> order = new();
 
         private float Err(Leg leg, Vector3 lead, float yawLead) => Planar(leg.Plant - Home(leg, lead, yawLead)).magnitude;
         private static Vector3 Planar(Vector3 v) => new(v.x, 0f, v.z);
@@ -410,7 +636,7 @@ namespace Rts.Ui
                     drop = Mathf.Max(drop, hip.y - (end.y + allowed));
                 }
                 // Crouch at most 12 % of the leg beyond the normal stance; past that the trailing leg straightens.
-                float floor = -legLength * (.03f + .11f * runFraction + .12f);
+                float floor = -body * (.03f + .11f * runFraction + .12f);
                 drop = Mathf.Min(drop, bob.X - floor);
                 if (drop <= 1e-5f) break;
                 bob.X -= drop;

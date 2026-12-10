@@ -7,6 +7,7 @@ bridge.cfg per match into a write folder under the user's local app data. Port, 
 spectator go in through MODOPTIONS; the scenario (iron fields, starts) is picked by the skenario modoption.
 """
 import json
+import re
 import shutil
 import sys
 
@@ -55,13 +56,21 @@ def main(keys):
         if index == 0:
             shutil.copytree(session / "games", OUT / "games")
         shutil.copy2(session / "maps/open.sdz", OUT / "maps" / f"{key}.sdz")
-        scenarios[key] = (session / "games/RTSPC.sdd/gamedata/skenario.lua").read_text(encoding="utf-8")
+        scenario = (session / "games/RTSPC.sdd/gamedata/skenario.lua").read_text(encoding="utf-8")
         start = (session / "start.txt").read_text(encoding="ascii")
         (OUT / f"start-{key}.txt").write_text(start, encoding="ascii")
         folder = PROJECT / "Assets/Resources/PathTest" / key
         config = json.loads((folder / "Map.json").read_text(encoding="utf-8")) if (folder / "Map.json").is_file() else None
         if config is None:
             raise SystemExit(f"Map.json missing for {key}")
+        # The session was prepared for 1 vs 1, so its skenario.lua has only two starts. Keep every start of the map;
+        # skenario.lua below keeps as many as there are teams (bug user 2026-12-10: "WATCH AI 2 VS 2" played 1 vs 1).
+        awal = config.get("awal", [])
+        if len(awal) > 2:
+            full = ", ".join(f"{{hadap = {e['hadap']}, insinyur = {{{e['insinyur'][0]},{e['insinyur'][1]}}}}}" for e in awal)
+            scenario, count = re.subn(r"awal = \{.*\},\n", lambda _: f"awal = {{{full}}},\n", scenario, count=1)
+            assert count == 1, f"skenario.lua for {key} has no awal line"
+        scenarios[key] = scenario
         _, _, depth = map_dimensions(config)
         catalogue[key] = {"playableZ": depth * 8, "start": f"start-{key}.txt"}
 
@@ -71,7 +80,13 @@ def main(keys):
     (game / "gamedata/skenario.lua").write_text(
         f"local all = {{\n{body}\n}}\n"
         "local key = Spring.GetModOptions and (Spring.GetModOptions() or {}).skenario\n"
-        f'return all[key] or all["{keys[0]}"]\n', encoding="utf-8")
+        f'local aturan = all[key] or all["{keys[0]}"]\n'
+        "-- One start per team (Gaia excluded): 1 vs 1 uses the first two, 2 vs 2 all four.\n"
+        "local teams = Spring.GetTeamList and #Spring.GetTeamList() - 1\n"
+        "if teams and teams >= 2 and teams < #aturan.awal then\n"
+        "    for i = #aturan.awal, teams + 1, -1 do aturan.awal[i] = nil end\n"
+        "end\n"
+        "return aturan\n", encoding="utf-8")
     (game / "LuaUI/unity_config.lua").write_text(CONFIG_LUA, encoding="utf-8")
     (OUT / "maps.json").write_text(json.dumps(catalogue, indent=1), encoding="utf-8")
     size = sum(f.stat().st_size for f in OUT.rglob("*") if f.is_file())

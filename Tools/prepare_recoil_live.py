@@ -40,7 +40,7 @@ def remove_old_sessions(keep):
 
 
 def prepare(port, token, closed, map_key="galangan", faction2=False, production_test=False, fire_test=False, spectator=False,
-            players=2, factions=None):
+            players=2, factions=None, slope_test=False, sandbox=False):
     # Every map other than Galangan Runtuh is a generated terrain folder with its own Map.json.
     desert = map_key != "galangan"
     folder = ASSETS / map_key
@@ -72,7 +72,7 @@ def prepare(port, token, closed, map_key="galangan", faction2=False, production_
     if faction2:
         (game / "LuaRules/Gadgets/unity_path_test.lua").unlink()
         prepare_faction2(scratch, game, original_game, config, map_name, port, token, production_test, fire_test, spectator, map_key,
-                         players, factions)
+                         players, factions, slope_test, sandbox)
         return
 
     # A small native buffer catches crossing and turning hulls. The traffic
@@ -213,6 +213,239 @@ end
 """, 1)
 
 
+ARTILLERY_ROBOT_RIG = """-- Rig Artillery Robot F1 (experimental). Model: blender-assets/fraksi-1/robot-artileri-f1 (Gemini, 2026-12-09).
+-- Four legs, walked by Unity's RobotGait. Recoil only turns the turret (badan) and lifts the barrel (laras).
+return {
+    min = 0, max = 50, roda = {kiri = {}, kanan = {}}, track = {},
+    putar_badan = {bagian = "badan", min_deg = -180, max_deg = 180},
+    recoil = {piece = "laras", jarak = 2.4, pulih = 5},
+}
+"""
+
+
+def prepare_artillery_robot(game, defs_code):
+    """Artillery Robot F1, only in experimental (user 2026-12-09: "lanjut masukin ke game"). Four-legged walker with
+    a turret mortar: range 15-75 m, 120 damage in a 4 m blast every 6 s. No wreck: there is no
+    robot-artileri-bangkai.glb, so it blows apart and leaves nothing (user: "hancur aja jadi berkeping keping").
+    Model, textures and build picture come from Tools/recoil_units/robot_artileri. Returns defs.lua with the unit added."""
+    source = PROJECT / "Tools/recoil_units/robot_artileri"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    (game / "gamedata/robot_artileri-rig.lua").write_text(ARTILLERY_ROBOT_RIG, encoding="utf-8")
+    source = PROJECT / "Tools/recoil_units/robot_artileri_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    # F2: the rocket pods (laras) tilt up to aim; no barrel kick, just a short shove per rocket.
+    (game / "gamedata/robot_artileri_f2-rig.lua").write_text(ARTILLERY_ROBOT_RIG.replace(
+        "jarak = 2.4, pulih = 5", "jarak = .5, pulih = 8").replace("Artillery Robot F1", "Rocket Artillery Robot F2")
+        .replace("fraksi-1/robot-artileri-f1", "fraksi-2/robot-artileri-f2"), encoding="utf-8")
+    # Its own minimum range (15 m) in place of the shared 30 m: the unit script's aim and the arc gadget's target check.
+    for path, old, new in (
+        ("scripts/unit_fraksi1.lua", "    if distant and jarak < lontar.jarakMin then return end\n",
+         "    if distant and jarak < (tonumber(WeaponDefs[def.weapons[weapon].weaponDef].customParams.jarak_min)"
+         " or lontar.jarakMin) then return end\n"),
+        ("LuaRules/Gadgets/lintasan_meriam.lua",
+         "    return x ~= nil and tx ~= nil and (tx - x)^2 + (tz - z)^2 >= lontar.jarakMin^2, priority\n",
+         "    local min = tonumber(WeaponDefs[weapon].customParams.jarak_min) or lontar.jarakMin\n"
+         "    return x ~= nil and tx ~= nil and (tx - x)^2 + (tz - z)^2 >= min^2, priority\n"),
+        # F2 lobber whose base has no entry in rig_fraksi1 (Rocket Artillery Robot): keep its own rig's fire limits
+        # instead of the +-10 deg fallback for direct-fire tanks, or it never fires.
+        ("scripts/unit_fraksi1.lua",
+         "if dasarNama and not tembakSaatDiam then batasTembak = rigF1[dasarNama] or {min = -10, max = 10} end\n",
+         "if dasarNama and not tembakSaatDiam then batasTembak = rigF1[dasarNama] or (distant and rig) or {min = -10, max = 10} end\n"),
+        ("gamedata/ikon_unit.lua", '    robot_skirmisher = "robot",\n',
+         '    robot_skirmisher = "robot",\n    robot_artileri = "artileri",\n'),
+    ):
+        file = game / path
+        code = file.read_text(encoding="utf-8-sig")
+        assert code.count(old) == 1, f"{path} changed in v3"
+        file.write_text(code.replace(old, new, 1), encoding="utf-8")
+    anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
+    assert anchor in defs_code, "defs.lua changed in v3"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Artillery Robot F1 (user 2026-12-09). Stats proposed by Claude, the user said "lanjut masukin ke game".
+-- Out-ranges every T1 robot but cannot hit anything closer than 15 m, and sees only 40 m, so it needs spotters.
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local elmo, fps = 8, 30
+    local def = salin(units.robot_skirmisher)
+    def.name, def.description = "Artillery Robot", "Walking mortar. Area damage. Minimum range: 15 m"
+    def.objectname, def.buildpic = "robot-artileri.glb", "robot-artileri.png"
+    def.health, def.metalcost, def.energycost, def.buildtime = 260, 130, 440, 13 * fps
+    def.speed, def.maxacc, def.turnrate = 1.8 * elmo, 2.5 * elmo / (fps * fps), 120 * 65536 / (360 * fps)
+    def.sightdistance = 40 * elmo
+    def.footprintx, def.footprintz, def.movementclass = 2, 2, "robot_artileri"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "20 16 20", "0 9 0"
+    def.customparams = {duduki = "1", turret_speed = "90", lontar = "1"}
+    def.weapons = {{name = "rts_robot_artileri", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}}
+    units.robot_artileri = def
+    local weapon = salin(weapons.rts_artileri_ringan)
+    weapon.name, weapon.range, weapon.reloadtime = "Walker Mortar", 75 * elmo, 6
+    weapon.areaofeffect = 4 * elmo
+    weapon.damage = {default = 120, berat = 100, bangunan = 120}
+    weapon.craterareaofeffect, weapon.cratermult, weapon.craterboost = 32, 6, 0
+    weapon.customparams.jarak_min = tostring(15 * elmo)
+    weapons.rts_robot_artileri = weapon
+    movement[#movement + 1] = {name = "robot_artileri", footprintx = 2, footprintz = 2, speedmodclass = 1,
+        maxslope = 28, maxwaterdepth = 0}
+    table.insert(units.pabrik_robot.buildOptions, "robot_artileri")
+    table.insert(fraksi.armor.ringan, "robot_artileri")
+
+    -- Faction II version: Rocket Artillery Robot (model blender-assets/fraksi-2/robot-artileri-f2, Gemini 2026-12-09).
+    -- Mirror of the F1 mortar (same range, cost and damage per second), different rhythm: a salvo of 8 small
+    -- rockets that scatter over 2 m every 9 s. Walks at the Blender demo speed, so Unity plays the demo walk 1:1.
+    local f2 = salin(def)
+    f2.name, f2.description = "Rocket Artillery Robot", "Walking rocket battery. Salvo of 8. Minimum range: 15 m"
+    f2.objectname, f2.buildpic = "robot-artileri-f2.glb", "robot-artileri-f2.png"
+    f2.health, f2.speed = 280, 1.46 * elmo
+    f2.footprintx, f2.footprintz, f2.movementclass = 3, 3, "robot_artileri_f2"
+    f2.collisionvolumescales, f2.collisionvolumeoffsets = "22 22 22", "0 11 0"
+    f2.customparams = {duduki = "1", turret_speed = "80", lontar = "1", ganti_moncong = "tembak",
+        dasar = "robot_artileri", fraksi = "2"}
+    f2.weapons = {{name = "rts_robot_artileri_f2", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}}
+    units.robot_artileri_f2 = f2
+    local salvo = salin(weapon)
+    salvo.name, salvo.reloadtime, salvo.burst, salvo.burstrate = "Rocket Salvo", 9, 8, .15
+    salvo.damage = {default = 22, berat = 18, bangunan = 22}
+    salvo.areaofeffect = 4 * elmo
+    salvo.craterareaofeffect, salvo.cratermult = 14, 2
+    salvo.model = "fx-tracer-roket-kecil.glb"
+    salvo.customparams.fx_jejak = "roket_kecil"
+    salvo.customparams.skala_benturan = ".6"
+    salvo.customparams.volume_tembak, salvo.customparams.volume_bentur = 4, 3
+    salvo.customparams.sebaran = tostring(2 * elmo)
+    weapons.rts_robot_artileri_f2 = salvo
+    movement[#movement + 1] = {name = "robot_artileri_f2", footprintx = 3, footprintz = 3, speedmodclass = 1,
+        maxslope = 28, maxwaterdepth = 0}
+    table.insert(units.pabrik_robot_f2.buildOptions, "robot_artileri_f2")
+    padananF2.robot_artileri_f2 = "robot_artileri"
+    table.insert(fraksi.armor.ringan, "robot_artileri_f2")
+end
+""", 1)
+
+
+RAIDER_ROBOT_RIG = """-- Rig Raider Robot (experimental). Models: blender-assets/fraksi-1/robot-raider-f1 and fraksi-2/robot-raider-f2
+-- (Gemini, 2026-12-09/10). Four legs, walked by Unity's RobotGait. Recoil turns the body (badan) and tilts the twin gun (laras).
+return {
+    min = -10, max = 25, roda = {kiri = {}, kanan = {}}, track = {},
+    putar_badan = {bagian = "badan", min_deg = -180, max_deg = 180},
+    recoil = {piece = "laras", jarak = .6, pulih = 10},
+}
+"""
+
+
+def prepare_raider_robot(game, defs_code):
+    """Raider Robot for both factions, only in experimental. F2 first (user 2026-12-10: "iya boleh, lanjut" to Claude's
+    stats), then F1 with its own model (user 2026-12-10: "integrasikan ke game"); F1 is robot_raider and the F2 unit is its
+    counterpart (dasar), same stats. Fast four-legged raider with a twin autocannon: 6-round burst alternating barrels,
+    bonus against economy buildings. No wreck (no -bangkai.glb). Models, textures and build pictures come from
+    Tools/recoil_units/robot_raider and robot_raider_f2. Returns defs.lua with the units added."""
+    for unit in ("robot_raider", "robot_raider_f2"):
+        source = PROJECT / "Tools/recoil_units" / unit
+        for folder in ("objects3d", "unittextures", "unitpics"):
+            for file in (source / folder).iterdir():
+                shutil.copy2(file, game / folder / file.name)
+        (game / f"gamedata/{unit}-rig.lua").write_text(RAIDER_ROBOT_RIG, encoding="utf-8")
+    for path, old, new in (
+        ("gamedata/ikon_unit.lua", '    robot_skirmisher = "robot",\n',
+         '    robot_skirmisher = "robot",\n    robot_raider = "robot",\n'),
+        ("LuaRules/ai/militer.lua", '    pengintai = "scout", tank_ringan = "raider",',
+         '    pengintai = "scout", tank_ringan = "raider", robot_raider = "raider",'),
+    ):
+        file = game / path
+        code = file.read_text(encoding="utf-8-sig")
+        assert code.count(old) == 1, f"{path} changed in v3"
+        file.write_text(code.replace(old, new, 1), encoding="utf-8")
+    anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
+    assert anchor in defs_code, "defs.lua changed in v3"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Raider Robot F1 and F2 (user 2026-12-10). Cheaper and a little weaker than the Light Tank (DPS 22.5 vs
+-- 27), walks at the Blender demo speed (6 m/s) so Unity plays the demo walk 1:1. Both factions share the stats.
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local elmo, fps = 8, 30
+    local def = salin(units.robot_skirmisher)
+    def.name, def.description = "Raider Robot", "Fast raider. Twin autocannon, bonus against economy buildings"
+    def.objectname, def.buildpic = "robot-raider.glb", "robot-raider.png"
+    def.health, def.metalcost, def.energycost, def.buildtime = 260, 100, 330, 9 * fps
+    def.speed, def.maxacc, def.turnrate = 6 * elmo, 9 * elmo / (fps * fps), 300 * 65536 / (360 * fps)
+    def.sightdistance = 44 * elmo
+    def.footprintx, def.footprintz, def.movementclass = 2, 2, "robot_raider"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "21 18 21", "0 9 0"
+    def.customparams = {duduki = "1", turret_speed = "180", peran_tempur = "raider", ganti_moncong = "tembak"}
+    def.weapons = {{name = "rts_robot_raider", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}}
+    units.robot_raider = def
+    local weapon = salin(weapons.rts_pengintai)
+    weapon.name, weapon.range, weapon.reloadtime = "Twin Autocannon", 24 * elmo, 2.4
+    weapon.burst, weapon.burstrate = 6, .2
+    weapon.damage = {default = 9, berat = 9 * .5, bangunan = 9 * .5}
+    weapon.customparams.bonus_ekonomi = "1.6"
+    weapons.rts_robot_raider = weapon
+    movement[#movement + 1] = {name = "robot_raider", footprintx = 2, footprintz = 2, speedmodclass = 1,
+        maxslope = 28, maxwaterdepth = 0}
+    table.insert(units.pabrik_robot.buildOptions, "robot_raider")
+    table.insert(fraksi.armor.ringan, "robot_raider")
+
+    local f2 = salin(def)
+    f2.objectname, f2.buildpic = "robot-raider-f2.glb", "robot-raider-f2.png"
+    f2.movementclass = "robot_raider_f2"
+    f2.customparams.dasar, f2.customparams.fraksi = "robot_raider", "2"
+    f2.weapons[1].name = "rts_robot_raider_f2"
+    units.robot_raider_f2 = f2
+    weapons.rts_robot_raider_f2 = salin(weapon)
+    movement[#movement + 1] = {name = "robot_raider_f2", footprintx = 2, footprintz = 2, speedmodclass = 1,
+        maxslope = 28, maxwaterdepth = 0}
+    table.insert(units.pabrik_robot_f2.buildOptions, "robot_raider_f2")
+    padananF2.robot_raider_f2 = "robot_raider"
+    table.insert(fraksi.armor.ringan, "robot_raider_f2")
+end
+""", 1)
+
+
+def raider_robot_ai_patches():
+    """AI production of the Raider Robot; F.versi gives each faction its own version.
+    Same shape as the Light Tank weight (BARb "raider"): more early, less late, a little more per visible light enemy."""
+    return [("""    {nama = "robot_infanteri", dasar = 2, lawanBerat = 0, lawanRingan = .3},
+""", """    {nama = "robot_raider", dasar = 1.2, ekonomi = {1.35, 1, .8}, lawanBerat = 0, lawanRingan = .25},
+    {nama = "robot_infanteri", dasar = 2, lawanBerat = 0, lawanRingan = .3},
+""")]
+
+
+def artillery_robot_ai_patches():
+    """AI production of the Artillery Robot, BARb "artillery" role: small routine weight, more per visible enemy
+    defence tower, hard limit 10, and at most 20 % of the army's iron (BARb max_percent .20). Each faction builds its own version (F2: Rocket Artillery Robot)."""
+    return [
+        ("""    {nama = "robot_infanteri", dasar = 2, lawanBerat = 0, lawanRingan = .3},
+""", """    {nama = "robot_artileri", dasar = .5, lawanBerat = 0, lawanRingan = 0, lawanMenara = .5, maks = 10,
+        porsi = .20},
+    {nama = "robot_infanteri", dasar = 2, lawanBerat = 0, lawanRingan = .3},
+"""),
+        ("""    local function produksiBerbobot(""", """    -- Share cap: the unit's iron (counting the next one) may not pass `porsi` of the army, once two are out.
+    local function lewatPorsi(b, hidup, anggaran)
+        if not b.porsi then return false end
+        local biaya = UnitDefs[b.def].metalCost
+        return (hidup + 1) * biaya > math.max(2 * biaya, (anggaran.pasukan + biaya) * b.porsi)
+    end
+
+    local function produksiBerbobot("""),
+        ("""            if not maks or hidup < maks then
+""", """            if (not maks or hidup < maks) and not lewatPorsi(b, hidup, anggaran) then
+"""),
+    ]
+
+
 def marksman_ai_patches():
     """AI production of the Marksman, following BARb's role system (user 2026-12-09: "kerjain"):
     - F1 Marksman = BARb "skirmish": small routine weight, hard limit 8 (like the Rocketeer/Aggravator limit 10).
@@ -261,7 +494,7 @@ def marksman_ai_patches():
 
 
 def prepare_faction2(scratch, game, original_game, config, map_name, port, token, production_test, fire_test=False, spectator=False, map_key="galangan",
-                     players=2, factions=None):
+                     players=2, factions=None, slope_test=False, sandbox=False):
     # Keep the complete v3 game, including its economy, weapons, and both factions' AI.
     shutil.copytree(original_game, game, dirs_exist_ok=True)
     visibility = """
@@ -284,6 +517,8 @@ end
             script.write('\nVFS.Include("scripts/experimental_aim_gate.lua")(unitID, script)\n')
     defs = game / "gamedata/defs.lua"
     defs_code = prepare_marksman_f2(game, defs.read_text(encoding="utf-8-sig"))
+    defs_code = prepare_artillery_robot(game, defs_code)
+    defs_code = prepare_raider_robot(game, defs_code)
     defs.write_text("local source = (function()\n" + defs_code + """
 end)()
 for key, unit in pairs(source.unitdefs) do
@@ -345,7 +580,7 @@ return {{
                     local kx, _, kz = sp.GetUnitPosition(kerja)
                     local dekat, d0
                     for _, f in ipairs(bantuPabrik) do"""
-    patches = [(v3_order, robot_first), (v3_assist, assist_either)] + marksman_ai_patches()
+    patches = [(v3_order, robot_first), (v3_assist, assist_either)] + marksman_ai_patches() + artillery_robot_ai_patches() + raider_robot_ai_patches()
     for old, new in patches:
         assert ai_code.count(old) == 1, f"lawan_skenario.lua changed in v3: {old[:60]!r}"
         ai_code = ai_code.replace(old, new, 1)
@@ -400,6 +635,14 @@ end
         prepare_fire_test(game)
     if os.environ.get("EXPERIMENTAL_PARADE"):
         prepare_parade(game, os.environ["EXPERIMENTAL_PARADE"])
+    # Slope test scenario (menu: SLOPE TEST): always installed, active only with modoption ujinanjak=1.
+    prepare_slope_walk(game, "robot_artileri_f2,robot_artileri")
+    if slope_test:
+        start = start.replace("ekonomi=1;", "ekonomi=1;ujinanjak=1;", 1)
+    # Sandbox (Skirmish menu: SANDBOX): always installed, active only with modoption sandbox=1. No opponent AI.
+    prepare_sandbox(game)
+    if sandbox:
+        start = start.replace("lawanuji=1;", "lawanuji=0;sandbox=1;", 1)
     (scratch / "start.txt").write_text(start, encoding="ascii")
     (scratch / "bridge.cfg").write_text(
         f"TextureMemPoolSize = 1536\nLuaSocketEnabled = 1\nTCPAllowConnect = 127.0.0.1:{port}\n"
@@ -462,6 +705,158 @@ function gadget:GameFrame(frame)
             if sp.ValidUnitID(u.id) then
                 local x = u.x + (flip > 0 and 0 or -150)
                 sp.GiveOrderToUnit(u.id, CMD.MOVE, {x, sp.GetGroundHeight(x, u.z + 20 * flip), u.z + 20 * flip}, 0)
+            end
+        end
+    end
+end
+""", encoding="utf-8")
+
+
+def prepare_sandbox(game):
+    """Sandbox mode (user 2026-12-09: "gua bisa spawn apapun di mode sandbox"). Active only with modoption
+    sandbox=1. The Unity HUD sends SPAWN defId team x z count / REMOVE ids / CLEAR team through LuaUI
+    (Spring.SendLuaRulesMsg "sandbox|VERB|args"); this synced gadget creates finished units (buildings snapped to the
+    build grid) and removes units without explosion or wreck. Every team gets full iron and energy each second."""
+    (game / "LuaRules/Gadgets/experimental_sandbox.lua").write_text("""
+function gadget:GetInfo() return {name="Sandbox", layer=0, enabled=true} end
+if (Spring.GetModOptions() or {}).sandbox ~= "1" then return end
+if not gadgetHandler:IsSyncedCode() then return end
+local sp = Spring
+local gaia = sp.GetGaiaTeamID()
+
+local function spawn(rest)
+    local def, team, x, z, count = rest:match("^(%d+) (%d+) ([%d.]+) ([%d.]+) (%d+)$")
+    def, team, x, z, count = tonumber(def), tonumber(team), tonumber(x), tonumber(z), tonumber(count)
+    local ud = def and UnitDefs[def]
+    if not ud or not team or team == gaia or not sp.GetTeamInfo(team, false) then return end
+    count = math.max(1, math.min(20, count))
+    local spacing = math.max(ud.xsize, ud.zsize) * 8 + 16
+    local cols = math.ceil(math.sqrt(count))
+    local rows = math.ceil(count / cols)
+    local facing = team % 2 == 0 and 0 or 2
+    for i = 0, count - 1 do
+        local px = x + ((i % cols) - (cols - 1) / 2) * spacing
+        local pz = z + (math.floor(i / cols) - (rows - 1) / 2) * spacing
+        px = math.max(32, math.min(Game.mapSizeX - 32, px))
+        pz = math.max(32, math.min(Game.mapSizeZ - 32, pz))
+        local py = sp.GetGroundHeight(px, pz)
+        if ud.speed == 0 then px, py, pz = sp.Pos2BuildPos(def, px, py, pz, facing) end
+        sp.CreateUnit(def, px, py, pz, facing, team)
+    end
+end
+
+function gadget:RecvLuaMsg(message, player)
+    local verb, rest = message:match("^sandbox|(%u+)|(.*)$")
+    if verb == "SPAWN" then
+        spawn(rest)
+    elseif verb == "REMOVE" then
+        for id in rest:gmatch("%d+") do
+            id = tonumber(id)
+            if sp.ValidUnitID(id) then sp.DestroyUnit(id, false, true) end
+        end
+    elseif verb == "CLEAR" then
+        -- Every unit of that team except its Command Core (the match ends when a team has none).
+        local team = tonumber(rest)
+        if not team or team == gaia then return end
+        for _, id in ipairs(sp.GetTeamUnits(team) or {}) do
+            if not UnitDefs[sp.GetUnitDefID(id)].name:find("inti_komando", 1, true) then sp.DestroyUnit(id, false, true) end
+        end
+    end
+end
+
+function gadget:GameFrame(frame)
+    if frame % 30 ~= 0 then return end
+    for _, team in ipairs(sp.GetTeamList()) do
+        if team ~= gaia then
+            sp.SetTeamResource(team, "ms", 100000)
+            sp.SetTeamResource(team, "es", 100000)
+            sp.SetTeamResource(team, "m", 100000)
+            sp.SetTeamResource(team, "e", 100000)
+        end
+    end
+end
+""", encoding="utf-8")
+
+
+def prepare_slope_walk(game, keys):
+    """Slope test scenario (user 2026-12-09: "buatin aja di menu skirmish skenario uji nanjak"). Active only when the
+    match has modoption ujinanjak=1 (Skirmish menu: SLOPE TEST, editor and release). Finds the biggest walkable
+    climb on the map (straight line 40-150 m, every 4 m step under 25 deg; the movedef allows 28; nearer the base
+    wins ties), spawns two of each listed kind for team 0 at its foot and walks them up and down it whenever
+    they are idle. Unity points the camera at the first one. The player's own orders win; once idle they resume. Fire is on hold."""
+    names = ", ".join(f'"{k}"' for k in keys.replace(chr(10), ",").split(",") if k.strip())
+    (game / "LuaRules/Gadgets/experimental_nanjak.lua").write_text("""
+function gadget:GetInfo() return {name="Slope Walk Test", layer=3, enabled=true} end
+if not gadgetHandler:IsSyncedCode() then return end
+if (Spring.GetModOptions() or {}).ujinanjak ~= "1" then return end
+local sp, keys, walkers, spawned = Spring, {""" + names + """}, {}, false
+local A, B
+local function h(x, z) return sp.GetGroundHeight(x, z) end
+local function walkable(ax, az, bx, bz)
+    local d = math.sqrt((bx - ax)^2 + (bz - az)^2)
+    local n = math.max(1, math.floor(d / 32))
+    local px, pz, ph = ax, az, h(ax, az)
+    for i = 1, n do
+        local x, z = ax + (bx - ax) * i / n, az + (bz - az) * i / n
+        local y = h(x, z)
+        if math.abs(y - ph) > math.tan(math.rad(25)) * (d / n) then return false end
+        if x < 64 or z < 64 or x > Game.mapSizeX - 64 or z > Game.mapSizeZ - 64 then return false end
+        px, pz, ph = x, z, y
+    end
+    return true
+end
+local function choose(x0, z0)
+    -- Whole map, 16 m grid: the biggest climb (40-150 m long), slightly preferring climbs near the base.
+    local best, bestScore, bestGain = nil, -math.huge, 0
+    for ax = 128, Game.mapSizeX - 128, 128 do
+        for az = 128, Game.mapSizeZ - 128, 128 do
+            local ha = h(ax, az)
+            for j = 0, 23 do
+                local b = 2 * math.pi * j / 24
+                for len = 320, 1200, 220 do
+                    local bx, bz = ax + math.cos(b) * len, az + math.sin(b) * len
+                    local gain = h(bx, bz) - ha
+                    local score = gain - .03 * math.sqrt((ax - x0)^2 + (az - z0)^2)
+                    if gain > 0 and score > bestScore and walkable(ax, az, bx, bz) then
+                        best, bestScore, bestGain = {ax, az, bx, bz}, score, gain
+                    end
+                end
+            end
+        end
+    end
+    return best, bestGain
+end
+function gadget:GameFrame(frame)
+    if not spawned and frame >= 30 and frame % 15 == 0 then
+        local first = sp.GetTeamUnits(0)[1]
+        if not first then return end
+        spawned = true
+        local x0, _, z0 = sp.GetUnitPosition(first)
+        local best, gain = choose(x0, z0)
+        if not best then sp.Echo("NANJAK no walkable slope found") return end
+        A, B = {best[1], best[2]}, {best[3], best[4]}
+        sp.Echo(string.format("NANJAK climb %.1f m over %.0f m", gain / 8,
+            math.sqrt((B[1] - A[1])^2 + (B[2] - A[2])^2) / 8))
+        local n = 0
+        for _, key in ipairs(keys) do
+            for i = 1, 2 do
+                n = n + 1
+                local x, z = A[1] + (n - 1.5) * 40, A[2]     -- at the foot (Unity moves the camera there)
+                local id = UnitDefNames[key] and sp.CreateUnit(key, x, h(x, z), z, 0, 0)
+                if id then
+                    sp.GiveOrderToUnit(id, CMD.FIRE_STATE, {0}, 0)
+                    walkers[#walkers + 1] = {id = id, up = false, dx = (n - 1.5) * 40}
+                end
+            end
+        end
+    end
+    if A and frame % 30 == 0 then
+        for _, w in ipairs(walkers) do
+            if sp.ValidUnitID(w.id) and sp.GetUnitCommandCount(w.id) == 0 then
+                local p = w.up and B or A
+                local x, z = p[1] + w.dx, p[2]
+                sp.GiveOrderToUnit(w.id, CMD.MOVE, {x, h(x, z), z}, 0)
+                w.up = not w.up
             end
         end
     end
@@ -532,6 +927,8 @@ if __name__ == "__main__":
     parser.add_argument("--fire-test", action="store_true")
     parser.add_argument("--spectator", action="store_true")
     parser.add_argument("--players", type=int, choices=(2, 4), default=2)
+    parser.add_argument("--sandbox", action="store_true", help="sandbox: spawn any unit, no opponent AI")
+    parser.add_argument("--slope-test", action="store_true", help="slope test scenario (Rocket Artillery Robot F2)")
     parser.add_argument("--factions", default=None, help="one digit per team, 1 or 2, e.g. 12")
     parser.add_argument("--map", default="galangan",
                         help="galangan, or any folder in Assets/Resources/PathTest with a Map.json")
@@ -558,4 +955,4 @@ if __name__ == "__main__":
     if args.factions is not None and (len(args.factions) != args.players or set(args.factions) - {"1", "2"}):
         parser.error("--factions needs one digit (1 or 2) per team")
     prepare(args.port, args.token, args.closed, args.map, args.faction2, args.production_test, args.fire_test, args.spectator,
-            args.players, args.factions)
+            args.players, args.factions, args.slope_test, args.sandbox)

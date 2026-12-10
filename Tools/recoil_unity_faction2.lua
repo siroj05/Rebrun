@@ -22,8 +22,18 @@ local previousCycle = {}
 local pieceNames = {}
 local lastImpact, impactUntil
 
+-- Lines wait in a table and are joined once per Update. Appending each line to `output` copied the whole buffer per
+-- line; a 2 vs 2 snapshot (thousands of lines) made hundreds of MB of garbage per frame, and at 8x speed LuaUI ran
+-- out of memory around minute 15 (bug user 2026-12-10: "suka berhenti di menit tertentu").
+local pending = {}
 local function send(line)
-    output = output .. line .. "\n"
+    pending[#pending + 1] = line
+end
+local function flush()
+    if #pending == 0 then return end
+    pending[#pending + 1] = ""
+    output = output .. table.concat(pending, "\n")
+    pending = {}
 end
 
 local function driveRig(id, def)
@@ -110,12 +120,15 @@ end
 local minArtillery = VFS.FileExists("gamedata/lontar.lua") and VFS.Include("gamedata/lontar.lua").jarakMin or 0
 local function reach(def)
     local lob = (def.customParams.dasar or def.name) == "artileri_ringan" or def.customParams.lontar == "1"
-    local range, minimum = 0, lob and minArtillery or 0
+    -- A weapon's own jarak_min replaces the shared artillery minimum (Artillery Robot: 15 m).
+    local range, minimum, own = 0, 0, false
     for _, slot in ipairs(def.weapons) do
         local weapon = WeaponDefs[slot.weaponDef]
         range = math.max(range, weapon.range)
-        minimum = math.max(minimum, tonumber(weapon.customParams.jarak_min) or 0)
+        local min = tonumber(weapon.customParams.jarak_min)
+        if min then minimum, own = math.max(minimum, min), true end
     end
+    if lob and not own then minimum = minArtillery end
     return range, minimum
 end
 
@@ -186,6 +199,11 @@ local function apply(line)
     if verb == "PAUSE" then sp.SendCommands("pause 1"); return end
     if verb == "RESUME" then sp.SendCommands("pause 0"); return end
     if verb == "QUIT" then sp.SendCommands("quitforce"); return end
+    -- Sandbox (experimental_sandbox.lua checks the modoption): spawn, remove, clear a team.
+    if (verb == "SPAWN" or verb == "REMOVE" or verb == "CLEAR") and not config.spectator then
+        sp.SendLuaRulesMsg("sandbox|" .. verb .. "|" .. rest)
+        return
+    end
     if config.spectator then
         if verb == "SPEED" and (rest == "1" or rest == "4" or rest == "8") then
             sp.SendCommands("setspeed " .. rest)
@@ -563,10 +581,12 @@ function Update()
         if not line then break end
         apply(line)
     end
+    flush()
     if frame ~= last and #output < 8192 then
         last = frame
         snapshot(frame)
     end
+    flush()
     if #output > 0 then
         local sent, _, partial = client:send(output)
         output = output:sub((sent or partial or 0) + 1)

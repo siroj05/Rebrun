@@ -70,7 +70,7 @@ namespace Rts.Ui
         {
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("loading" or "mainmenu" or "hud" or "orders")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("loading" or "mainmenu" or "hud" or "orders" or "sandbox")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             if (request.stage is "diag") yield return Diagnose();
             if (request.stage is "look" or "visual") yield return Looks();
@@ -86,11 +86,13 @@ namespace Rts.Ui
             if (request.stage is "tracks") yield return TracksRun();
             if (request.stage is "marks") yield return MarksRun();
             if (request.stage is "gait") yield return GaitRun();
+            if (request.stage is "slope") yield return SlopeRun();
             if (request.stage is "scars") yield return ScarsRun();
             if (request.stage is "release") yield return ReleaseRun();
             if (request.stage is "faction1") yield return Faction1Run();
             if (request.stage is "hud" && ui != null) yield return HudRun(ui);
             if (request.stage is "orders" && ui != null) yield return OrdersRun(ui);
+            if (request.stage is "sandbox" && ui != null) yield return SandboxRun(ui);
             if (request.stage is "mainmenu" && ui != null)
                 foreach (var page in new[] { "main", "settings", "credits", "skirmish" })
                 {
@@ -324,7 +326,7 @@ namespace Rts.Ui
         // a sequence of close shots per kind while it walks.
         private IEnumerator GaitRun()
         {
-            const string kinds = "robot_infanteri,robot_infanteri_f2,robot_roket,robot_roket_f2,robot_skirmisher,robot_skirmisher_f2,robot_anti_swarm,robot_anti_swarm_f2";
+            const string kinds = "robot_infanteri,robot_infanteri_f2,robot_roket,robot_roket_f2,robot_skirmisher,robot_skirmisher_f2,robot_anti_swarm,robot_anti_swarm_f2,robot_artileri,robot_artileri_f2,robot_raider,robot_raider_f2";
             Environment.SetEnvironmentVariable("EXPERIMENTAL_PARADE", kinds);
             Faction2Match match;
             try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }
@@ -335,7 +337,7 @@ namespace Rts.Ui
             while (watch.Elapsed.TotalSeconds < 150 && !match.Loaded && match.LoadError == null) yield return null;
             Note($"GAIT loaded={match.Loaded} error={match.LoadError}");
             if (!match.Loaded) yield break;
-            yield return new WaitForSecondsRealtime(9.5f);
+            yield return new WaitForSecondsRealtime(13f);
             Note($"GAIT robots: {match.TestGaitInfo()}");
             world.Suspended = true;
             var list = new List<(string Key, int Team, Vector3 Position, bool Visible)>();
@@ -346,12 +348,50 @@ namespace Rts.Ui
                     match.TestUnits(list);
                     var found = list.FirstOrDefault(u => u.Key == key && u.Team == 0);
                     if (found.Key == null) { Note($"GAIT missing {key}"); break; }
-                    Pose(world.View, world.SurfaceHeight, found.Position + Vector3.up * .6f, 1.6f, 14f, 90f);
-                    yield return new WaitForSecondsRealtime(.13f);
+                    // The four-legged Artillery Robot is 2.2 m tall and steps slowly: wider frame, longer gap.
+                    bool big = key is "robot_artileri" or "robot_artileri_f2" or "robot_raider" or "robot_raider_f2";
+                    Pose(world.View, world.SurfaceHeight, found.Position + Vector3.up * (big ? 1f : .6f), big ? 3.6f : 1.6f, big ? 24f : 14f, 90f);
+                    yield return new WaitForSecondsRealtime(big ? .6f : .13f);
                     yield return Capture(world.View, $"gait-{key}-{shot}.png");
                 }
             }
             Note($"GAIT footprints {match.TestTrackPoints()}");
+            match.gameObject.SetActive(false);
+            Destroy(match.gameObject);
+            yield return new WaitForSecondsRealtime(1f);
+        }
+
+        // Slope test scenario (Skirmish menu SLOPE TEST): Rocket Artillery Robots F2 climb the biggest slope on Green Peak.
+        // Side shots at three moments of the climb, plus the camera position the match starts with.
+        private IEnumerator SlopeRun()
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", slopeTest: true); }
+            catch (Exception exception) { Note($"FAIL match: {exception.Message}"); yield break; }
+            var world = match.GetComponent<GalanganPathTest>();
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 150 && !match.Loaded && match.LoadError == null) yield return null;
+            Note($"SLOPE loaded={match.Loaded} error={match.LoadError}");
+            if (!match.Loaded) yield break;
+            yield return new WaitForSecondsRealtime(4f);
+            yield return Capture(world.View, "slope-start.png");
+            var list = new List<(string Key, int Team, Vector3 Position, bool Visible)>();
+            foreach (float wait in new[] { 25f, 30f, 30f })
+            {
+                yield return new WaitForSecondsRealtime(wait);
+                match.TestUnits(list);
+                Note($"SLOPE t={watch.Elapsed.TotalSeconds:0} gait {match.TestGaitInfo()}");
+                foreach (var key in new[] { "robot_artileri_f2", "robot_artileri" })
+                {
+                    var found = list.FirstOrDefault(u => u.Key == key && u.Team == 0);
+                    if (found.Key == null) { Note($"SLOPE missing {key}"); continue; }
+                    world.Suspended = true;
+                    Pose(world.View, world.SurfaceHeight, found.Position + Vector3.up, 4f, 10f, 90f);
+                    yield return new WaitForSecondsRealtime(.4f);
+                    yield return Capture(world.View, $"slope-{key}-{(int)watch.Elapsed.TotalSeconds}.png");
+                    world.Suspended = false;
+                }
+            }
             match.gameObject.SetActive(false);
             Destroy(match.gameObject);
             yield return new WaitForSecondsRealtime(1f);
@@ -552,6 +592,51 @@ namespace Rts.Ui
         }
 
         // v3 HUD in a real skirmish started from the menu: screen captures (UI included) for several selections.
+        // Sandbox (Skirmish menu SANDBOX): spawn our Rocket Artillery Robots and an enemy tank with clicks, walk the
+        // robots (procedural legs), remove them again. Screenshots with the sandbox panel.
+        private IEnumerator SandboxRun(RtsInterface ui)
+        {
+            ui.TestStartSandbox("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 150 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            Note($"SANDBOX loaded={match?.Loaded} error={match?.LoadError} sandbox={match?.Sandbox}");
+            if (match == null || !match.Loaded) yield break;
+            yield return new WaitForSecondsRealtime(3f);
+            var catalog = match.SandboxCatalog().ToList();
+            Note($"SANDBOX catalog {catalog.Count}: {string.Join(", ", catalog.Select(c => c.Key))}");
+            int Def(string key) => catalog.FirstOrDefault(c => c.Key == key).Id;
+            var centre = new Vector2(Screen.width * .5f, Screen.height * .45f);
+            match.ArmSpawn(Def("robot_artileri_f2"), 0, 2);
+            match.Click(centre, false, false);
+            match.ArmSpawn(Def("medium_tank_f2"), 1, 1);
+            match.Click(centre + new Vector2(Screen.width * .18f, 0f), false, false);
+            match.Click(centre, true, false);   // right-click stops spawning
+            yield return new WaitForSecondsRealtime(5f);
+            var list = new List<(string Key, int Team, Vector3 Position, bool Visible)>();
+            match.TestUnits(list);
+            Note($"SANDBOX spawned: ours {list.Count(u => u.Key == "robot_artileri_f2" && u.Team == 0)} robot_artileri_f2, "
+                + $"enemy {list.Count(u => u.Key == "medium_tank_f2" && u.Team == 1)} medium_tank_f2, armed {match.SpawnDef}");
+            yield return ScreenShot("sandbox-spawn.png", true);
+            match.TestSelect("robot_artileri_f2");
+            match.Click(centre - new Vector2(Screen.width * .2f, Screen.height * .1f), true, false);
+            yield return new WaitForSecondsRealtime(3f);
+            Note($"SANDBOX walking: {match.TestGaitInfo()}");
+            yield return ScreenShot("sandbox-walk.png", true);
+            match.TestSelect("robot_artileri_f2");
+            match.SandboxRemoveSelected();
+            match.SandboxClear(1);
+            yield return new WaitForSecondsRealtime(3f);
+            match.TestUnits(list);
+            Note($"SANDBOX after remove: ours {list.Count(u => u.Key == "robot_artileri_f2" && u.Team == 0)}, "
+                + $"enemy {list.Count(u => u.Team == 1)} units ({string.Join(",", list.Where(u => u.Team == 1).Select(u => u.Key))})");
+        }
+
         private IEnumerator HudRun(RtsInterface ui)
         {
             ui.TestStartMatch("puncakedit");

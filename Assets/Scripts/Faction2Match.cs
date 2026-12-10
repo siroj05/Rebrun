@@ -16,14 +16,17 @@ namespace Rts.Ui
         private static readonly HashSet<string> DefenseTowers = new() { "menara_pertahanan", "menara_pertahanan_f2" };
         // Both factions. Faction I's engineer is a robot; Faction II's is a tank.
         private static readonly HashSet<string> Engineers = new() { "robot_insinyur", "tank_insinyur_f2" };
+        // Units that play their Blender demo walk (RobotGait.UseClip) instead of the procedural gait.
+        private static readonly HashSet<string> GaitClips = new() { "robot_artileri", "robot_artileri_f2", "robot_raider_f2", "robot_raider" };
         private static readonly HashSet<string> MobileUnits = new()
         {
             "tank_insinyur_f2", "pengintai_f2", LightTank, "medium_tank_f2", "heavy_tank_f2",
             "medium_tank_destroyer_f2", "riot_tank_f2", "artileri_ringan_f2", "medium_artileri_f2",
-            "robot_infanteri_f2", "robot_roket_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2",
+            "robot_infanteri_f2", "robot_roket_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2", "robot_artileri_f2",
+            "robot_raider_f2",
             "robot_insinyur", "pengintai", "tank_ringan", "medium_tank", "heavy_tank",
             "medium_tank_destroyer", "riot_tank", "artileri_ringan", "medium_artileri",
-            "robot_infanteri", "robot_roket", "robot_anti_swarm", "robot_skirmisher"
+            "robot_infanteri", "robot_roket", "robot_anti_swarm", "robot_skirmisher", "robot_artileri", "robot_raider"
         };
 
         // Archived pre-configuration Light Tank captures are still replayable in the Editor.
@@ -127,7 +130,7 @@ namespace Rts.Ui
         // Learned from ground units and removed from effect positions.
         private float groundBias = float.NaN;
         private bool consecutiveSnapshot;
-        private bool focusedBase, fight;
+        private bool focusedBase, fight, focusedSlope;
         // HUD command waiting for a click on the map (Move, Attack, Patrol, Guard, Repair, Reclaim); Spring CMD ids.
         private int armedCommand;
         private bool unityMotion = true;
@@ -138,11 +141,44 @@ namespace Rts.Ui
         internal bool ProductionTest { get; private set; }
         internal bool FireTest { get; private set; }
         internal bool Spectator { get; private set; }
+        /// <summary>Slope test scenario (Skirmish menu): Recoil spawns Rocket Artillery Robots F2 at a climb.</summary>
+        internal bool SlopeTest { get; private set; }
+        /// <summary>Sandbox (Skirmish menu): spawn any unit for either team, free resources, no opponent AI.</summary>
+        internal bool Sandbox { get; private set; }
+        private int spawnDef, spawnTeam, spawnCount = 1;
+        internal int SpawnDef => spawnDef;
+
+        /// <summary>Every unit and building Recoil knows, for the sandbox spawn list.</summary>
+        internal IEnumerable<(int Id, string Key, string Name, bool Mobile)> SandboxCatalog() =>
+            definitions.Values.Select(d => (d.Id, d.Key, d.Name, d.Speed > 0f));
+
+        /// <summary>Sandbox: the next left-clicks on the ground spawn this unit (0 = stop).</summary>
+        internal void ArmSpawn(int defId, int team, int count)
+        {
+            if (!Sandbox) return;
+            Cancel();
+            spawnDef = definitions.ContainsKey(defId) ? defId : 0;
+            spawnTeam = team;
+            spawnCount = Mathf.Clamp(count, 1, 20);
+        }
+
+        internal void SandboxRemoveSelected()
+        {
+            if (!Sandbox || selection.Count == 0) return;
+            live.Send("REMOVE " + string.Join(",", selection));
+            selection.Clear();
+            RefreshSelection();
+        }
+
+        internal void SandboxClear(int team)
+        {
+            if (Sandbox) live.Send($"CLEAR {team}");
+        }
         internal int Players { get; private set; } = 2;
         // Set by the HUD: the pointer is over the map, not over a panel.
         internal bool PointerOverWorld { get; set; }
         // Attack move or building placement waits for a left click: no selection box then.
-        internal bool Armed => fight || building != 0 || armedCommand != 0;
+        internal bool Armed => fight || building != 0 || armedCommand != 0 || spawnDef != 0;
 
         // Same defaults as the skirmish menu: you blue, opponent red, ally teal, second opponent orange.
         private static readonly Color[] TeamColors =
@@ -168,6 +204,7 @@ namespace Rts.Ui
             }
         }
         internal string Status => live.Error ?? (!live.Ready ? "Starting Recoil v3..."
+            : spawnDef != 0 ? $"Spawn {definitions[spawnDef].Name} ({(spawnTeam == 0 ? "yours" : "enemy")}) · Left-click the map · Right-click stops"
             : building != 0 ? $"Place {definitions[building].Name} · Right-click cancels"
             : fight ? "Attack Move · Left-click a destination" : notice);
         internal string SelectionText
@@ -187,7 +224,7 @@ namespace Rts.Ui
 
         internal static Faction2Match Create(bool productionTest, bool connect = true, bool fireTest = false,
             bool spectator = false, string mapKey = "galangan", string mapTitle = "Galangan Runtuh", int players = 2,
-            string factions = null)
+            string factions = null, bool slopeTest = false, bool sandbox = false)
         {
             var world = GalanganPathTest.Create(mapKey, mapTitle, terrainOnly: true,
                 hideIron: true);
@@ -197,6 +234,8 @@ namespace Rts.Ui
             match.ProductionTest = productionTest;
             match.FireTest = fireTest;
             match.Spectator = spectator;
+            match.SlopeTest = slopeTest;
+            match.Sandbox = sandbox;
             match.Players = players;
             // Selection ring, cursors and order feedback in the style of the Galangan path test.
             match.ringMaterial = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
@@ -228,7 +267,7 @@ namespace Rts.Ui
             {
                 string project = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
                 match.live = new RecoilMoveSession(project, mapKey, false, faction2: true, productionTest: productionTest,
-                    fireTest: fireTest, spectator: spectator, players: players, factions: factions);
+                    fireTest: fireTest, spectator: spectator, players: players, factions: factions, slopeTest: slopeTest, sandbox: sandbox);
                 match.live.Message += match.Receive;
             }
             return match;
@@ -255,7 +294,8 @@ namespace Rts.Ui
         internal void ToggleMotionMode() => live.Send(unityMotion ? "POSEMODE RECOIL" : "POSEMODE UNITY");
         internal bool Cancel()
         {
-            bool active = fight || building != 0 || armedCommand != 0;
+            bool active = fight || building != 0 || armedCommand != 0 || spawnDef != 0;
+            spawnDef = 0;
             fight = false;
             armedCommand = 0;
             building = 0;
@@ -868,6 +908,14 @@ namespace Rts.Ui
         internal void Click(Vector2 screen, bool right, bool additive)
         {
             if (right && Cancel()) return;
+            if (!right && spawnDef != 0)
+            {
+                if (!terrain.GroundPoint(screen, out var at)) return;
+                float sx = (at.x + terrain.HalfWidth) * 8f, sz = (at.z + terrain.HalfDepth) * 8f;
+                live.Send(FormattableString.Invariant($"SPAWN {spawnDef} {spawnTeam} {sx:0.0} {sz:0.0} {spawnCount}"));
+                feedback.Show(at, spawnTeam % 2 == 1);
+                return;
+            }
             if (!right && armedCommand != 0)
             {
                 ClickArmed(screen);
@@ -1537,13 +1585,19 @@ namespace Rts.Ui
                     archived.Tracks.Add(ArchivedLightTrack("kanan", 10.141686f));
                     archived.Tracks.Add(ArchivedLightTrack("kiri", 10.141687f));
                 }
-                // Every two-legged robot (no tracks or tires) walks with the shared procedural gait.
+                // Every legged robot (no tracks or tires) walks with the shared procedural gait.
                 if (MobileUnits.Contains(def.Key) && (def.Rig == null || def.Rig.Tracks.Count + def.Rig.Tires.Count == 0))
                 {
                     var gait = model.AddComponent<RobotGait>();
                     var owner = unit;
                     if (gait.Configure(parts, def.Speed / 8f, terrain.SurfaceHeight, part => owner.Poses.ContainsKey(part), unityMotion))
+                    {
                         unit.RobotGait = gait;
+                        // A walk exported from the unit's Blender demo replaces the procedural one (played 1:1), for the
+                        // keys in GaitClips (user 2026-12-09: both artillery robots, the procedural legs looked bad; both Raider Robots too).
+                        var clip = GaitClips.Contains(def.Key) ? Resources.Load<TextAsset>("Faction2/Gaits/" + def.Key.Replace('_', '-')) : null;
+                        if (clip != null && !gait.UseClip(clip.text)) Debug.LogWarning("Gait clip does not fit " + def.Key);
+                    }
                     else
                         Destroy(gait);
                 }
@@ -1562,6 +1616,12 @@ namespace Rts.Ui
                 {
                     terrain.Focus(position);
                     focusedBase = true;
+                }
+                // Slope test (Tools/prepare_recoil_live.py prepare_slope_walk): look at the first test walker.
+                if (SlopeTest && !focusedSlope && team == 0 && def.Key == "robot_artileri_f2")
+                {
+                    terrain.Focus(position);
+                    focusedSlope = true;
                 }
             }
             unit.PreviousPosition = unit.Seen > 0 ? unit.Position : position;
