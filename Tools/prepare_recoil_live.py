@@ -423,6 +423,468 @@ def raider_robot_ai_patches():
 """)]
 
 
+ASSAULT_ROBOT_RIG = """-- Rig Heavy Assault Robot F1 (experimental). Model: blender-assets/fraksi-1/robot-penyerbu-f1 (Gemini, 2026-12-10).
+-- Six legs, walked by Unity's RobotGait (gait clip). Recoil turns the turret (badan) and lifts the long gun (laras).
+return {
+    min = -8, max = 20, roda = {kiri = {}, kanan = {}}, track = {},
+    putar_badan = {bagian = "badan", min_deg = -180, max_deg = 180},
+    recoil = {piece = "laras", jarak = 2.0, pulih = 6},
+}
+"""
+
+ASSAULT_ROBOT_F2_RIG = """-- Rig Heavy Assault Robot F2 (experimental). Model: blender-assets/fraksi-2/robot-penyerbu-f2 (Gemini, 2026-12-10).
+-- Two legs, walked by Unity's RobotGait (gait clip). Script: scripts/robot_penyerbu_f2.lua (machine gun + rocket pod).
+return {min = -10, max = 30, max_roket = 40, hentak_laras = 1.0, hentak_roket = 1.5}
+"""
+
+
+def prepare_assault_robot(game, defs_code):
+    """Heavy Assault Robot F1, only in experimental (user 2026-12-10: "lanjutin camo dan bangkai dan integrasi game").
+    Six-legged frontline robot between the Medium and the Heavy Tank, slow (2.5 m/s, the Blender demo speed), long
+    cannon. Faction II counterpart robot_penyerbu_f2 (biped, machine gun + rocket pod). Both leave a wreck (-bangkai.glb).
+    Model, textures and build picture come from Tools/recoil_units/robot_penyerbu. Returns defs.lua with the unit added."""
+    for unit in ("robot_penyerbu", "robot_penyerbu_f2"):
+        source = PROJECT / "Tools/recoil_units" / unit
+        for folder in ("objects3d", "unittextures", "unitpics"):
+            for file in (source / folder).iterdir():
+                shutil.copy2(file, game / folder / file.name)
+    (game / "gamedata/robot_penyerbu-rig.lua").write_text(ASSAULT_ROBOT_RIG, encoding="utf-8")
+    (game / "gamedata/robot_penyerbu_f2-rig.lua").write_text(ASSAULT_ROBOT_F2_RIG, encoding="utf-8")
+    shutil.copy2(PROJECT / "Tools/recoil_penyerbu_f2.lua", game / "scripts/robot_penyerbu_f2.lua")
+    for path, old, new in (
+        ("gamedata/ikon_unit.lua", '    robot_skirmisher = "robot",\n',
+         '    robot_skirmisher = "robot",\n    robot_penyerbu = "robot",\n'),
+        ("LuaRules/ai/militer.lua", '    robot_roket = "assault",', '    robot_roket = "assault", robot_penyerbu = "assault",'),
+    ):
+        file = game / path
+        code = file.read_text(encoding="utf-8-sig")
+        assert code.count(old) == 1, f"{path} changed in v3"
+        file.write_text(code.replace(old, new, 1), encoding="utf-8")
+    anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
+    assert anchor in defs_code, "defs.lua changed in v3"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Heavy Assault Robot F1. Stats proposed by Claude, approved by the user 2026-12-10 ("gua setujui"):
+-- tougher than the Medium Tank,
+-- lighter than the Heavy Tank, much slower than both; long cannon with the Medium Tank's reach plus 2 m.
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local elmo, fps = 8, 30
+    local def = salin(units.robot_skirmisher)
+    def.name, def.description = "Heavy Assault Robot", "Armoured six-legged frontline walker. Long cannon"
+    def.objectname, def.buildpic = "robot-penyerbu.glb", "robot-penyerbu.png"
+    def.health, def.metalcost, def.energycost, def.buildtime = 1700, 380, 1330, 28 * fps
+    def.speed, def.maxacc, def.turnrate = 2.5 * elmo, 1.5 * elmo / (fps * fps), 60 * 65536 / (360 * fps)
+    def.sightdistance = 42 * elmo
+    def.footprintx, def.footprintz, def.movementclass = 3, 3, "robot_penyerbu"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "34 24 38", "0 12 0"
+    def.customparams = {duduki = "1", turret_speed = "70"}
+    def.weapons = {{name = "rts_robot_penyerbu", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}}
+    units.robot_penyerbu = def
+    local weapon = salin(weapons.rts_meriam_medium)
+    weapon.name, weapon.range, weapon.reloadtime = "Long Assault Cannon", 40 * elmo, 3.2
+    weapon.damage = {default = 150}
+    weapons.rts_robot_penyerbu = weapon
+    movement[#movement + 1] = {name = "robot_penyerbu", footprintx = 3, footprintz = 3, speedmodclass = 1,
+        maxslope = 28, maxwaterdepth = 0}
+    table.insert(units.pabrik_robot.buildOptions, "robot_penyerbu")
+    table.insert(fraksi.armor.berat, "robot_penyerbu")
+
+    -- Faction II counterpart (user 2026-12-10: "buat bangkai dan integrasi ke fraksi 2"; stats approved: "setuju"). Same body stats; Claude's
+    -- proposal for the weapons: left machine gun (24 DPS, best against light) plus right rocket pod (24 DPS, a little
+    -- more against heavy), about the F1 cannon's 47 DPS. Two legs, own script for the shared torso.
+    local f2 = salin(def)
+    f2.objectname, f2.buildpic = "robot-penyerbu-f2.glb", "robot-penyerbu-f2.png"
+    f2.description = "Armoured bipedal frontline walker. Machine gun and rocket pod"
+    f2.script = "robot_penyerbu_f2.lua"
+    f2.movementclass = "robot_penyerbu_f2"
+    f2.collisionvolumescales, f2.collisionvolumeoffsets = "34 30 30", "0 15 0"
+    f2.customparams.dasar, f2.customparams.fraksi = "robot_penyerbu", "2"
+    f2.weapons = {
+        {name = "rts_robot_penyerbu_f2_mg", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
+        {name = "rts_robot_penyerbu_f2_roket", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
+    }
+    units.robot_penyerbu_f2 = f2
+    local mg = salin(weapons.rts_pengintai)
+    mg.name, mg.range, mg.reloadtime = "Shoulder Machine Gun", 32 * elmo, 2.5
+    mg.burst, mg.burstrate = 10, .1
+    mg.damage = {default = 6, berat = 3, bangunan = 3}
+    weapons.rts_robot_penyerbu_f2_mg = mg
+    local roket = salin(weapons.rts_robot_roket_f2)
+    roket.name, roket.range, roket.reloadtime = "Shoulder Rocket Pod", 40 * elmo, 5
+    roket.burst, roket.burstrate = 6, .15
+    roket.damage = {default = 20, berat = 25, bangunan = 24}
+    weapons.rts_robot_penyerbu_f2_roket = roket
+    movement[#movement + 1] = {name = "robot_penyerbu_f2", footprintx = 3, footprintz = 3, speedmodclass = 1,
+        maxslope = 28, maxwaterdepth = 0}
+    table.insert(units.pabrik_robot_f2.buildOptions, "robot_penyerbu_f2")
+    padananF2.robot_penyerbu_f2 = "robot_penyerbu"
+    table.insert(fraksi.armor.berat, "robot_penyerbu_f2")
+end
+""", 1)
+
+
+ASSAULT_T2_F2_RIG = """-- Rig Tech 2 Assault Robot F2 (experimental). Model: blender-assets/fraksi-2/robot-assault-t2-f2 (Gemini, 2026-12-10).
+-- Two legs, walked by Unity's RobotGait (gait clip). Script: scripts/robot_penyerbu_f2.lua (twin gun + two rocket pods).
+return {min = -10, max = 25, max_roket = 45, hentak_laras = .8, hentak_roket = 1.2}
+"""
+
+
+ASSAULT_T2_F1_RIG = """-- Rig Tech 2 Assault Robot F1 (experimental). Model: blender-assets/fraksi-1/robot-assault-t2-f1 (Gemini, 2026-12-10).
+-- Two legs, walked by Unity's RobotGait (gait clip). Script: scripts/robot_penyerbu_f2.lua (four cannons in turn).
+return {min = -10, max = 25, hentak_laras = .8}
+"""
+
+
+MBT_T2_F2_RIG = """-- Rig Tech 2 Main Battle Tank F2 (experimental). Model: blender-assets/fraksi-2/tank-mbt-t2-f2 (Gemini, 2026-12-10),
+-- numbers from paket_mbt_t2_f2.py (paket/geometri.json). Tracks and wheels are driven by Unity (TRACKRIG).
+-- Script: scripts/robot_penyerbu_f2.lua with putar = "turret" (main gun + four corner rocket pods).
+return {
+    track = {kiri = {fase = {"track_kiri", "track_kiri_1", "track_kiri_2", "track_kiri_3"}, pitch = 1.40800, jarak = 18.8800},
+             kanan = {fase = {"track_kanan", "track_kanan_1", "track_kanan_2", "track_kanan_3"}, pitch = 1.40800, jarak = 18.8800}},
+    roda = {kiri = {{"roda_kiri_0", 3.5200}, {"roda_kiri_1", 4.0000}, {"roda_kiri_2", 4.0000}, {"roda_kiri_3", 4.0000}, {"roda_kiri_4", 4.0000}, {"roda_kiri_5", 4.0000}, {"roda_kiri_6", 4.0000}, {"roda_kiri_7", 4.0000}, {"roda_kiri_8", 4.3748}},
+            kanan = {{"roda_0", 3.5200}, {"roda_1", 4.0000}, {"roda_2", 4.0000}, {"roda_3", 4.0000}, {"roda_4", 4.0000}, {"roda_5", 4.0000}, {"roda_6", 4.0000}, {"roda_7", 4.0000}, {"roda_8", 4.3748}}},
+    putar = "turret", min = -8, max = 20, max_roket = 30, hentak_laras = 0, hentak_roket = .8,
+}
+"""
+
+
+def prepare_mbt_t2_f2(game, defs_code):
+    """Tech 2 Main Battle Tank F2, only in experimental (user 2026-12-10, Gemini model from the user's reference). Built
+    in the Tech 2 Vehicle Factory F2. Long main gun plus four corner rocket pods (one piece). Tracks and wheels are
+    driven by Unity from the rig. No Faction I version yet. Leaves a wreck. Must be called before
+    prepare_t2_factory: each step inserts right after the same anchor, so this code runs after the factory exists.
+    Returns defs.lua with the unit added."""
+    source = PROJECT / "Tools/recoil_units/tank_mbt_t2_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    (game / "gamedata/tank_mbt_t2_f2-rig.lua").write_text(MBT_T2_F2_RIG, encoding="utf-8")
+    file = game / "gamedata/ikon_unit.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    old = '    robot_skirmisher = "robot",\n'
+    assert code.count(old) == 1, "ikon_unit.lua changed in v3"
+    file.write_text(code.replace(old, old + '    tank_mbt_t2_f2 = "tank",\n', 1), encoding="utf-8")
+    anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
+    assert anchor in defs_code, "defs.lua changed in v3"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Tech 2 Main Battle Tank F2. Stats approved by the user ("setuju", 2026-12-10): about 1.9x the Heavy Tank's cost
+-- for 2.5x its health and 1.7x its DPS, slower (2.6 m/s, the Blender demo speed). Main gun 73 DPS at 44 m, rocket pods
+-- 30 DPS at 40 m.
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local elmo, fps = 8, 30
+    local def = salin(units.heavy_tank_f2)
+    def.name, def.description = "Main Battle Tank", "Tech 2 battle tank. Long main gun and rocket pods"
+    def.objectname, def.buildPic, def.script = "tank-mbt-t2-f2.glb", "tank-mbt-t2-f2.png", "robot_penyerbu_f2.lua"
+    def.maxdamage, def.metalcost, def.energycost, def.buildtime = 5000, 850, 3400, 55 * fps
+    def.speed, def.turnrate = 2.6 * elmo, 65536 / 7 / fps
+    def.sightdistance = 48 * elmo
+    def.footprintx, def.footprintz, def.movementclass = 4, 4, "tank_mbt_t2_f2"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "56 30 76", "0 15 0"
+    def.customparams = {duduki = "1", turret_speed = "55", fraksi = "2", tier = "2"}
+    def.weapons = {
+        {name = "rts_tank_mbt_t2_f2_meriam", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
+        {name = "rts_tank_mbt_t2_f2_roket", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
+    }
+    units.tank_mbt_t2_f2 = def
+    local gun = salin(weapons.rts_meriam_berat)
+    gun.name, gun.range, gun.reloadtime = "Long Main Gun", 44 * elmo, 3
+    gun.burst, gun.burstrate = 1, .1
+    gun.damage = {default = 220}
+    weapons.rts_tank_mbt_t2_f2_meriam = gun
+    local roket = salin(weapons.rts_robot_roket_f2)
+    roket.name, roket.range, roket.reloadtime = "Corner Rocket Pods", 40 * elmo, 6
+    roket.burst, roket.burstrate = 12, .1
+    roket.damage = {default = 15, berat = 18, bangunan = 18}
+    weapons.rts_tank_mbt_t2_f2_roket = roket
+    movement[#movement + 1] = {name = "tank_mbt_t2_f2", footprintx = 4, footprintz = 4, speedmodclass = 0,
+        maxslope = 28, maxwaterdepth = 0}
+    table.insert(units.pabrik_t2_kendaraan_f2.buildOptions, "tank_mbt_t2_f2")
+    table.insert(fraksi.armor.berat, "tank_mbt_t2_f2")
+end
+""", 1)
+
+
+MBT_T2_F1_RIG = """-- Rig Tech 2 Main Battle Tank F1 (experimental). Model: blender-assets/fraksi-1/tank-mbt-t2-f1 (Gemini, 2026-12-10),
+-- numbers from paket_mbt_t2_f1.py (paket/geometri.json). Tracks and wheels are driven by Unity (TRACKRIG).
+-- Script: scripts/robot_penyerbu_f2.lua with putar = "turret" (twin rotary cannons + four roof missiles).
+return {
+    track = {kiri = {fase = {"track_kiri", "track_kiri_1", "track_kiri_2", "track_kiri_3"}, pitch = 1.61107, jarak = 17.9200},
+             kanan = {fase = {"track_kanan", "track_kanan_1", "track_kanan_2", "track_kanan_3"}, pitch = 1.61107, jarak = 17.9200}},
+    roda = {kiri = {{"roda_kiri_0", 3.8400}, {"roda_kiri_1", 3.5200}, {"roda_kiri_2", 3.5200}, {"roda_kiri_3", 3.5200}, {"roda_kiri_4", 3.5200}, {"roda_kiri_5", 3.5200}, {"roda_kiri_6", 3.5200}, {"roda_kiri_7", 4.8534}},
+            kanan = {{"roda_0", 3.8400}, {"roda_1", 3.5200}, {"roda_2", 3.5200}, {"roda_3", 3.5200}, {"roda_4", 3.5200}, {"roda_5", 3.5200}, {"roda_6", 3.5200}, {"roda_7", 4.8534}}},
+    putar = "turret", min = -8, max = 20, max_roket = 25, hentak_laras = 0, hentak_roket = .5,
+}
+"""
+
+
+def prepare_mbt_t2_f1(game, defs_code):
+    """Tech 2 Main Battle Tank F1, only in experimental (user 2026-12-10, Gemini model from the user's reference). Built
+    in the Tech 2 Vehicle Factory F1. Twin rotary cannons plus four roof missiles (hidden at launch). Faction II
+    counterpart: tank_mbt_t2_f2. Leaves a wreck. Must be called before prepare_mbt_t2_f2: each step inserts right after
+    the same anchor, so this code runs after the F2 tank exists (it copies it). Returns defs.lua with the unit added."""
+    source = PROJECT / "Tools/recoil_units/tank_mbt_t2_f1"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    (game / "gamedata/tank_mbt_t2_f1-rig.lua").write_text(MBT_T2_F1_RIG, encoding="utf-8")
+    file = game / "gamedata/ikon_unit.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    old = '    robot_skirmisher = "robot",\n'
+    assert code.count(old) == 1, "ikon_unit.lua changed in v3"
+    file.write_text(code.replace(old, old + '    tank_mbt_t2_f1 = "tank",\n', 1), encoding="utf-8")
+    anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
+    assert anchor in defs_code, "defs.lua changed in v3"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Tech 2 Main Battle Tank F1 "Siege Tank". Stats and name approved by the user ("setuju", 2026-12-10): same body and cost as the F2
+-- Main Battle Tank; twin rotary cannons 72 DPS at 40 m, four roof missiles 4 x 70 every 8 s (35 DPS) at 46 m.
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local elmo = 8
+    local def = salin(units.tank_mbt_t2_f2)
+    def.name, def.description = "Siege Tank", "Tech 2 battle tank. Twin rotary cannons and roof missiles"
+    def.objectname, def.buildPic = "tank-mbt-t2-f1.glb", "tank-mbt-t2-f1.png"
+    def.speed = 2.5 * elmo
+    def.movementclass = "tank_mbt_t2_f1"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "48 34 76", "0 17 0"
+    def.customparams = {duduki = "1", turret_speed = "60", tier = "2"}
+    def.weapons = {
+        {name = "rts_tank_mbt_t2_f1_meriam", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
+        {name = "rts_tank_mbt_t2_f1_rudal", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
+    }
+    units.tank_mbt_t2_f1 = def
+    local gun = salin(weapons.rts_pengintai)
+    gun.name, gun.range, gun.reloadtime = "Twin Rotary Cannons", 40 * elmo, .25
+    gun.burst, gun.burstrate = 1, .1
+    gun.damage = {default = 18}
+    weapons.rts_tank_mbt_t2_f1_meriam = gun
+    local rudal = salin(weapons.rts_robot_roket)
+    rudal.name, rudal.range, rudal.reloadtime = "Roof Missiles", 46 * elmo, 8
+    rudal.burst, rudal.burstrate = 4, .3
+    rudal.damage = {default = 70}
+    weapons.rts_tank_mbt_t2_f1_rudal = rudal
+    movement[#movement + 1] = {name = "tank_mbt_t2_f1", footprintx = 4, footprintz = 4, speedmodclass = 0,
+        maxslope = 28, maxwaterdepth = 0}
+    table.insert(units.pabrik_t2_kendaraan.buildOptions, "tank_mbt_t2_f1")
+    table.insert(fraksi.armor.berat, "tank_mbt_t2_f1")
+    units.tank_mbt_t2_f2.customparams.dasar = "tank_mbt_t2_f1"
+    padananF2.tank_mbt_t2_f2 = "tank_mbt_t2_f1"
+end
+""", 1)
+
+
+def prepare_assault_t2_f1(game, defs_code):
+    """Tech 2 Assault Robot F1, only in experimental (user 2026-12-10, Gemini model from the user's reference). Built
+    in the Tech 2 Robot Factory F1. Four front cannons on one laras, fired in turn. Faction II counterpart:
+    robot_assault_t2_f2. Leaves a wreck. Must be called before prepare_assault_t2_f2: each step inserts right after the
+    same anchor, so this code runs after the F2 unit exists (it copies it). Returns defs.lua with the unit added."""
+    source = PROJECT / "Tools/recoil_units/robot_assault_t2_f1"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    (game / "gamedata/robot_assault_t2_f1-rig.lua").write_text(ASSAULT_T2_F1_RIG, encoding="utf-8")
+    file = game / "gamedata/ikon_unit.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    old = '    robot_skirmisher = "robot",\n'
+    assert code.count(old) == 1, "ikon_unit.lua changed in v3"
+    file.write_text(code.replace(old, old + '    robot_assault_t2_f1 = "robot",\n', 1), encoding="utf-8")
+    anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
+    assert anchor in defs_code, "defs.lua changed in v3"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Tech 2 Assault Robot F1 "Siege Walker". Stats and name approved by the user ("setuju", 2026-12-10): same body and cost as the F2
+-- Assault Walker; four cannons fired in turn, 4 x 60 every 2.6 s (about 92 DPS, the F2 walker's total), 38 m.
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local elmo = 8
+    local def = salin(units.robot_assault_t2_f2)
+    def.name, def.description = "Siege Walker", "Tech 2 frontline walker. Four heavy cannons"
+    def.objectname, def.buildpic = "robot-assault-t2-f1.glb", "robot-assault-t2-f1.png"
+    def.speed = 2.3 * elmo
+    def.movementclass = "robot_assault_t2_f1"
+    def.customparams = {duduki = "1", turret_speed = "60", tier = "2"}
+    def.weapons = {{name = "rts_robot_assault_t2_f1", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}}
+    units.robot_assault_t2_f1 = def
+    local weapon = salin(weapons.rts_meriam_medium)
+    weapon.name, weapon.range, weapon.reloadtime = "Quad Assault Cannons", 38 * elmo, 2.6
+    weapon.burst, weapon.burstrate = 4, .2
+    weapon.damage = {default = 60}
+    weapons.rts_robot_assault_t2_f1 = weapon
+    movement[#movement + 1] = {name = "robot_assault_t2_f1", footprintx = 3, footprintz = 3, speedmodclass = 1,
+        maxslope = 28, maxwaterdepth = 0}
+    table.insert(units.pabrik_t2_robot.buildOptions, "robot_assault_t2_f1")
+    table.insert(fraksi.armor.berat, "robot_assault_t2_f1")
+    units.robot_assault_t2_f2.customparams.dasar = "robot_assault_t2_f1"
+    padananF2.robot_assault_t2_f2 = "robot_assault_t2_f1"
+end
+""", 1)
+
+
+def prepare_assault_t2_f2(game, defs_code):
+    """Tech 2 Assault Robot F2, only in experimental (user 2026-12-10, Gemini model from the user's reference). Built
+    in the Tech 2 Robot Factory F2. Twin front autocannon (alternating) owns the torso, two shoulder rocket pods fire
+    8-rocket salvos. No Faction I version yet. Leaves a wreck. Must be called before prepare_assault_robot and
+    prepare_t2_factory: each step inserts right after the same anchor, so this code then runs after theirs. Returns defs.lua with the unit added."""
+    source = PROJECT / "Tools/recoil_units/robot_assault_t2_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    (game / "gamedata/robot_assault_t2_f2-rig.lua").write_text(ASSAULT_T2_F2_RIG, encoding="utf-8")
+    file = game / "gamedata/ikon_unit.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    old = '    robot_skirmisher = "robot",\n'
+    assert code.count(old) == 1, "ikon_unit.lua changed in v3"
+    file.write_text(code.replace(old, old + '    robot_assault_t2_f2 = "robot",\n', 1), encoding="utf-8")
+    anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
+    assert anchor in defs_code, "defs.lua changed in v3"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Tech 2 Assault Robot F2. Stats approved by the user ("setuju", 2026-12-10): about 1.8x the Heavy Assault Robot's
+-- cost for about 2x its health and DPS (BAR Sumo/Welder pattern). Twin autocannon 60 DPS (34 m), rocket pods 33 DPS
+-- (40 against heavy, 40 m). Walks at the Blender demo speed (2.4 m/s).
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local elmo, fps = 8, 30
+    local def = salin(units.robot_penyerbu_f2)
+    def.name, def.description = "Assault Walker", "Tech 2 frontline walker. Twin autocannon and rocket pods"
+    def.objectname, def.buildpic = "robot-assault-t2-f2.glb", "robot-assault-t2-f2.png"
+    def.health, def.metalcost, def.energycost, def.buildtime = 3600, 700, 2800, 45 * fps
+    def.speed, def.maxacc, def.turnrate = 2.4 * elmo, 1.5 * elmo / (fps * fps), 55 * 65536 / (360 * fps)
+    def.sightdistance = 46 * elmo
+    def.movementclass = "robot_assault_t2_f2"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "36 40 30", "0 20 0"
+    def.customparams = {duduki = "1", turret_speed = "60", fraksi = "2", tier = "2"}
+    def.weapons = {
+        {name = "rts_robot_assault_t2_f2_meriam", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
+        {name = "rts_robot_assault_t2_f2_roket", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
+    }
+    units.robot_assault_t2_f2 = def
+    local gun = salin(weapons.rts_pengintai)
+    gun.name, gun.range, gun.reloadtime = "Twin Autocannon", 34 * elmo, .5
+    gun.burst, gun.burstrate = 1, .1
+    gun.damage = {default = 30, berat = 30, bangunan = 30}
+    weapons.rts_robot_assault_t2_f2_meriam = gun
+    local roket = salin(weapons.rts_robot_roket_f2)
+    roket.name, roket.range, roket.reloadtime = "Shoulder Rocket Pods", 40 * elmo, 6
+    roket.burst, roket.burstrate = 8, .12
+    roket.damage = {default = 25, berat = 30, bangunan = 30}
+    weapons.rts_robot_assault_t2_f2_roket = roket
+    movement[#movement + 1] = {name = "robot_assault_t2_f2", footprintx = 3, footprintz = 3, speedmodclass = 1,
+        maxslope = 28, maxwaterdepth = 0}
+    table.insert(units.pabrik_t2_robot_f2.buildOptions, "robot_assault_t2_f2")
+    table.insert(fraksi.armor.berat, "robot_assault_t2_f2")
+end
+""", 1)
+
+
+def prepare_t2_factory(game, defs_code):
+    """Tech 2 Robot and Vehicle Factories F1, only in experimental (user 2026-12-10: tiers like BAR, "setuju" to the stats). Open-air
+    build pad with three nano emitters, no doors (blender-assets/fraksi-1/pabrik-t2-robot-f1, Gemini). Built by the
+    Faction I Engineer Bot; about 5x the Tech 1 Robot Factory like BAR. No build options yet: Tech 2 units come later.
+    Leaves a wreck (pabrik-t2-robot-bangkai.glb). Returns defs.lua with the factory added."""
+    for unit in ("pabrik_t2_robot", "pabrik_t2_kendaraan", "pabrik_t2_robot_f2", "pabrik_t2_kendaraan_f2"):
+        source = PROJECT / "Tools/recoil_units" / unit
+        for folder in ("objects3d", "unittextures", "unitpics"):
+            for file in (source / folder).iterdir():
+                shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(PROJECT / "Tools/recoil_pabrik_t2.lua", game / "scripts/pabrik_t2.lua")
+    anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
+    assert anchor in defs_code, "defs.lua changed in v3"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Tech 2 Robot Factory F1 (user 2026-12-10, stats "setuju"): 1300 iron, 5500 energy, 90 s with one
+-- Engineer Bot (workerTime 30), 6000 HP. 10 x 10 squares (20 m); the open pad lane (10 m wide) runs from the rear mast
+-- to the front ramp, the towers and the rear mast are solid.
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local def = salin(units.pabrik_robot)
+    def.name, def.description = "Advanced Robot Factory", "Tech 2. Builds advanced robots on an open pad"
+    def.objectname, def.buildPic, def.script = "pabrik-t2-robot.glb", "pabrik-t2-robot.png", "pabrik_t2.lua"
+    def.health, def.metalCost, def.energyCost, def.buildTime = 6000, 1300, 5500, 90 * 30
+    def.footprintx, def.footprintz = 10, 10
+    def.yardMap = "h" .. ("o"):rep(20 * 5) .. ("ooooo" .. ("c"):rep(10) .. "ooooo"):rep(15)
+    def.buildOptions = {}
+    def.customParams = {tier = "2"}
+    units.pabrik_t2_robot = def
+    table.insert(units.robot_insinyur.buildOptions, "pabrik_t2_robot")
+    table.insert(fraksi.armor.bangunan, "pabrik_t2_robot")
+
+    -- Tech 2 Vehicle Factory F1 (blender-assets/fraksi-1/pabrik-t2-kendaraan-f1). Stats approved by the user
+    -- 2026-12-10 ("setuju"): about 5x the Tech 1 Vehicle Factory like the robot one (1750 iron, 7000 energy, 120 s, 7000 HP).
+    -- 11 x 13 squares (22 x 26 m); the pad lane (12 m wide) runs from the rear machinery block to the front ramp.
+    local car = salin(units.pabrik_kendaraan)
+    car.name, car.description = "Advanced Vehicle Factory", "Tech 2. Builds advanced vehicles on an open pad"
+    car.objectname, car.buildPic, car.script = "pabrik-t2-kendaraan.glb", "pabrik-t2-kendaraan.png", "pabrik_t2.lua"
+    car.health, car.metalCost, car.energyCost, car.buildTime = 7000, 1750, 7000, 120 * 30
+    car.footprintx, car.footprintz = 11, 13
+    car.yardMap = "h" .. ("o"):rep(22 * 4) .. ("ooooo" .. ("c"):rep(12) .. "ooooo"):rep(22)
+    car.buildOptions = {}
+    car.customParams = {tier = "2"}
+    units.pabrik_t2_kendaraan = car
+    table.insert(units.robot_insinyur.buildOptions, "pabrik_t2_kendaraan")
+    table.insert(fraksi.armor.bangunan, "pabrik_t2_kendaraan")
+
+    -- Faction II counterparts (same stats and footprint, own models from blender-assets/fraksi-2), built by the
+    -- Engineer Tank F2. Both added 2026-12-10.
+    local function versiF2(key, model)
+        local f2 = salin(units[key])
+        f2.objectname, f2.buildPic = model .. ".glb", model .. ".png"
+        f2.customParams.dasar, f2.customParams.fraksi = key, "2"
+        units[key .. "_f2"] = f2
+        padananF2[key .. "_f2"] = key
+        table.insert(units.tank_insinyur_f2.buildOptions, key .. "_f2")
+        table.insert(fraksi.armor.bangunan, key .. "_f2")
+    end
+    versiF2("pabrik_t2_robot", "pabrik-t2-robot-f2")
+    versiF2("pabrik_t2_kendaraan", "pabrik-t2-kendaraan-f2")
+end
+""", 1)
+
+
+def assault_robot_ai_patches():
+    """AI production of the Heavy Assault Robot (BARb "assault"): steady weight that grows with the economy, a little
+    more per visible heavy enemy, at most 6. Each faction builds its own version. The `hanyaF1` flag stays available
+    for future Faction I-only units: F.versi falls back to the Faction I unit when a faction has no version of its own."""
+    return [
+        ("""    {nama = "robot_infanteri", dasar = 2, lawanBerat = 0, lawanRingan = .3},
+""", """    {nama = "robot_penyerbu", dasar = .8, ekonomi = {.4, 1, 1.3}, lawanBerat = .2, lawanRingan = .05, maks = 6},
+    {nama = "robot_infanteri", dasar = 2, lawanBerat = 0, lawanRingan = .3},
+"""),
+        ("""        local def = fraksi.versi(tim, b.nama)
+        if def then
+""", """        local def = fraksi.versi(tim, b.nama)
+        if def and not (b.hanyaF1 and fraksi.tim(tim) == 2) then
+"""),
+    ]
+
+
 def artillery_robot_ai_patches():
     """AI production of the Artillery Robot, BARb "artillery" role: small routine weight, more per visible enemy
     defence tower, hard limit 10, and at most 20 % of the army's iron (BARb max_percent .20). Each faction builds its own version (F2: Rocket Artillery Robot)."""
@@ -493,6 +955,60 @@ def marksman_ai_patches():
     ]
 
 
+def t2_ai_patches():
+    """AI Tech 2 (user 2026-12-10: "ai udah tau? gua mau test sebagai penonton"). Like BARb: once the economy is up
+    (iron income 12/s or minute 10), one Tech 2 Vehicle Factory and one Tech 2 Robot Factory, each faction
+    its own version. They produce the Tech 2 units (Main Battle Tank / Siege Tank, Assault Walker / Siege Walker) by
+    the same weighted production as the Tech 1 factories, and count as factories for releasing units and placement."""
+    return [
+        ("""for _, jenis in ipairs({"inti_komando", "pabrik_kendaraan", "pabrik_robot"}) do""",
+         """for _, jenis in ipairs({"inti_komando", "pabrik_kendaraan", "pabrik_robot", "pabrik_t2_kendaraan", "pabrik_t2_robot"}) do"""),
+        # Tech 2 joins the build plan once, at the front, when iron income reaches 12/s or at minute 10, whichever
+        # comes first (BAR AIs usually go Tech 2 around minute 8-10). `lewati`: skipped while it cannot be afforded,
+        # so it never holds up extractors or towers (rencana_bangun.lua patch in prepare_faction2).
+        ("""                    local waktu = frame / Game.gameSpeed
+                    local tugas = RencanaBangun.pilih({
+""", """                    local waktu = frame / Game.gameSpeed
+                    if not rencanaT2 and pabrikT2 and pabrikT2Robot and ((besiMasuk or 0) >= 12 or waktu >= 600) then
+                        rencanaT2 = true
+                        table.insert(rencanaBangun, 1, {def = pabrikT2Robot, jumlah = 1, lewati = true})
+                        table.insert(rencanaBangun, 1, {def = pabrikT2, jumlah = 1, lewati = true})
+                        sp.Echo(string.format("AI tim %d: naik Tech 2 (t=%d, besi +%.1f)", tim, waktu, besiMasuk or 0))
+                    end
+                    local tugas = RencanaBangun.pilih({
+"""),
+        ("""for _, daftar in ipairs({bobotKendaraan, bobotRobot}) do
+""", """-- Tech 2 factories (experimental). Each faction builds its own version through fraksi.versi.
+local bobotT2Kendaraan = {{nama = "tank_mbt_t2_f1", dasar = 1, lawanBerat = 0, lawanRingan = 0}}
+local bobotT2Robot = {{nama = "robot_assault_t2_f1", dasar = 1, lawanBerat = 0, lawanRingan = 0}}
+for _, daftar in ipairs({bobotKendaraan, bobotRobot}) do
+"""),
+        ("""    local bobotRobot = versiBobot(tim, bobotRobot)
+""", """    local bobotRobot = versiBobot(tim, bobotRobot)
+    local bobotT2Kendaraan = versiBobot(tim, bobotT2Kendaraan)
+    local bobotT2Robot = versiBobot(tim, bobotT2Robot)
+    local pabrikT2 = fraksi.versi(tim, "pabrik_t2_kendaraan")
+    local pabrikT2Robot = fraksi.versi(tim, "pabrik_t2_robot")
+    local rencanaT2 = false
+"""),
+        ("""            for _, f in ipairs(robotJadi) do produksiBerbobot(f, bobotRobot, terlihat, anggaran, nil, kebutuhanBot) end
+        end
+""", """            for _, f in ipairs(robotJadi) do produksiBerbobot(f, bobotRobot, terlihat, anggaran, nil, kebutuhanBot) end
+        end
+        if not bangunEko then
+            for _, f in ipairs(pabrikT2 and unitJadi(pabrikT2) or {}) do produksiBerbobot(f, bobotT2Kendaraan, terlihat, anggaran) end
+            for _, f in ipairs(pabrikT2Robot and unitJadi(pabrikT2Robot) or {}) do produksiBerbobot(f, bobotT2Robot, terlihat, anggaran) end
+        end
+"""),
+        ("""            for _, bangunan in ipairs(robotJadi) do pabrikJadi[#pabrikJadi + 1] = bangunan end
+""", """            for _, bangunan in ipairs(robotJadi) do pabrikJadi[#pabrikJadi + 1] = bangunan end
+            for _, d in ipairs({pabrikT2, pabrikT2Robot}) do
+                for _, bangunan in ipairs(unitJadi(d)) do pabrikJadi[#pabrikJadi + 1] = bangunan end
+            end
+"""),
+    ]
+
+
 def prepare_faction2(scratch, game, original_game, config, map_name, port, token, production_test, fire_test=False, spectator=False, map_key="galangan",
                      players=2, factions=None, slope_test=False, sandbox=False):
     # Keep the complete v3 game, including its economy, weapons, and both factions' AI.
@@ -519,8 +1035,27 @@ end
     defs_code = prepare_marksman_f2(game, defs.read_text(encoding="utf-8-sig"))
     defs_code = prepare_artillery_robot(game, defs_code)
     defs_code = prepare_raider_robot(game, defs_code)
+    defs_code = prepare_mbt_t2_f1(game, defs_code)
+    defs_code = prepare_mbt_t2_f2(game, defs_code)
+    defs_code = prepare_assault_t2_f1(game, defs_code)
+    defs_code = prepare_assault_t2_f2(game, defs_code)
+    defs_code = prepare_assault_robot(game, defs_code)
+    defs_code = prepare_t2_factory(game, defs_code)
     defs.write_text("local source = (function()\n" + defs_code + """
 end)()
+-- Artillery damage (user 2026-12-10: "setuju ubah stats nya", Claude's proposal from the BAR comparison). BAR T1
+-- artillery has about 85 % of a T1 tank's DPS per metal (Shellshocker 0.31 vs Stout 0.36); ours had 47-68 % of the
+-- Light Tank's. Damage is raised so DPS per iron is about 0.19 (Light Tank 0.225). Cost, range and reload stay.
+-- F2 versions follow the same factor. Crater multiplier is divided by the factor so craters keep their depth.
+for name, factor in pairs({
+        rts_artileri_ringan = 125 / 70, rts_medium_artileri = 95 / 75, rts_medium_artileri_f2 = 95 / 75,
+        rts_robot_artileri = 150 / 120, rts_robot_artileri_f2 = 150 / 120}) do
+    local weapon = source.weapondefs[name]
+    for kelas, damage in pairs(weapon.damage) do weapon.damage[kelas] = damage * factor end
+    if weapon.cratermult then weapon.cratermult = weapon.cratermult / factor end
+end
+-- Rocket Salvo F2 scatters a little less (2 m -> 1.5 m): it did about 10 damage per rocket against moving tanks.
+source.weapondefs.rts_robot_artileri_f2.customparams.sebaran = tostring(1.5 * 8)
 for key, unit in pairs(source.unitdefs) do
     if key:match("_f2$") then
         for _, slot in ipairs(unit.weapons or {}) do
@@ -580,11 +1115,30 @@ return {{
                     local kx, _, kz = sp.GetUnitPosition(kerja)
                     local dekat, d0
                     for _, f in ipairs(bantuPabrik) do"""
-    patches = [(v3_order, robot_first), (v3_assist, assist_either)] + marksman_ai_patches() + artillery_robot_ai_patches() + raider_robot_ai_patches()
+    patches = [(v3_order, robot_first), (v3_assist, assist_either)] + marksman_ai_patches() + artillery_robot_ai_patches() + raider_robot_ai_patches() + assault_robot_ai_patches() + t2_ai_patches()
     for old, new in patches:
         assert ai_code.count(old) == 1, f"lawan_skenario.lua changed in v3: {old[:60]!r}"
         ai_code = ai_code.replace(old, new, 1)
     ai.write_text(ai_code, encoding="utf-8")
+    # Build plan entries marked `lewati` (Tech 2 factories) are skipped while unaffordable instead of stopping the plan.
+    plan = game / "LuaRules/ai/rencana_bangun.lua"
+    plan_code = plan.read_text(encoding="utf-8-sig")
+    plan_old = """        if boleh and c.jumlah(b.def) < b.jumlah then
+            if not c.mampu(b.def, .5) then break end
+            tambah(b.def, nil, b.tapak)
+        end
+"""
+    plan_new = """        if boleh and c.jumlah(b.def) < b.jumlah then
+            -- Tech 2 factories (lewati) start at a quarter of their cost: Recoil draws the rest during the build.
+            if c.mampu(b.def, b.lewati and .25 or .5) then
+                tambah(b.def, nil, b.tapak)
+            elseif not b.lewati then
+                break
+            end
+        end
+"""
+    assert plan_code.count(plan_old) == 1, "rencana_bangun.lua changed in v3"
+    plan.write_text(plan_code.replace(plan_old, plan_new, 1), encoding="utf-8")
     shutil.copy2(PROJECT / "Tools/recoil_unity_faction2.lua", game / "LuaUI/main.lua")
     shutil.copy2(PROJECT / "Tools/recoil_unity_hud.lua", game / "LuaUI/experimental_hud.lua")
     shutil.copy2(PROJECT / "Tools/recoil_unity_faction2_fx.lua", game / "LuaRules/Gadgets/experimental_fx.lua")
@@ -645,7 +1199,7 @@ end
         start = start.replace("lawanuji=1;", "lawanuji=0;sandbox=1;", 1)
     (scratch / "start.txt").write_text(start, encoding="ascii")
     (scratch / "bridge.cfg").write_text(
-        f"TextureMemPoolSize = 1536\nLuaSocketEnabled = 1\nTCPAllowConnect = 127.0.0.1:{port}\n"
+        f"TextureMemPoolSize = 2048\nLuaSocketEnabled = 1\nTCPAllowConnect = 127.0.0.1:{port}\n"
         "TCPAllowListen = \nUDPAllowConnect = \nUDPAllowListen = \n", encoding="ascii")
 
 

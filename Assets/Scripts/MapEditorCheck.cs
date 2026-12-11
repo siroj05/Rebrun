@@ -300,7 +300,8 @@ namespace Rts.Ui
         private IEnumerator BuildRun()
         {
             Faction2Match match;
-            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak",
+                factions: Environment.GetEnvironmentVariable("EXPERIMENTAL_BUILD_FACTIONS")); }
             catch (Exception exception) { Note($"FAIL match: {exception.Message}"); yield break; }
             var world = match.GetComponent<GalanganPathTest>();
             var watch = Stopwatch.StartNew();
@@ -313,7 +314,7 @@ namespace Rts.Ui
             for (int shot = 0; shot < 8; shot++)
             {
                 yield return new WaitForSecondsRealtime(shot == 0 ? 5f : 3f);
-                Pose(world.View, world.SurfaceHeight, site + new Vector3(-6f, 0f, -4f), 18f, 36f, 35f);
+                Pose(world.View, world.SurfaceHeight, site + new Vector3(-6f, 0f, -4f), string.IsNullOrEmpty(Environment.GetEnvironmentVariable("EXPERIMENTAL_BUILD_KEY")) ? 18f : 45f, 36f, 35f);
                 Note($"BUILD t={watch.Elapsed.TotalSeconds:0} s {match.TestConstruction()} · {match.SelectionText}");
                 yield return Capture(world.View, $"build-{shot}.png");
             }
@@ -326,7 +327,7 @@ namespace Rts.Ui
         // a sequence of close shots per kind while it walks.
         private IEnumerator GaitRun()
         {
-            const string kinds = "robot_infanteri,robot_infanteri_f2,robot_roket,robot_roket_f2,robot_skirmisher,robot_skirmisher_f2,robot_anti_swarm,robot_anti_swarm_f2,robot_artileri,robot_artileri_f2,robot_raider,robot_raider_f2";
+            const string kinds = "robot_infanteri,robot_infanteri_f2,robot_roket,robot_roket_f2,robot_skirmisher,robot_skirmisher_f2,robot_anti_swarm,robot_anti_swarm_f2,robot_artileri,robot_artileri_f2,robot_raider,robot_raider_f2,robot_penyerbu,robot_penyerbu_f2,robot_assault_t2_f2,robot_assault_t2_f1";
             Environment.SetEnvironmentVariable("EXPERIMENTAL_PARADE", kinds);
             Faction2Match match;
             try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }
@@ -349,7 +350,7 @@ namespace Rts.Ui
                     var found = list.FirstOrDefault(u => u.Key == key && u.Team == 0);
                     if (found.Key == null) { Note($"GAIT missing {key}"); break; }
                     // The four-legged Artillery Robot is 2.2 m tall and steps slowly: wider frame, longer gap.
-                    bool big = key is "robot_artileri" or "robot_artileri_f2" or "robot_raider" or "robot_raider_f2";
+                    bool big = key is "robot_artileri" or "robot_artileri_f2" or "robot_raider" or "robot_raider_f2" or "robot_penyerbu" or "robot_penyerbu_f2" or "robot_assault_t2_f2" or "robot_assault_t2_f1";
                     Pose(world.View, world.SurfaceHeight, found.Position + Vector3.up * (big ? 1f : .6f), big ? 3.6f : 1.6f, big ? 24f : 14f, 90f);
                     yield return new WaitForSecondsRealtime(big ? .6f : .13f);
                     yield return Capture(world.View, $"gait-{key}-{shot}.png");
@@ -401,7 +402,7 @@ namespace Rts.Ui
         // (prepare_recoil_live parade gadget) drive back and forth; close shot of each kind.
         private IEnumerator MarksRun()
         {
-            const string kinds = "medium_tank,riot_tank,riot_tank_f2,robot_infanteri,robot_skirmisher,robot_anti_swarm,robot_roket_f2";
+            const string kinds = "medium_tank,riot_tank,riot_tank_f2,robot_infanteri,robot_skirmisher,robot_anti_swarm,robot_roket_f2,tank_mbt_t2_f2,tank_mbt_t2_f1";
             Environment.SetEnvironmentVariable("EXPERIMENTAL_PARADE", kinds);
             Faction2Match match;
             try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }

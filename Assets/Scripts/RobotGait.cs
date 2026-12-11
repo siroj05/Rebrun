@@ -99,9 +99,11 @@ namespace Rts.Ui
         }
 
         private static string SideOf(string name) => name.Contains("kiri") ? "kiri" : name.Contains("kanan") ? "kanan" : "";
-        private static string RowOf(string name) => name.Contains("depan") ? "depan" : name.Contains("belakang") ? "belakang" : "";
+        private static string RowOf(string name) =>
+            name.Contains("depan") ? "depan" : name.Contains("tengah") ? "tengah" : name.Contains("belakang") ? "belakang" : "";
 
-        /// <summary>Find the legs (two, or four named depan / belakang); false (and nothing changes) otherwise.</summary>
+        /// <summary>Find the legs (two, four named depan / belakang, or six with tengah); false (and nothing changes) otherwise.
+        /// Six-legged robots walk only with a gait clip (UseClip); the procedural walk is written for two or four.</summary>
         internal bool Configure(IReadOnlyDictionary<string, Transform> parts, float speed, Func<Vector3, float> surface,
             Func<Transform, bool> recoilPose, bool useUnity)
         {
@@ -113,7 +115,8 @@ namespace Rts.Ui
                 });
             bool fourLegs = pieces.Exists(p => p.Role == "thigh" && RowOf(p.Name) != "");
             quadruped = fourLegs;
-            foreach (var row in fourLegs ? new[] { "depan", "belakang" } : new[] { "" })
+            bool sixLegs = fourLegs && pieces.Exists(p => p.Role == "thigh" && RowOf(p.Name) == "tengah");
+            foreach (var row in sixLegs ? new[] { "depan", "tengah", "belakang" } : fourLegs ? new[] { "depan", "belakang" } : new[] { "" })
             foreach (var side in new[] { "kiri", "kanan" })
             {
                 List<Piece> Of(string role) => pieces.FindAll(p => p.Side == side && p.Role == role && RowOf(p.Name) == row);
@@ -155,7 +158,7 @@ namespace Rts.Ui
                 leg.Row = row;
                 legs.Add(leg);
             }
-            if (legs.Count != (fourLegs ? 4 : 2))
+            if (legs.Count != (sixLegs ? 6 : fourLegs ? 4 : 2))
             {
                 pieces.Clear();
                 legs.Clear();

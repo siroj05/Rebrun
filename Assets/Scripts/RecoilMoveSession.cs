@@ -144,7 +144,7 @@ namespace Rts.Ui
             }
             File.WriteAllText(Path.Combine(sessionFolder, "start.txt"), start, Encoding.ASCII);
             File.WriteAllText(Path.Combine(sessionFolder, "bridge.cfg"),
-                $"TextureMemPoolSize = 1536\nLuaSocketEnabled = 1\nTCPAllowConnect = 127.0.0.1:{port}\n" +
+                $"TextureMemPoolSize = 2048\nLuaSocketEnabled = 1\nTCPAllowConnect = 127.0.0.1:{port}\n" +
                 "TCPAllowListen = \nUDPAllowConnect = \nUDPAllowListen = \n", Encoding.ASCII);
             preparationStage = "engine";
             launchPending = true;

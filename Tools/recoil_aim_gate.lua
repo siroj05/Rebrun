@@ -37,6 +37,14 @@ return function(unit, unitScript)
         if not muzzle then return true end
         local x, _, z, dx, _, dz = sp.GetUnitPiecePosDir(unit, muzzle)
         if not x then return true end
+        -- Measure the target bearing from the aim point (the piece Recoil aims the turret from), not from the muzzle:
+        -- side-by-side barrels sit metres off that line (Main Battle Tank F1 twin cannons, 1.6 m) and would otherwise
+        -- see a close target outside the tolerance and never fire.
+        local from = unitScript.AimFromWeapon and unitScript.AimFromWeapon(weapon)
+        if from then
+            local ax, _, az = sp.GetUnitPiecePosDir(unit, from)
+            if ax then x, z = ax, az end
+        end
         local vx, vz = tx - x, tz - z
         local norm = math.sqrt((dx * dx + dz * dz) * (vx * vx + vz * vz))
         return norm <= .0001 or dx * vx + dz * vz < norm * facingTolerance

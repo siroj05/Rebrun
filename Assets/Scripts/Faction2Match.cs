@@ -17,7 +17,7 @@ namespace Rts.Ui
         // Both factions. Faction I's engineer is a robot; Faction II's is a tank.
         private static readonly HashSet<string> Engineers = new() { "robot_insinyur", "tank_insinyur_f2" };
         // Units that play their Blender demo walk (RobotGait.UseClip) instead of the procedural gait.
-        private static readonly HashSet<string> GaitClips = new() { "robot_artileri", "robot_artileri_f2", "robot_raider_f2", "robot_raider" };
+        private static readonly HashSet<string> GaitClips = new() { "robot_artileri", "robot_artileri_f2", "robot_raider_f2", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1" };
         private static readonly HashSet<string> MobileUnits = new()
         {
             "tank_insinyur_f2", "pengintai_f2", LightTank, "medium_tank_f2", "heavy_tank_f2",
@@ -26,7 +26,7 @@ namespace Rts.Ui
             "robot_raider_f2",
             "robot_insinyur", "pengintai", "tank_ringan", "medium_tank", "heavy_tank",
             "medium_tank_destroyer", "riot_tank", "artileri_ringan", "medium_artileri",
-            "robot_infanteri", "robot_roket", "robot_anti_swarm", "robot_skirmisher", "robot_artileri", "robot_raider"
+            "robot_infanteri", "robot_roket", "robot_anti_swarm", "robot_skirmisher", "robot_artileri", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "tank_mbt_t2_f2", "tank_mbt_t2_f1"
         };
 
         // Archived pre-configuration Light Tank captures are still replayable in the Editor.
@@ -1044,8 +1044,12 @@ namespace Rts.Ui
                 .OrderBy(o => definitions[o].Iron)
                 .Where(o => definitions[o].Speed == 0 && !definitions[o].Key.Contains("ekstraktor"))
                 .OrderBy(o => definitions[o].Key.Contains("pabrik") ? 0 : 1).FirstOrDefault();
+            // Check hook: EXPERIMENTAL_BUILD_KEY picks a specific building (for example a Tech 2 factory).
+            string wanted = Environment.GetEnvironmentVariable("EXPERIMENTAL_BUILD_KEY");
+            if (!string.IsNullOrEmpty(wanted))
+                option = engineer.Definition.Options.FirstOrDefault(o => definitions.ContainsKey(o) && definitions[o].Key == wanted);
             if (option == 0) return (null, default);
-            var site = engineer.Model.position + engineer.Model.right * 22f;
+            var site = engineer.Model.position + engineer.Model.right * (string.IsNullOrEmpty(wanted) ? 22f : 40f);
             live.Send(FormattableString.Invariant(
                 $"BUILD {engineer.Id} {option} {(site.x + terrain.HalfWidth) * 8f:0.000} {(site.z + terrain.HalfDepth) * 8f:0.000}"));
             return (definitions[option].Name, site);
