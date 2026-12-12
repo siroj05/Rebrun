@@ -13,6 +13,8 @@ namespace Rts.Ui
         private const int SandCapacity = 13080;
         private const int TrailSamplesPerSegment = 52;
         private const int MaxLaunchLights = 8;
+        // Paket-5 explosions are baked at Blender scale (1 unit = 1 m); these only make them read from the RTS camera.
+        private const float ArtilleryBlastScale = 1.5f, RocketBlastScale = .8f, SmallRocketBlastScale = .5f;
         private static readonly Vector3 Wind = new(.42f, .8f, .15f);
         private static readonly Color WhiteSmoke = new(.78f, .81f, .85f, 1);
         private static readonly Color GroundDust = new(.56f, .43f, .28f, 1);
@@ -21,10 +23,17 @@ namespace Rts.Ui
         private static readonly Color BlackSmoke = new(.18f, .19f, .21f, 1);
         private static readonly Color Hot = new(1f, .44f, .08f, 1);
         private static readonly Color Steel = new(.18f, .16f, .13f, 1);
+        // Shell dash colour. The tracer material glows above 1, so bloom keeps the dash readable from the RTS camera.
+        private static readonly Color ShellYellow = new(1f, .82f, .32f, 1);
+        private static readonly AnimationCurve TaperWidth =
+            new(new Keyframe(0, .22f), new Keyframe(.13f, 1), new Keyframe(1, .015f));
+        private static readonly AnimationCurve DashWidth = new(new Keyframe(0, 1), new Keyframe(1, 1));
+        // Per style: length (m), halo width, core width, smoke life. Shells (cannon, small gun, artillery) are drawn as
+        // one short yellowish dash (user 2026-12-11: "bentuknya - aja warna kekuningan"); only rockets keep the halo.
         private static readonly Vector4[] TracerWidths =
         {
-            new(6.5f, 1f, .22f, .36f), new(3.2f, .45f, .10f, .18f),
-            new(2.4f, .55f, .15f, .26f), new(1.4f, .62f, .23f, 1.5f),
+            new(2.4f, 0, .15f, .36f), new(1.4f, 0, .075f, .18f),
+            new(2.0f, 0, .13f, .26f), new(1.4f, .62f, .23f, 1.5f),
             new(1.4f, .43f, .15f, .9f)
         };
         private static readonly (float Spacing, float Diameter, float Opacity)[] SmokeProfiles =
@@ -44,19 +53,38 @@ namespace Rts.Ui
             internal bool Artillery;
         }
 
+        // Explosion baked from blender-assets/efek/paket-5-ledakan (Tools/bake_paket5_ledakan.py). Numbers come from
+        // the bake: life (s), half size and centre height (m) at the Blender scale.
+        private sealed class Baked
+        {
+            internal Material Material;
+            internal float Life, HalfSize, Height;
+
+            internal bool Ready => Material != null && Material.mainTexture != null;
+        }
+
         private sealed class Trace
         {
             internal LineRenderer Halo, Core;
-            internal MeshRenderer Shell;
             // Latest Recoil sample: position (m), travel per game frame (m), drawing settings.
             internal Vector3 Point, Step, Direction;
-            internal float Length, HaloWidth, CoreWidth, Launch;
-            internal int Style;
+            internal float Length, HaloWidth, CoreWidth;
+            internal int Style, Frame;    // Frame: the Recoil frame of the sample
+            internal bool Dash;   // Core currently carries the flat dash width curve
+            internal bool FromMuzzle;     // never drawn behind Origin (the barrel)
+            internal Vector3 Origin;
+            internal float MaxLength;
         }
 
-        // Render position between Recoil ticks, same timing as the units (Faction2Match.Present):
-        // 0 = just received (drawn one tick back), 1 = a full tick later (at the sample).
-        private float presentBlend = 1f;
+        // Tracer clock in Recoil frames. Advances smoothly with real time (30 per second) and is only steered gently
+        // toward half a frame behind the newest sample. Snapshots reach Unity unevenly (two in one rendered frame, then
+        // none for two), and a blend restarted at every arrival made fast rounds (4 m per frame) jump and stall
+        // (user 2026-12-12, 2 vs 2 squads: "frame pelurunya patah patah"). Rounds fly straight, so drawing each one at
+        // sample + velocity * (clock - sample frame) is exact.
+        private float tracerClock, arrivalBlend = 1f;
+        internal static bool TestArrivalTiming;
+        internal static int TestDrawn, TestHeld;  // editor check: tracers drawn, and drawn held at the ahead limit   // editor check only: the old per-arrival blend, for comparison
+        private int newestSample = -1;
 
         private sealed class LaunchLight
         {
@@ -67,6 +95,10 @@ namespace Rts.Ui
         private struct Flight
         {
             internal Vector3 Previous, Origin;
+            // Squad shot: drawn shifted by Offset (trooper barrel minus Recoil's muzzle), fading to the real path
+            // over OffsetRange metres of flight.
+            internal Vector3 Offset;
+            internal float OffsetRange;
             internal int Frame, Style, Born;
             internal bool FromMuzzle, Finished;
         }
@@ -92,12 +124,13 @@ namespace Rts.Ui
         private readonly Dictionary<int, Flight> flights = new();
         private readonly List<int> expired = new();
         private readonly List<UnityEngine.Object> assets = new();
-        private MaterialPropertyBlock tileValues, projectileValues;
+        private MaterialPropertyBlock tileValues;
         private GalanganPathTest terrain;
         private Sand[] sand;
         private Shader shader;
         private Mesh quad, shard;
-        private Material tracer, reflectiveShell, groundAtlas, metalAtlas, artilleryAtlas;
+        private Material tracer, groundAtlas, metalAtlas, artilleryAtlas;
+        private Baked shellBlast, rocketBlast, tankBlast, buildingBlast, energyBlast;
         private ParticleSystem cloud, trailSmoke, fire, sparks, debris, sandEmitter;
         private float clock;
         private int traceCount, snapshot, sandCount, nextPrune;
@@ -107,7 +140,6 @@ namespace Rts.Ui
         {
             terrain = map;
             tileValues = new MaterialPropertyBlock();
-            projectileValues = new MaterialPropertyBlock();
             shader = Resources.Load<Shader>(Assets + "CombatEffects");
             quad = MeshOf("Impact atlas", new[] { new Vector3(-1,-1,0), new Vector3(1,-1,0), new Vector3(1,1,0), new Vector3(-1,1,0) },
                 new[] { 0, 2, 1, 0, 3, 2 }, new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up });
@@ -118,10 +150,14 @@ namespace Rts.Ui
             // Hot effects go above 1 so the camera bloom picks them up against a bright daylight scene.
             tracer = MaterialOf(0);
             tracer.SetFloat("_Glow", 3.2f);
-            reflectiveShell = MaterialOf(4);
             groundAtlas = AtlasMaterial("ledakan-tanah", 8);
             metalAtlas = AtlasMaterial("benturan-baja", 4);
             artilleryAtlas = AtlasMaterial("artileri-tanah-debu", 8);
+            shellBlast = BakedOf("ledakan-p5-artileri", 3.07f, 5.16f, 2.47f);
+            rocketBlast = BakedOf("ledakan-p5-roket", 2.8f, 8.16f, 2.87f);
+            tankBlast = BakedOf("ledakan-p5-tank", 4.27f, 9.45f, 2.87f);
+            buildingBlast = BakedOf("ledakan-p5-bangunan", 4.6f, 12.89f, 2.07f);
+            energyBlast = BakedOf("ledakan-p5-energi", 3.87f, 10.74f, 1.47f);
             var source = Resources.Load<TextAsset>(Assets + "artileri-tanah-pasir");
             if (source != null)
             {
@@ -180,6 +216,17 @@ namespace Rts.Ui
             material.mainTexture = Resources.Load<Texture2D>(Assets + resource);
             material.SetVector("_Grid", new Vector4(columns, 4, 0, 0));
             return material;
+        }
+
+        private Baked BakedOf(string resource, float life, float halfSize, float height) =>
+            new() { Material = AtlasMaterial(resource, 8), Life = life, HalfSize = halfSize, Height = height };
+
+        // Billboard pushed toward the camera by most of its size so the lower half is not cut by the terrain.
+        private bool Blast(Baked fx, Vector3 point, float scale)
+        {
+            if (fx == null || !fx.Ready) return false;
+            Atlas(fx.Material, point, fx.Life, fx.HalfSize * scale, fx.Height * scale, fx.HalfSize * scale * .6f, 32);
+            return true;
         }
 
         private ParticleSystem Emitter(string name, Material material, int maximum, Mesh mesh,
@@ -246,6 +293,7 @@ namespace Rts.Ui
         internal void BeginSnapshot(int frame)
         {
             snapshot = frame;
+            newestSample = frame;
             traceCount = 0;
         }
 
@@ -255,7 +303,6 @@ namespace Rts.Ui
             {
                 traces[i].Halo.enabled = false;
                 traces[i].Core.enabled = false;
-                if (traces[i].Shell != null) traces[i].Shell.enabled = false;
             }
             if (snapshot < nextPrune) return;
             nextPrune = snapshot + 30;
@@ -275,8 +322,17 @@ namespace Rts.Ui
             int style = Style(type);
             var settings = TracerWidths[style];
             Vector3 direction = velocity.normalized;
+            if (id >= 0 && flights.TryGetValue(id, out Flight shifted) && shifted.OffsetRange > 0f)
+            {
+                float flown = Vector3.Distance(point, shifted.Origin - shifted.Offset);
+                point += shifted.Offset * Mathf.Clamp01(1f - flown / shifted.OffsetRange);
+                // While it closes the gap the round flies the straight line from the barrel (Origin): its tail points
+                // back at the barrel, not along Recoil's own line a little beside it (user 2026-12-12: "peluru keluar
+                // belum pas di larasnya").
+                if (flown < shifted.OffsetRange && (point - shifted.Origin).sqrMagnitude > .01f)
+                    direction = (point - shifted.Origin).normalized;
+            }
             float length = type.Length == 0 ? 1.4f : settings.x;
-            float launch = 0;
             if (id >= 0)
             {
                 if (!flights.TryGetValue(id, out Flight state))
@@ -285,10 +341,7 @@ namespace Rts.Ui
                 AdvanceTrail(ref state, point);
                 flights[id] = state;
                 if (state.FromMuzzle)
-                {
                     length = Mathf.Min(length, Mathf.Max(0, Vector3.Dot(point - state.Origin, direction)));
-                    launch = 1 - Mathf.SmoothStep(0, 1, (snapshot - state.Born) / 8f);
-                }
             }
             if (length < .04f || velocity.sqrMagnitude < .0001f) return;
             if (traceCount == traces.Count)
@@ -300,12 +353,24 @@ namespace Rts.Ui
             trace.Step = velocity / 8f;   // Recoil velocity is elmos per game frame
             trace.Direction = direction;
             trace.Length = length;
+            trace.Frame = snapshot;
+            Flight drawn = default;
+            trace.FromMuzzle = id >= 0 && flights.TryGetValue(id, out drawn) && drawn.FromMuzzle;
+            trace.Origin = trace.FromMuzzle ? drawn.Origin : point;
+            trace.MaxLength = type.Length == 0 ? 1.4f : settings.x;
             trace.HaloWidth = settings.y * widen;
             trace.CoreWidth = settings.z * widen;
-            trace.Launch = launch;
             trace.Style = style;
-            Draw(trace, settings.z);
-            if (style > 2 && trace.Shell != null) trace.Shell.enabled = false;
+            Draw(trace);
+        }
+
+        /// <summary>A squad trooper fired this projectile from offset (metres) beside Recoil's single muzzle.</summary>
+        internal void OffsetProjectile(int id, Vector3 offset, float range)
+        {
+            if (id < 0 || !flights.TryGetValue(id, out Flight flight)) return;
+            flight.Offset = offset;
+            flight.OffsetRange = range;
+            flights[id] = flight;
         }
 
         // Test hook: head of every visible tracer (MapEditorCheck "shots" stage).
@@ -320,36 +385,42 @@ namespace Rts.Ui
         // Called every rendered frame: moves the tracers smoothly between the 30 Hz Recoil samples.
         internal void Present(float blend)
         {
-            presentBlend = Mathf.Clamp01(blend);
-            for (int i = 0; i < traceCount; i++) Draw(traces[i], TracerWidths[traces[i].Style].z);
-        }
-
-        private void Draw(Trace trace, float shellWidth)
-        {
-            Vector3 point = trace.Point + trace.Step * (presentBlend - 1f);
-            DrawTrace(trace.Halo, point, trace.Direction, trace.Length, trace.HaloWidth, new Color(1, .55f, .17f, .62f));
-            DrawTrace(trace.Core, point, trace.Direction, trace.Length, trace.CoreWidth, new Color(1, .94f, .73f, 1));
-            if (trace.Style <= 2) DrawShell(trace, point, trace.Direction, trace.Length, shellWidth, trace.Launch);
-        }
-
-        private void DrawShell(Trace trace, Vector3 point, Vector3 direction, float travel, float width, float launch)
-        {
-            if (trace.Shell == null)
+            arrivalBlend = Mathf.Clamp01(blend);
+            if (newestSample >= 0)
             {
-                var shell = new GameObject("Reflective projectile");
-                shell.transform.SetParent(transform, false);
-                shell.AddComponent<MeshFilter>().sharedMesh = shard;
-                trace.Shell = shell.AddComponent<MeshRenderer>();
-                trace.Shell.sharedMaterial = reflectiveShell;
-                trace.Shell.shadowCastingMode = ShadowCastingMode.Off;
+                float target = newestSample - .5f, dt = Mathf.Min(.1f, Time.unscaledDeltaTime);
+                if (Mathf.Abs(target - tracerClock) > 4f) tracerClock = target;   // first sample, pause or long stall
+                else tracerClock += dt * 30f + (target - tracerClock) * Mathf.Min(1f, dt * 3f);
             }
-            float length = Mathf.Min(travel, width * 3f);
-            trace.Shell.transform.SetPositionAndRotation(point - direction * (.55f * length),
-                Quaternion.FromToRotation(Vector3.up, direction));
-            trace.Shell.transform.localScale = new Vector3(width * .65f, length * .5f, width * .65f);
-            projectileValues.SetFloat("_Glint", launch);
-            trace.Shell.SetPropertyBlock(projectileValues);
-            trace.Shell.enabled = true;
+            for (int i = 0; i < traceCount; i++) Draw(traces[i]);
+        }
+
+        private void Draw(Trace trace)
+        {
+            float ahead = TestArrivalTiming ? arrivalBlend - 1f : Mathf.Clamp(tracerClock - trace.Frame, -1.5f, 1.5f);
+            TestDrawn++;
+            if (!TestArrivalTiming && tracerClock - trace.Frame > 1.5f) TestHeld++;
+            Vector3 point = trace.Point + trace.Step * ahead;
+            if (trace.FromMuzzle)
+            {
+                // Out of the barrel: the tail never reaches behind it, the head never behind it either.
+                float flown = Vector3.Dot(point - trace.Origin, trace.Direction);
+                if (flown <= .04f) { trace.Halo.enabled = trace.Core.enabled = false; return; }
+                trace.Length = Mathf.Min(trace.MaxLength, flown);
+            }
+            if (trace.Style <= 2)
+            {
+                // Shell: one flat yellowish dash, no halo.
+                trace.Halo.enabled = false;
+                if (!trace.Dash) { trace.Core.widthCurve = DashWidth; trace.Dash = true; }
+                DrawTrace(trace.Core, point, trace.Direction, trace.Length, trace.CoreWidth, ShellYellow, ShellYellow);
+                return;
+            }
+            if (trace.Dash) { trace.Core.widthCurve = TaperWidth; trace.Dash = false; }
+            var halo = new Color(1, .55f, .17f, .62f);
+            var core = new Color(1, .94f, .73f, 1);
+            DrawTrace(trace.Halo, point, trace.Direction, trace.Length, trace.HaloWidth, halo, WithAlpha(halo, 0));
+            DrawTrace(trace.Core, point, trace.Direction, trace.Length, trace.CoreWidth, core, WithAlpha(core, 0));
         }
 
         private LineRenderer CreateTrace()
@@ -359,16 +430,17 @@ namespace Rts.Ui
             line.sharedMaterial = tracer;
             line.positionCount = 3;
             line.shadowCastingMode = ShadowCastingMode.Off;
-            line.widthCurve = new AnimationCurve(new Keyframe(0, .22f), new Keyframe(.13f, 1), new Keyframe(1, .015f));
+            line.widthCurve = TaperWidth;
             return line;
         }
 
-        private static void DrawTrace(LineRenderer line, Vector3 point, Vector3 direction, float length, float width, Color color)
+        private static void DrawTrace(LineRenderer line, Vector3 point, Vector3 direction, float length, float width,
+            Color head, Color tail)
         {
             line.enabled = true;
             line.widthMultiplier = width;
-            line.startColor = color;
-            line.endColor = new Color(color.r, color.g, color.b, 0);
+            line.startColor = head;
+            line.endColor = tail;
             line.SetPosition(0, point);
             line.SetPosition(1, point - direction * length * .13f);
             line.SetPosition(2, point - direction * length);
@@ -399,14 +471,15 @@ namespace Rts.Ui
                 Vector3 drift = Wind * (state.Style == 2 ? .85f : .65f);
                 for (int i = 0; i < count; i++)
                     Emit(trailSmoke, Vector3.Lerp(from, point, (i + .5f) / count), drift,
-                        diameter * (state.Style <= 2 ? .8f : 1f),
-                        state.Style <= 2 ? .5f : TracerWidths[state.Style].w,
-                        state.Style <= 2 ? WithAlpha(GunSmoke, .2f) : tint);
+                        diameter * (state.Style <= 2 ? .5f : 1f),
+                        state.Style <= 2 ? .4f : TracerWidths[state.Style].w,
+                        state.Style <= 2 ? WithAlpha(GunSmoke, .1f) : tint);
             }
             state.Previous = point;
         }
 
-        internal void Muzzle(int id, Vector3 point, Vector3 direction, float scale, string style, int seed)
+        // smoke < 1: lighter gun smoke (squad troopers: six small guns firing in turn).
+        internal void Muzzle(int id, Vector3 point, Vector3 direction, float scale, string style, int seed, float smoke = 1f)
         {
             int type = Style(style);
             if (id >= 0)
@@ -433,7 +506,7 @@ namespace Rts.Ui
                 // Gun smoke left hanging at the muzzle (CoH-like): a broad billow pushed out of the barrel that
                 // spreads sideways, stays low and drifts for several seconds. The shell itself leaves no trail.
                 Vector3 side = Vector3.Cross(Vector3.up, direction).normalized;
-                int hang = small ? 10 : artillery ? 30 : 24;
+                int hang = Mathf.RoundToInt((small ? 10 : artillery ? 30 : 24) * smoke);
                 for (int i = 0; i < hang; i++)
                 {
                     float push = Range(r, .3f, artillery ? 5f : 4f);
@@ -441,7 +514,7 @@ namespace Rts.Ui
                     Vector3 at = point + (direction * push + side * wide + Vector3.up * Range(r, -.2f, .4f)) * muzzleSize;
                     Vector3 drift = (direction * Range(r, .15f, .7f) + side * (wide * .25f) + Vector3.up * .08f) * muzzleSize
                         + Wind * .4f;
-                    Emit(cloud, at, drift, Range(r, 1.7f, 3.2f) * muzzleSize * (artillery ? 1.5f : 1f),
+                    Emit(cloud, at, drift, Range(r, 1.7f, 3.2f) * muzzleSize * (artillery ? 1.5f : 1f) * Mathf.Sqrt(smoke),
                         Range(r, small ? .7f : 1.1f, small ? 1.2f : 2.1f), WithAlpha(GunSmoke, small ? .45f : .66f));
                 }
                 // Blast dust: the muzzle blast lifts soil off the ground under and in front of the gun.
@@ -509,7 +582,9 @@ namespace Rts.Ui
             var r = new Random(seed);
             if (style == "artileri")
             {
-                Atlas(artilleryAtlas, point, 3f, 17f, 3.6f, 6.75f, 32, true);
+                // Paket-5 artillery blast (user 2026-12-12); the older dust atlas + baked sand stays as fallback.
+                if (!Blast(shellBlast, point, ArtilleryBlastScale))
+                    Atlas(artilleryAtlas, point, 3f, 17f, 3.6f, 6.75f, 32, true);
                 Emit(fire, point + Vector3.up * .34f, Vector3.zero, 2.5f, .125f, Color.white);
                 return;
             }
@@ -540,6 +615,26 @@ namespace Rts.Ui
                 .04f, .09f, .15f, .5f, Hot, Vector3.up, .2f, .3f, 3.5f);
         }
 
+        // Test hook (MapEditorCheck "ledakan" stage): 0 artillery, 1 rocket, 2 tank, 3 building, 4 F1 energy.
+        internal void TestBlast(int kind, Vector3 point)
+        {
+            point.y = terrain.SurfaceHeight(point);
+            if (kind == 0) Impact("artileri", point, Vector3.down, 1, 7);
+            else if (kind == 1) Blast(rocketBlast, point, RocketBlastScale);
+            else Death(point, kind == 3 ? 6f : 3.8f, kind == 3, 7, kind == 4);
+        }
+
+        // Rocket landing (v2_impact carries no weapon style, so the tracked flight tells). False = not a rocket.
+        internal bool RocketImpact(int id, Vector3 point, int seed)
+        {
+            if (id < 0 || !flights.TryGetValue(id, out Flight flight) || flight.Style < 3) return false;
+            bool small = flight.Style == 4;
+            if (!Blast(rocketBlast, point, small ? SmallRocketBlastScale : RocketBlastScale)) return false;
+            var r = new Random(seed);
+            Spray(sparks, r, point, small ? 18 : 36, 2f, small ? 6f : 9f, .035f, .08f, .2f, .6f, Hot, Vector3.up, .2f, .4f, 3f);
+            return true;
+        }
+
         internal void ArtilleryUnitImpact(Vector3 point, Vector3 normal, Vector3 incoming, int seed)
         {
             var r = new Random(seed);
@@ -553,22 +648,18 @@ namespace Rts.Ui
                 Emit(cloud, point + normal * .4f, Wind, 1.12f, Range(r, 2.4f, 4.5f), WithAlpha(BlackSmoke, .8f));
         }
 
-        internal void Death(Vector3 point, float radius, bool building, int seed)
+        // energy = Faction 1 T2 machine (secret energy core): teal blast instead of the fuel fire.
+        internal void Death(Vector3 point, float radius, bool building, int seed, bool energy = false)
         {
             var r = new Random(seed);
             point.y = terrain.SurfaceHeight(point);
-            Flash(r, point + Vector3.up * (.45f * radius), radius, building ? 1.5f : 1.15f,
-                building ? 11 : 7, building ? .75f : .55f);
-            for (int i = 0; i < 22; i++)
-            {
-                float a = i / 22f * Mathf.PI * 2;
-                var outward = new Vector3(Mathf.Cos(a), .10f, Mathf.Sin(a));
-                Emit(cloud, point + outward * (.48f * radius) + Vector3.up * (.28f * radius),
-                    outward * (radius * 1.3f), radius, Range(r, 2.1f, building ? 5.8f : 4f), WithAlpha(GroundDust, .9f));
-            }
-            for (int i = 0; i < (building ? 14 : 8); i++)
-                Emit(cloud, point + Vector3.up * (.68f * radius) + Direction(r, .1f) * (.36f * radius),
-                    Wind * 1.4f, radius * 1.22f, Range(r, 4, building ? 11 : 7.5f), WithAlpha(BlackSmoke, .94f));
+            // Paket-5 blasts replace the procedural fireball and smoke; 3D sparks and debris stay on top.
+            // Reference sizes: a light tank dies with radius 3.8, the building blast matches a ~11 m footprint.
+            bool baked = building
+                ? Blast(buildingBlast, point, Mathf.Clamp(radius / 6f, .7f, 2.2f))
+                : Blast(energy ? energyBlast : tankBlast, point, Mathf.Clamp(radius / 3.8f, .6f, 2.2f));
+            if (!baked)
+                DeathCloud(r, point, radius, building);
             int multiplier = building ? 2 : 1;
             float size = building ? 1.6f : 1f;
             var origin = point + Vector3.up * radius * .44f;
@@ -582,6 +673,23 @@ namespace Rts.Ui
             if (building)
                 Spray(debris, r, origin, 900, 3, 15, .08f, .35f, .6f, 2.1f,
                     new Color(.36f,.34f,.29f), Vector3.zero, .30f, 0);
+        }
+
+        // Procedural death fireball and smoke, used when the paket-5 atlases are missing.
+        private void DeathCloud(Random r, Vector3 point, float radius, bool building)
+        {
+            Flash(r, point + Vector3.up * (.45f * radius), radius, building ? 1.5f : 1.15f,
+                building ? 11 : 7, building ? .75f : .55f);
+            for (int i = 0; i < 22; i++)
+            {
+                float a = i / 22f * Mathf.PI * 2;
+                var outward = new Vector3(Mathf.Cos(a), .10f, Mathf.Sin(a));
+                Emit(cloud, point + outward * (.48f * radius) + Vector3.up * (.28f * radius),
+                    outward * (radius * 1.3f), radius, Range(r, 2.1f, building ? 5.8f : 4f), WithAlpha(GroundDust, .9f));
+            }
+            for (int i = 0; i < (building ? 14 : 8); i++)
+                Emit(cloud, point + Vector3.up * (.68f * radius) + Direction(r, .1f) * (.36f * radius),
+                    Wind * 1.4f, radius * 1.22f, Range(r, 4, building ? 11 : 7.5f), WithAlpha(BlackSmoke, .94f));
         }
 
         private void Flash(Random r, Vector3 center, float radius, float life, int lobes, float spread)
@@ -602,7 +710,7 @@ namespace Rts.Ui
         {
             if (material.mainTexture == null) return;
             AtlasBurst burst = atlases.Find(value => !value.Renderer.enabled);
-            if (burst == null && atlases.Count >= 32) return;
+            if (burst == null && atlases.Count >= 64) return;   // rocket salvos land many at once
             if (burst == null)
             {
                 var owner = new GameObject("Baked impact");

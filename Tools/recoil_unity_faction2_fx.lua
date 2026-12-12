@@ -14,6 +14,8 @@ local forwarded = {v2_muzzle = true, v2_death = true, v2_impact = true, v2_hit_u
 function gadget:Initialize()
     GG.ExperimentalCombatEvent = function(action, ...)
         if not forwarded[action] then return end
+        -- A squad round replaced by one from its trooper's slot (recoil_regu.lua): only the replacement shows.
+        if action == "v2_muzzle" and GG.ReguSuppress and GG.ReguSuppress[select(11, ...)] then return end
         fxSerial = fxSerial + 1
         local fields = {fxSerial, action}
         for i = 1, select("#", ...) do

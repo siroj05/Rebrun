@@ -49,6 +49,11 @@ namespace Rts.Ui
             internal float Range, MinRange, Sight;
             // Atlas cell of the strategic icon shown at far zoom (UnitIcons).
             internal int Icon;
+            // Troopers in one squad unit (customParams.regu), 0 = not a squad; the trooper type per slot (1-based,
+            // regu_jenis) and the model per type (regu_model). Mixed squads: user 2026-12-12.
+            internal int Squad;
+            internal int[] SquadKinds = Array.Empty<int>();
+            internal string[] SquadModels = Array.Empty<string>();
             internal int[] Options;
             internal TrackedVehicleMotion.Rig Rig;
             internal WalkerMotion.Rig Gait;
@@ -73,6 +78,9 @@ namespace Rts.Ui
             internal TrackedVehicleMotion TrackedMotion;
             internal WalkerMotion WalkerMotion;
             internal RobotGait RobotGait;
+            internal SquadTroopers Squad;
+            internal string Roster;   // REGU digits from Tools/recoil_regu.lua, one per trooper
+            internal string Facing;   // REGUYAW: trooper yaws in 3-degree steps
             internal BuildingCycle BuildingCycle;
             internal readonly Dictionary<Transform, (PartPose Previous, PartPose Current, int Frame)> Poses = new();
         }
@@ -93,6 +101,11 @@ namespace Rts.Ui
 
         private readonly Dictionary<int, Definition> definitions = new();
         private readonly Dictionary<int, Unit> units = new();
+        // Click boxes of buildings: squad troopers keep out of them (SquadTroopers.Reachable).
+        private readonly HashSet<BoxCollider> buildingBoxes = new();
+        private readonly HashSet<string> squadKeys = new();
+        private bool Mobile(string key) => MobileUnits.Contains(key) || squadKeys.Contains(key);
+        private readonly Collider[] overlap = new Collider[8];
         private readonly Dictionary<Vector2, GameObject> deposits = new();
         private readonly HashSet<Vector2> occupiedDeposits = new();
         private readonly Dictionary<string, GameObject> prefabs = new();
@@ -126,6 +139,8 @@ namespace Rts.Ui
         private int snapshots;
         private float firstUnitsAt = -1f;
         private float snapshotTime;
+        // Squad rounds waiting for their first tracer sample: projectile id -> squad and trooper (SquadLog accounting).
+        private readonly Dictionary<int, (SquadTroopers squad, int trooper)> squadRounds = new();
         // Recoil reports positions above the Unity terrain by a constant (1 m on Galangan).
         // Learned from ground units and removed from effect positions.
         private float groundBias = float.NaN;
@@ -630,7 +645,7 @@ namespace Rts.Ui
         private GameObject Ghost(int defId, Color color)
         {
             ghostMaterial ??= new Material(Resources.Load<Shader>("Faction2/PlacementGhost"));
-            var ghost = Instantiate(LoadModel(definitions[defId].Key), transform);
+            var ghost = Instantiate(LoadModel(ModelKey(definitions[defId])), transform);
             ghost.name = "Ghost " + definitions[defId].Key;
             var block = new MaterialPropertyBlock();
             block.SetColor("_Color", color);
@@ -854,7 +869,12 @@ namespace Rts.Ui
 
         internal int[] TestQueue(int unitId) => paths.Where(q => q.Unit == unitId).Select(q => q.Cmd).ToArray();
         internal int[] TestIds(string key) => units.Values.Where(u => u.Team == 0 && u.Definition.Key == key).Select(u => u.Id).OrderBy(i => i).ToArray();
+        internal int TestIdsAnyTeam(string key) => units.Values.Count(u => u.Definition.Key == key);
+        internal string TestSquadInfo() => string.Join(" | ", units.Values.Where(u => u.Squad != null)
+            .Select(u => $"{u.Id} hp {u.Hp:0}/{u.MaxHp:0}: {u.Squad.Describe()}"));
         internal Vector3 TestPosition(int id) => units.TryGetValue(id, out var u) ? u.Model.position : Vector3.zero;
+        // Squad test hook (sandbox): kill one trooper in Recoil (Tools/recoil_regu.lua).
+        internal void TestKillTrooper(int unit, int slot) => live?.Send($"REGUKILL {unit} {slot}");
         internal float TestBuild(int id) => units.TryGetValue(id, out var u) ? u.Build : -1f;
         internal void TestSelectIds(params int[] ids)
         {
@@ -1246,6 +1266,15 @@ namespace Rts.Ui
             }
         }
 
+        private bool InsideBuilding(Vector3 point)
+        {
+            point.y = terrain.SurfaceHeight(point) + 1f;
+            int count = Physics.OverlapSphereNonAlloc(point, .6f, overlap);
+            for (int i = 0; i < count; i++)
+                if (overlap[i] is BoxCollider box && buildingBoxes.Contains(box)) return true;
+            return false;
+        }
+
         private static float F(string value) => float.Parse(value, CultureInfo.InvariantCulture);
         private static Vector2 Planar(Vector3 point) => new(point.x, point.z);
 
@@ -1293,7 +1322,12 @@ namespace Rts.Ui
                         MinRange = p.Length > 9 ? F(p[9]) / 8f : 0f,
                         Sight = p.Length > 10 ? F(p[10]) / 8f : 0f,
                         Icon = icons.TypeIndex(p.Length > 12 ? p[12] : ""),
+                        Squad = p.Length > 13 ? int.Parse(p[13]) : 0,
+                        SquadKinds = p.Length > 14 && p[14].Length > 0 ? Array.ConvertAll(p[14].Split(','), int.Parse) : Array.Empty<int>(),
+                        SquadModels = p.Length > 15 && p[15].Length > 0 ? p[15].Split(',') : Array.Empty<string>(),
                     };
+                    // Infantry squads (customParams.regu): one Recoil unit, that many troopers drawn by SquadTroopers.
+                    if (definitions[id].Squad > 0) squadKeys.Add(p[2]);
                     break;
                 case "FOG": fog.Receive(p); break;
                 case "TRACKRIG":
@@ -1328,6 +1362,7 @@ namespace Rts.Ui
                 case "FRAME":
                     int nextFrame = int.Parse(p[1]);
                     consecutiveSnapshot = nextFrame == frame + 1;
+                    SquadLog.Frame = nextFrame;
                     snapshotTime = Time.unscaledTime;
                     frame = nextFrame;
                     combat.BeginSnapshot(frame);
@@ -1343,6 +1378,20 @@ namespace Rts.Ui
                     bank = $"Iron {p[1]} ({F(p[3]):+0.0;-0.0;0})    Energy {p[2]} ({F(p[4]):+0.0;-0.0;0})";
                     break;
                 case "UNIT": ReceiveUnit(p); break;
+                case "REGU":
+                    if (units.TryGetValue(int.Parse(p[1]), out var squadUnit))
+                    {
+                        squadUnit.Roster = p[2];
+                        squadUnit.Squad?.Roster(p[2]);
+                    }
+                    break;
+                case "REGUYAW":
+                    if (units.TryGetValue(int.Parse(p[1]), out var facingUnit))
+                    {
+                        facingUnit.Facing = p[2];
+                        facingUnit.Squad?.Facing(p[2]);
+                    }
+                    break;
                 case "BEAM": pendingBeams.Add((int.Parse(p[1]), p[2], int.Parse(p[3]))); break;
                 case "CYCLE":
                     if (units.TryGetValue(int.Parse(p[1]), out var buildingUnit))
@@ -1387,6 +1436,8 @@ namespace Rts.Ui
                     wrecks[wreckId] = (wreck.model, frame);
                     break;
                 case "SHOT":
+                    if (p.Length > 7 && squadRounds.Count > 0 && squadRounds.Remove(int.Parse(p[7]), out var round) && round.squad != null)
+                        round.squad.TracerSeen(round.trooper);
                     combat.Projectile(World(p, 1), Vector(p, 4), p.Length > 7 ? int.Parse(p[7]) : -1,
                         p.Length > 8 ? p[8] : "");
                     break;
@@ -1482,7 +1533,7 @@ namespace Rts.Ui
             float frontLeft = terrain.SurfaceHeight(p + forward - right), frontRight = terrain.SurfaceHeight(p + forward + right);
             float backLeft = terrain.SurfaceHeight(p - forward - right), backRight = terrain.SurfaceHeight(p - forward + right);
             float center = terrain.SurfaceHeight(p);
-            if (!MobileUnits.Contains(unit.Definition.Key))
+            if (!Mobile(unit.Definition.Key))
             {
                 p.y = Mathf.Min(center, Mathf.Min(Mathf.Min(frontLeft, frontRight), Mathf.Min(backLeft, backRight)));
                 t.position = p;
@@ -1514,7 +1565,29 @@ namespace Rts.Ui
             {
                 case "v2_muzzle":
                     if (units.TryGetValue(int.Parse(p[10]), out var shooter)) shooter.LaunchSnapshot = frame;
-                    combat.Muzzle(int.Parse(p[13]), World(p, 3), Vector(p, 6), F(p[9]), p[14], seed);
+                    // A squad's burst comes out of its troopers' guns, one trooper per shot.
+                    // Each shot leaves the barrel of the trooper firing it; its tracer joins Recoil's real path by the
+                    // end of the weapon's range.
+                    Vector3 source = World(p, 3), muzzle = source;
+                    int trooperIndex = -1;
+                    bool squadShot = shooter?.Squad != null && shooter.Squad.Shot(Vector(p, 6), source, out muzzle, out trooperIndex);
+                    if (squadShot)
+                    {
+                        if (squadRounds.Count > 4000) squadRounds.Clear();
+                        squadRounds[int.Parse(p[13])] = (shooter.Squad, trooperIndex);
+                    }
+                    if (!squadShot) muzzle = source;
+                    combat.Muzzle(int.Parse(p[13]), muzzle, Vector(p, 6), F(p[9]), p[14], seed, squadShot ? .12f : 1f);
+                    if (squadShot)
+                    {
+                        // Recoil starts the shot at the trooper's hit box (a few tenths of a metre from the barrel).
+                        // The gap closes over the weapon's range: the tracer is a straight line out of the barrel.
+                        // Closing it within 3 m was invisible: a round is already ~4 m out by its first snapshot.
+                        combat.OffsetProjectile(int.Parse(p[13]), muzzle - source, Mathf.Max(8f, shooter.Definition.Range));
+                        Vector3 aim = Vector(p, 6);
+                        SquadLog.Write($"squad {p[10]} projectile {p[13]} recoilMuzzle=({source.x:0.0},{source.y:0.0},{source.z:0.0}) " +
+                                       $"dir=({aim.x:0.00},{aim.y:0.00},{aim.z:0.00}) offset={(muzzle - source).magnitude:0.0}m");
+                    }
                     break;
                 case "rts_benturan":
                     combat.FinishProjectile(int.Parse(p[7]), World(p, 4));
@@ -1524,7 +1597,8 @@ namespace Rts.Ui
                     break;
                 case "v2_impact":
                     combat.FinishProjectile(int.Parse(p[6]), World(p, 3));
-                    combat.FallbackImpact(World(p, 3), p[7] == "true", p[8] == "true", seed);
+                    if (!combat.RocketImpact(int.Parse(p[6]), World(p, 3), seed))
+                        combat.FallbackImpact(World(p, 3), p[7] == "true", p[8] == "true", seed);
                     if (p[8] == "true") scars.Hit(World(p, 3), p[7] == "true" ? "small" : "", 1f, seed);
                     break;
                 case "v2_hit_unit":
@@ -1533,7 +1607,12 @@ namespace Rts.Ui
                     break;
                 case "v2_death":
                     bool building = p[9] == "true";
-                    combat.Death(World(p, 3), building ? .55f * F(p[10]) : 3.8f * F(p[6]), building, seed);
+                    // Faction 1 T2 machines carry the secret energy core: teal paket-5 blast.
+                    bool known = int.TryParse(p[7], out int deadId) & units.TryGetValue(deadId, out var dying);
+                    // A squad has no vehicle blast: its last troopers just fall (SquadTroopers).
+                    if (known && dying.Squad != null) { dying.Squad.Health(0f, 1f); break; }
+                    bool energy = known && dying.Definition != null && dying.Definition.Key.EndsWith("_t2_f1");
+                    combat.Death(World(p, 3), building ? .55f * F(p[10]) : 3.8f * F(p[6]), building, seed, energy);
                     break;
             }
         }
@@ -1544,7 +1623,7 @@ namespace Rts.Ui
             if (!definitions.TryGetValue(type, out var def)) return;
             Vector3 position = World(p, 4);
             float surface = terrain.SurfaceHeight(position);
-            if (MobileUnits.Contains(def.Key))
+            if (Mobile(def.Key))
             {
                 float offset = F(p[5]) / 8f - surface;
                 groundBias = float.IsNaN(groundBias) ? offset : Mathf.Lerp(groundBias, offset, .02f);
@@ -1554,7 +1633,7 @@ namespace Rts.Ui
             Quaternion rotation = Quaternion.Euler(0f, F(p[7]) * (360f / 65536f), 0f);
             if (!units.TryGetValue(id, out var unit))
             {
-                var model = Instantiate(LoadModel(def.Key), transform);
+                var model = Instantiate(LoadModel(ModelKey(def)), transform);
                 model.name = def.Name + " " + id;
                 model.SetActive(true);
                 var hit = model.AddComponent<BoxCollider>();
@@ -1569,6 +1648,15 @@ namespace Rts.Ui
                 }
                 hit.center = bounds.center;
                 hit.size = Vector3.Max(bounds.size, Vector3.one);
+                bool squad = def.Squad > 0;
+                if (squad)
+                {
+                    // The model is only Recoil's aiming dummy; the click box and ring cover the whole formation.
+                    var area = SquadTroopers.Footprint(def.Squad);
+                    hit.center = new Vector3(area.center.x, 1.2f, area.center.y);
+                    hit.size = new Vector3(area.width + 2f, 2.4f, area.height + 2f);
+                    foreach (var renderer in renderers) renderer.enabled = false;
+                }
                 // Bold selection ring: a bright ring over a darker, wider rim so it reads on bright grass.
                 // Widths follow the zoom (UpdateRingWidths).
                 float radius = Mathf.Max(1.6f, Mathf.Max(hit.size.x, hit.size.z) * .6f);
@@ -1578,6 +1666,7 @@ namespace Rts.Ui
                 var parts = new Dictionary<string, Transform>();
                 foreach (Transform part in model.transform)
                     if (part != ring.transform) parts[part.name] = part;
+                if (def.Speed <= 0f) buildingBoxes.Add(hit);
                 unit = units[id] = new Unit
                 {
                     Id = id, Team = team, Model = model.transform, Hit = hit, Ring = ring, Definition = def, Parts = parts
@@ -1589,8 +1678,33 @@ namespace Rts.Ui
                     archived.Tracks.Add(ArchivedLightTrack("kanan", 10.141686f));
                     archived.Tracks.Add(ArchivedLightTrack("kiri", 10.141687f));
                 }
+                if (squad)
+                {
+                    var troopers = new GameObject($"{def.Name} {id} troopers").AddComponent<SquadTroopers>();
+                    troopers.transform.SetParent(transform, false);
+                    troopers.UnitId = id;
+                    var slotKeys = new string[def.Squad];
+                    var slotPrefabs = new GameObject[def.Squad];
+                    for (int slot = 0; slot < def.Squad; slot++)
+                    {
+                        int kind = slot < def.SquadKinds.Length ? def.SquadKinds[slot] - 1 : 0;
+                        string stem = kind >= 0 && kind < def.SquadModels.Length ? def.SquadModels[kind]
+                            : def.SquadModels.Length > 0 ? def.SquadModels[0] : def.Key;
+                        slotKeys[slot] = stem.Replace('-', '_');
+                        slotPrefabs[slot] = LoadModel(slotKeys[slot]);
+                    }
+                    if (troopers.Configure(slotKeys, slotPrefabs, model.transform, terrain.SurfaceHeight,
+                            InsideBuilding, block, id))
+                        unit.Squad = troopers;
+                    else
+                    {
+                        Debug.LogWarning("Squad clips missing for " + def.Key);
+                        Destroy(troopers.gameObject);
+                        foreach (var renderer in renderers) renderer.enabled = true;
+                    }
+                }
                 // Every legged robot (no tracks or tires) walks with the shared procedural gait.
-                if (MobileUnits.Contains(def.Key) && (def.Rig == null || def.Rig.Tracks.Count + def.Rig.Tires.Count == 0))
+                else if (MobileUnits.Contains(def.Key) && (def.Rig == null || def.Rig.Tracks.Count + def.Rig.Tires.Count == 0))
                 {
                     var gait = model.AddComponent<RobotGait>();
                     var owner = unit;
@@ -1636,6 +1750,13 @@ namespace Rts.Ui
             unit.Hp = F(p[8]);
             unit.MaxHp = F(p[9]);
             unit.Build = F(p[10]);
+            if (unit.Squad != null)
+            {
+                unit.Squad.Hidden = unit.Build < 1f;
+                unit.Squad.Health(unit.Hp, unit.MaxHp);
+                if (unit.Roster != null) unit.Squad.Roster(unit.Roster);
+                if (unit.Facing != null) unit.Squad.Facing(unit.Facing);
+            }
             construction.Progress(unit.Model, unit.Build);
             SetVisible(unit, p.Length <= 11 || p[11] != "0");
         }
@@ -1666,6 +1787,10 @@ namespace Rts.Ui
             if (unit.Blip != null) unit.Blip.SetActive(!visible);
             if (!visible && selection.Remove(unit.Id)) RefreshSelection();
         }
+
+        // A squad's own Unity model is its first trooper type (Recoil's unit is only an aiming dummy).
+        private static string ModelKey(Definition def) =>
+            def.Squad > 0 && def.SquadModels.Length > 0 ? def.SquadModels[0].Replace('-', '_') : def.Key;
 
         private GameObject LoadModel(string key)
         {
@@ -1720,7 +1845,7 @@ namespace Rts.Ui
             }
             for (int i = 0; i < count; i++)
                 parts[i].SetParent(parents[i] == -1 ? prefab.transform : parts[parents[i]], false);
-            if (MobileUnits.Contains(key))
+            if (Mobile(key))
             {
                 var binding = modelBindings[key] = new Dictionary<string, WalkerMotion.Binding>();
                 for (int i = 0; i < count; i++)
@@ -1734,11 +1859,11 @@ namespace Rts.Ui
 
         // World positions and headings already use Recoil's map axes. Reflect tracked
         // and walking units, plus the tower's entire rig, together with their native poses.
-        private static float ModelXBasis(string key)
+        private float ModelXBasis(string key)
         {
             const string wreck = "_bangkai";
             string model = key.EndsWith(wreck, StringComparison.Ordinal) ? key[..^wreck.Length] : key;
-            return DefenseTowers.Contains(model) || MobileUnits.Contains(model) ? -1f : 1f;
+            return DefenseTowers.Contains(model) || Mobile(model) ? -1f : 1f;
         }
 
         private void OnDestroy()

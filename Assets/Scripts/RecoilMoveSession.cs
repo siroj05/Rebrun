@@ -219,7 +219,7 @@ namespace Rts.Ui
                     throw new IOException("Recoil preparation took longer than 120 s.");
                 if (engine != null && engine.HasExited)
                     throw new IOException($"Recoil exited. See {sessionFolder}/infolog.txt.");
-                if (!Ready && preparation == null && connectedFor.Elapsed.TotalSeconds > 25)
+                if (!Ready && preparation == null && connectedFor.Elapsed.TotalSeconds > 90)
                     throw new IOException($"Recoil did not connect. See {sessionFolder}/infolog.txt.");
 
                 if (engine != null && !Ready) ReadEngineProgress();

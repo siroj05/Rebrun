@@ -414,6 +414,198 @@ end
 """, 1)
 
 
+# Infantry squads (user 2026-12-12: CoH-style squads; "jumlah dalam regu harus bisa dinamis"). One Recoil unit = one
+# squad; Unity draws its troopers around it (SquadTroopers.cs) from each model's Blender clips.
+# - A squad REPLACES an existing unit with the same role (user 2026-12-12: "regu ini perannya sama hanya mengganti unit
+#   yang sekarang"): `replace=True` keeps the unit key, so the factories, the AI roles and every other reference keep
+#   working. Option A (user 2026-12-12): the squad's own cost and stats, not the old unit's.
+# - A squad can mix trooper types (user 2026-12-12: "bazooka bisa aja isinya 5, 2 bazooka 3 pengawal"): `members`
+#   lists each type with its model, count, HP and weapon. Each type is one Recoil weapon; its burst is the number of
+#   that type still alive (Tools/recoil_regu.lua). Formation slots follow the member order (first = front).
+# - Stats are PER TROOPER (Company of Heroes); fallen troopers come back as the same type when the squad heals at a
+#   Command Core (user 2026-12-12).
+# Each model needs Tools/recoil_units/<model with _>/ and Assets/Resources/Faction2/Squads/<model>.json, both made by
+# Tools/buat_regu.py. Fields: key, replace, test (sandbox only, not in a factory), name, description, base (unit copied
+# when not replacing), factory, armour class, iron, energy, build seconds, speed m/s, members (model, count, hp,
+# weapon: copied weapon, name, damage per shot, reload s, range m).
+HEAVY_MG = dict(base="rts_robot_infanteri", name="Heavy Machine Gun", damage=6, reload=.24, range=26)
+SQUADS = [
+    # Heavy Infantry Squad F1 (Gemini model, 2026-12-12) replaces the Infantry Robot F1 (role riot). Per trooper:
+    # 160 HP, one heavy machine gun firing a steady stream (user "senapan mesin menembak terus"): 6 per shot every
+    # .24 s = 25 DPS. Six troopers -> 960 HP, 240 iron. Stats approved by the user 2026-12-12. Moves at the troopers'
+    # Blender run, 2.8 m/s (user: "secara default move itu berlari"; the walk is 1.44 m/s).
+    dict(key="robot_infanteri", replace=True, name="Heavy Infantry Squad",
+         description="Armoured troopers with heavy machine guns", armour="ringan", iron=240, energy=670, seconds=18,
+         speed=2.8, members=[dict(model="infanteri-berat-f1", count=6, hp=160, weapon=HEAVY_MG)]),
+    # Test only (sandbox): the mixed-squad example, 2 rocket troopers in front + 3 machine gunners. Same model for both
+    # until the rocket trooper model exists.
+    dict(key="uji_regu_campuran", test=True, name="Mixed Squad (test)", description="2 rockets + 3 machine guns",
+         base="robot_infanteri", armour="ringan", iron=260, energy=700, seconds=18, speed=2.8,
+         members=[dict(model="infanteri-berat-f1", count=2, hp=150,
+                       weapon=dict(base="rts_robot_roket", name="Rocket Launcher (test)", damage=80, reload=2.5,
+                                   range=26)),
+                  dict(model="infanteri-berat-f1", count=3, hp=160, weapon=HEAVY_MG)]),
+]
+
+SQUAD_SCRIPT = """-- Squad unit script (Tools/prepare_recoil_live.py). Recoil fires from here, but Tools/recoil_regu.lua replaces
+-- every round with one from its trooper's own hit box and Unity turns the troopers, so every weapon is always ready.
+local aim = piece("moncong") or piece("akar")
+function script.Create() end
+function script.AimFromWeapon() return aim end
+function script.QueryWeapon() return aim end
+function script.AimWeapon() return true end
+function script.Killed() return 1 end
+"""
+
+
+def squad_slots(count, spacing=2.6, row_depth=2.1):
+    """SquadTroopers.Slots: wedge rows of 1, 2, 3, ... (metres, x right, z forward), centred on z."""
+    slots, row = [], 0
+    while len(slots) < count:
+        in_row = min(row + 1, count - len(slots))
+        slots += [((k - (in_row - 1) * .5) * spacing, -row * row_depth) for k in range(in_row)]
+        row += 1
+    mean = sum(z for _, z in slots) / count
+    return [(x, z - mean) for x, z in slots]
+
+
+def add_squad_hitboxes(glb_path, count, width=1.0, height=2.0):
+    """Adds one box piece per trooper ("kena_0".."kena_<n-1>", children of the root) at its formation slot, so
+    Recoil's per-piece collision (usepiececollisionvolumes) hits troopers, not one box around the whole squad
+    (user 2026-12-12: "hit nya masih 1 object regu bukan per unit"). Model axes: y forward, z up, elmos; x is
+    mirrored against Unity's slots.
+    Only the Recoil copy gets them; Unity draws its own troopers."""
+    import json as _json, struct as _struct
+    data = glb_path.read_bytes()
+    js_len = _struct.unpack("<I", data[12:16])[0]
+    doc = _json.loads(data[20:20 + js_len])
+    blob = bytearray(data[20 + js_len + 8:])
+    w, h = width * 4, height * 8                     # half width and full height in elmos
+    corners = [(x, y, z) for z in (0, h) for y in (-w, w) for x in (-w, w)]
+    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    normals = [(0, 0, -1), (0, 0, 1), (0, -1, 0), (0, 1, 0), (-1, 0, 0), (1, 0, 0)]
+    pos, nor, uv, idx = [], [], [], []
+    for face, n in zip(faces, normals):
+        base = len(pos)
+        for c in face:
+            pos.append(corners[c]); nor.append(n); uv.append((0.0, 0.0))
+        idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+
+    def array(values, fmt, kind, component, bounds=False):
+        raw = b"".join(_struct.pack(fmt, *v) if isinstance(v, tuple) else _struct.pack(fmt, v) for v in values)
+        blob.extend(bytes(-len(blob) % 4))
+        doc["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw)})
+        blob.extend(raw)
+        spec = {"bufferView": len(doc["bufferViews"]) - 1, "type": kind, "componentType": component,
+                "count": len(values)}
+        if bounds:
+            spec["min"] = [float(min(v[i] for v in values)) for i in range(3)]
+            spec["max"] = [float(max(v[i] for v in values)) for i in range(3)]
+        doc["accessors"].append(spec)
+        return len(doc["accessors"]) - 1
+
+    mesh = len(doc["meshes"])
+    doc["meshes"].append({"primitives": [{"attributes": {
+        "POSITION": array(pos, "<3f", "VEC3", 5126, True), "NORMAL": array(nor, "<3f", "VEC3", 5126),
+        "TEXCOORD_0": array(uv, "<2f", "VEC2", 5126)}, "indices": array(idx, "<I", "SCALAR", 5125)}]})
+    root = doc["scenes"][0]["nodes"][0]
+    assert not any(n["name"].startswith("kena_") for n in doc["nodes"]), f"{glb_path.name} already has hitboxes"
+    for i, (x, z) in enumerate(squad_slots(count)):
+        # Recoil reads the model's X the other way round from Unity (the importer's xBasis -1 for mobile units):
+        # without the minus, trooper 1 here was Unity's trooper 2 (log 2026-12-12).
+        doc["nodes"].append({"name": f"kena_{i}", "translation": [-x * 8, z * 8, 0.0], "mesh": mesh})
+        doc["nodes"][root].setdefault("children", []).append(len(doc["nodes"]) - 1)
+    blob.extend(bytes(-len(blob) % 4))
+    doc["buffers"][0]["byteLength"] = len(blob)
+    js = _json.dumps(doc, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    head = _struct.pack("<4s3I4s", b"glTF", 2, 28 + len(js) + len(blob), len(js), b"JSON")
+    glb_path.write_bytes(head + js + _struct.pack("<I4s", len(blob), b"BIN\0") + bytes(blob))
+
+
+def prepare_squads(game, defs_code):
+    """Every squad in SQUADS, only in experimental. customParams: regu = troopers, regu_jenis = weapon number per
+    slot, regu_hp = HP per slot, regu_model = model per member type (Unity reads them from the DEF line). Health = sum
+    of the troopers' HP. Returns defs.lua."""
+    ikon = game / "gamedata/ikon_unit.lua"
+    ikon_code = ikon.read_text(encoding="utf-8-sig")
+    old = '    robot_skirmisher = "robot",\n'
+    assert ikon_code.count(old) == 1, "ikon_unit.lua changed in v3"
+    anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
+    assert anchor in defs_code, "defs.lua changed in v3"
+    (game / "scripts/regu.lua").write_text(SQUAD_SCRIPT, encoding="utf-8")
+    lua = []
+    for squad in SQUADS:
+        key, members = squad["key"], squad["members"]
+        size = sum(m["count"] for m in members)
+        kinds = [i + 1 for i, m in enumerate(members) for _ in range(m["count"])]
+        hps = [m["hp"] for m in members for _ in range(m["count"])]
+        for m in members:
+            source = PROJECT / "Tools/recoil_units" / m["model"].replace("-", "_")
+            for folder in ("objects3d", "unittextures", "unitpics"):
+                for file in (source / folder).iterdir():
+                    shutil.copy2(file, game / folder / file.name)
+        # The squad's own Recoil model: the first member's model plus one hit box per trooper.
+        lead = members[0]["model"]
+        shutil.copy2(game / "objects3d" / f"{lead}.glb", game / "objects3d" / f"regu-{key}.glb")
+        shutil.copy2(game / "objects3d" / f"{lead}.glb.lua", game / "objects3d" / f"regu-{key}.glb.lua")
+        add_squad_hitboxes(game / "objects3d" / f"regu-{key}.glb", size)
+        if not squad.get("replace"):
+            ikon_code = ikon_code.replace(old, old + f'    {key} = "robot",\n', 1)
+        # Click area grows with the formation (about 2.6 m between troopers).
+        across = max(3, round(2.6 * (1 + (2 * size) ** .5) * 8))
+        weapon_lua, weapon_list = [], []
+        for i, m in enumerate(members, 1):
+            w = m["weapon"]
+            name = f"rts_{key}_{i}"
+            weapon_list.append(f'{{name = "{name}", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}}')
+            weapon_lua.append(f"""
+    local weapon = salin(weapons.{w["base"]})
+    weapon.name, weapon.range, weapon.reloadtime = "{w["name"]}", {w["range"]} * elmo, {w["reload"]}
+    -- One shot per living trooper of this type per reload, spread over it (Tools/recoil_regu.lua keeps it in step).
+    weapon.burst, weapon.burstrate = {m["count"]}, {round(w["reload"] * .9 / m["count"], 4)}
+    weapon.tracks = false   -- squad rounds never home (user 2026-12-12)
+    weapon.damage = {{default = {w["damage"]}}}
+    weapons.{name} = weapon""")
+        start = f"units.{key}" if squad.get("replace") else f'salin(units.{squad["base"]})'
+        place = "" if squad.get("replace") or squad.get("test") else f"""
+    table.insert(units.{squad.get("factory", "pabrik_robot")}.buildOptions, "{key}")"""
+        armour = "" if squad.get("replace") else f"""
+    table.insert(fraksi.armor.{squad["armour"]}, "{key}")"""
+        lua.append(f"""
+-- Experimental squad: {squad["name"]} ({", ".join(f'{m["count"]} {m["weapon"]["name"]}' for m in members)}).
+do
+    local def = {start}
+    def.name, def.description = "{squad["name"]}", "{squad["description"]}"
+    def.objectname, def.buildpic, def.script = "regu-{key}.glb", "{lead}.png", "regu.lua"
+    def.health, def.metalcost, def.energycost, def.buildtime = {sum(hps)}, {squad["iron"]}, {squad["energy"]}, {squad["seconds"]} * fps
+    def.speed, def.maxacc, def.turnrate = {squad["speed"]} * elmo, 6 * elmo / (fps * fps), 240 * 65536 / (360 * fps)
+    def.footprintx, def.footprintz, def.movementclass = 3, 3, "regu_{key}"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "{across} 18 {across}", "0 9 0"
+    -- Hits land on the troopers' own boxes (kena_* pieces; Tools/recoil_regu.lua turns the others off).
+    def.usepiececollisionvolumes = true
+    def.customparams = {{duduki = "1", regu = "{size}", regu_jenis = "{",".join(map(str, kinds))}",
+        regu_hp = "{",".join(map(str, hps))}", regu_model = "{",".join(m["model"] for m in members)}"}}
+    def.weapons = {{{", ".join(weapon_list)}}}
+    def.corpse, def.featuredefs = nil, nil
+    units.{key} = def{"".join(weapon_lua)}
+    movement[#movement + 1] = {{name = "regu_{key}", footprintx = 3, footprintz = 3, speedmodclass = 1,
+        maxslope = 28, maxwaterdepth = 0}}{place}{armour}
+end
+""")
+    ikon.write_text(ikon_code, encoding="utf-8")
+    return defs_code.replace(anchor, anchor + """
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local elmo, fps = 8, 30
+""" + "".join(lua) + "end\n", 1)
+
+
 def raider_robot_ai_patches():
     """AI production of the Raider Robot; F.versi gives each faction its own version.
     Same shape as the Light Tank weight (BARb "raider"): more early, less late, a little more per visible light enemy."""
@@ -518,6 +710,10 @@ do
     roket.name, roket.range, roket.reloadtime = "Shoulder Rocket Pod", 40 * elmo, 5
     roket.burst, roket.burstrate = 6, .15
     roket.damage = {default = 20, berat = 25, bangunan = 24}
+    -- Passive homing rocket (user 2026-12-11: "roketnya pelan dan mengincar"). Proposal: 22 m/s instead of 45-56,
+    -- steady speed, 4 s of fuel; Tools/recoil_roket_pasif.lua bursts it when its target dies.
+    roket.customparams.roket_pasif = "1"
+    roket.weaponVelocity, roket.startvelocity, roket.weaponacceleration, roket.flighttime = 22 * elmo, 22 * elmo, 0, 4
     weapons.rts_robot_penyerbu_f2_roket = roket
     movement[#movement + 1] = {name = "robot_penyerbu_f2", footprintx = 3, footprintz = 3, speedmodclass = 1,
         maxslope = 28, maxwaterdepth = 0}
@@ -606,6 +802,10 @@ do
     roket.name, roket.range, roket.reloadtime = "Corner Rocket Pods", 40 * elmo, 6
     roket.burst, roket.burstrate = 12, .1
     roket.damage = {default = 15, berat = 18, bangunan = 18}
+    -- Passive homing rocket (user 2026-12-11: "roketnya pelan dan mengincar"). Proposal: 22 m/s instead of 45-56,
+    -- steady speed, 4 s of fuel; Tools/recoil_roket_pasif.lua bursts it when its target dies.
+    roket.customparams.roket_pasif = "1"
+    roket.weaponVelocity, roket.startvelocity, roket.weaponacceleration, roket.flighttime = 22 * elmo, 22 * elmo, 0, 4
     weapons.rts_tank_mbt_t2_f2_roket = roket
     movement[#movement + 1] = {name = "tank_mbt_t2_f2", footprintx = 4, footprintz = 4, speedmodclass = 0,
         maxslope = 28, maxwaterdepth = 0}
@@ -677,6 +877,10 @@ do
     rudal.name, rudal.range, rudal.reloadtime = "Roof Missiles", 46 * elmo, 8
     rudal.burst, rudal.burstrate = 4, .3
     rudal.damage = {default = 70}
+    -- Passive homing rocket (user 2026-12-11: "roketnya pelan dan mengincar"). Proposal: 22 m/s instead of 45-56,
+    -- steady speed, 4 s of fuel; Tools/recoil_roket_pasif.lua bursts it when its target dies.
+    rudal.customparams.roket_pasif = "1"
+    rudal.weaponVelocity, rudal.startvelocity, rudal.weaponacceleration, rudal.flighttime = 22 * elmo, 22 * elmo, 0, 4
     weapons.rts_tank_mbt_t2_f1_rudal = rudal
     movement[#movement + 1] = {name = "tank_mbt_t2_f1", footprintx = 4, footprintz = 4, speedmodclass = 0,
         maxslope = 28, maxwaterdepth = 0}
@@ -791,6 +995,10 @@ do
     roket.name, roket.range, roket.reloadtime = "Shoulder Rocket Pods", 40 * elmo, 6
     roket.burst, roket.burstrate = 8, .12
     roket.damage = {default = 25, berat = 30, bangunan = 30}
+    -- Passive homing rocket (user 2026-12-11: "roketnya pelan dan mengincar"). Proposal: 22 m/s instead of 45-56,
+    -- steady speed, 4 s of fuel; Tools/recoil_roket_pasif.lua bursts it when its target dies.
+    roket.customparams.roket_pasif = "1"
+    roket.weaponVelocity, roket.startvelocity, roket.weaponacceleration, roket.flighttime = 22 * elmo, 22 * elmo, 0, 4
     weapons.rts_robot_assault_t2_f2_roket = roket
     movement[#movement + 1] = {name = "robot_assault_t2_f2", footprintx = 3, footprintz = 3, speedmodclass = 1,
         maxslope = 28, maxwaterdepth = 0}
@@ -955,6 +1163,287 @@ def marksman_ai_patches():
     ]
 
 
+def passive_rocket_ai_patch():
+    """The AI places and orders units by UnitDefs[...].maxWeaponRange (firing arcs, attack checks, threat range).
+    Passive rockets (customParams.roket_pasif, Tools/recoil_roket_pasif.lua) outrange some main weapons; the AI must
+    plan with the main weapon's range, or it parks the unit where only the rockets reach. The AI gadget gets its own
+    UnitDefs table with that one field replaced; every other field reads through to the real def."""
+    return ("""local sp = Spring
+local opsi = sp.GetModOptions()
+""", """local sp = Spring
+local opsi = sp.GetModOptions()
+-- experimental: passive rockets do not count towards the range the AI plans with.
+do
+    local asli, salinan = UnitDefs, {}
+    for id, def in pairs(asli) do
+        local utama, pasif = 0, false
+        for _, w in ipairs(def.weapons) do
+            local wd = WeaponDefs[w.weaponDef]
+            if wd.customParams.roket_pasif then pasif = true else utama = math.max(utama, wd.range) end
+        end
+        salinan[id] = pasif and utama > 0 and setmetatable({maxWeaponRange = utama}, {__index = def}) or def
+    end
+    UnitDefs = salinan
+end
+""")
+
+
+def ai_spacing_patches(game):
+    """AI squads fought over paths (user 2026-12-11: "unit suka berebut jalur"). v3 hands out formation slots in list
+    order with fixed 30-75 elmo spacing, so a unit on the left could get the rightmost slot and cut through its
+    squad, and large Tech 2 units (up to 9.5 m long) had slots narrower than themselves. Here slots follow each
+    unit's current position (front units take the front row, left units the left slots) and spacing follows the
+    largest unit in the squad. Firing arcs keep units at least their collision diameter apart."""
+    front = game / "LuaRules/ai/garis_depan.lua"
+    code = front.read_text(encoding="utf-8-sig")
+    patches = [
+        ("""local FormasiTembak = VFS.Include("LuaRules/ai/formasi_tembak.lua")
+""", """local FormasiTembak = VFS.Include("LuaRules/ai/formasi_tembak.lua")
+
+-- experimental: one global table, because o.Perintah is at Lua 5.1's limit of 60 upvalues.
+ExperimentalFormasi = {}
+-- Slot spacing follows the largest unit (its collision diameter plus a gap).
+function ExperimentalFormasi.jarak(anggota, minimum)
+    local r = 0
+    for _, u in ipairs(anggota) do r = math.max(r, Spring.GetUnitRadius(u) or 0) end
+    return math.max(minimum, 2 * r + 16)
+end
+
+-- experimental: slot number per unit from its current position. Rows are filled front first and each row left to
+-- right, so no unit crosses its squad on the way to its slot. (dx, dz) points forward; slots step sideways along
+-- (-dz, dx) and rows step back along -(dx, dz).
+function ExperimentalFormasi.urut(anggota, dx, dz, kolom)
+    local p = math.max(1e-6, math.sqrt(dx * dx + dz * dz))
+    local l = {}
+    for _, u in ipairs(anggota) do
+        local x, _, z = Spring.GetUnitPosition(u)
+        if x then l[#l + 1] = {u = u, maju = (x * dx + z * dz) / p, sisi = (x * -dz + z * dx) / p} end
+    end
+    table.sort(l, function(a, b)
+        if a.maju ~= b.maju then return a.maju > b.maju end
+        return a.u < b.u
+    end)
+    local hasil = {}
+    for awal = 1, #l, kolom do
+        local baris = {}
+        for i = awal, math.min(#l, awal + kolom - 1) do baris[#baris + 1] = l[i] end
+        table.sort(baris, function(a, b)
+            if a.sisi ~= b.sisi then return a.sisi < b.sisi end
+            return a.u < b.u
+        end)
+        for i, e in ipairs(baris) do hasil[e.u] = awal + i - 1 end
+    end
+    return hasil
+end
+"""),
+        # Wave attack (ikutRencana).
+        ("""        for n, u in ipairs(milik) do
+            local lama = tujuanUnit[u]
+            local geser = ((n - 1) % 7 - 3) * 60
+            local baris = math.floor((n - 1) / 7) * 64
+""", """        local selaRencana = ExperimentalFormasi.jarak(milik, 60)
+        local nomorRencana = ExperimentalFormasi.urut(milik, dx, dz, 7)
+        for n0, u in ipairs(milik) do
+            local n = nomorRencana[u] or n0
+            local lama = tujuanUnit[u]
+            local geser = ((n - 1) % 7 - 3) * selaRencana
+            local baris = math.floor((n - 1) / 7) * math.max(64, selaRencana)
+"""),
+        # Waypoints kept the squad at 40% spacing, about 3 m apart: everyone squeezed onto one spot.
+        ("""                perintahPosisi(u, jalurTerhalang and CMD.MOVE or CMD.FIGHT, x + gx * .4, z + gz * .4, k)""",
+         """                perintahPosisi(u, jalurTerhalang and CMD.MOVE or CMD.FIGHT, x + gx * .7, z + gz * .7, k)"""),
+        # Units waiting at the rally point.
+        ("""        local sisa = 0
+        for i, u in ipairs(cadangan) do
+            if not ikut[u] then
+                sisa = sisa + 1
+                local geser = ((i - 1) % 7 - 3) * 60
+                local mundur = math.floor((i - 1) / 7) * 64
+""", """        local sisa = 0
+        local selaSiap = ExperimentalFormasi.jarak(cadangan, 60)
+        local nomorSiap = ExperimentalFormasi.urut(cadangan, arahX, arahZ, 7)
+        for i0, u in ipairs(cadangan) do
+            if not ikut[u] then
+                local i = nomorSiap[u] or i0
+                sisa = sisa + 1
+                local geser = ((i - 1) % 7 - 3) * selaSiap
+                local mundur = math.floor((i - 1) / 7) * math.max(64, selaSiap)
+"""),
+        # Squads (points, front line, buildings).
+        ("""                for n, u in ipairs(anggota) do
+                    if slot and slot[u] then
+                        tembakDariSlot(u, slot[u], sasaranUnit, sx, sz)
+                    else
+""", """                local selaRegu = ExperimentalFormasi.jarak(anggota, 60)
+                local nomorRegu = ExperimentalFormasi.urut(anggota, ni or 0, nj or 0, 5)
+                for n0, u in ipairs(anggota) do
+                    local n = nomorRegu[u] or n0
+                    if slot and slot[u] then
+                        tembakDariSlot(u, slot[u], sasaranUnit, sx, sz)
+                    else
+"""),
+        ("""                        local geser = ((n - 1) % 5 - 2) * ((diTitik or gerakAntara) and 30 or 75)
+                        local baris = tugasRegu and math.floor((n - 1) / 5) * 64 or 0
+""", """                        -- At a capture point the squad stays inside the 88 elmo radius, so only half spacing there.
+                        local geser = ((n - 1) % 5 - 2) * (diTitik and math.max(30, selaRegu * .5)
+                            or gerakAntara and math.max(45, selaRegu * .7) or math.max(75, selaRegu))
+                        local baris = tugasRegu and math.floor((n - 1) / 5) * math.max(64, selaRegu) or 0
+"""),
+    ]
+    if AI_PUSH:
+        patches += ai_push_patches()
+    for old, new in patches:
+        assert code.count(old) == 1, f"garis_depan.lua changed in v3: {old[:60]!r}"
+        code = code.replace(old, new, 1)
+    front.write_text(code, encoding="utf-8")
+    if AI_PUSH:
+        # Found by the 30-min test: a 14-unit squad advanced ~1 cell (256 elmo) per minute. kompak regrouped it every
+        # ~10 s, because any member > 280 elmo from the centre counts as straggling (always true for 10+ units), and
+        # the regroup point was the rearmost unit, so the front walked back. Radii now grow with sqrt(squad size)
+        # and the squad regroups halfway between its centre and the rearmost unit.
+        squad = game / "LuaRules/ai/gerak_regu.lua"
+        code = squad.read_text(encoding="utf-8")
+        for old, new in [
+            ("if jarak2(p.x, p.z, catatan.x, catatan.z) > 250^2 then rapat = false break end",
+             "if jarak2(p.x, p.z, catatan.x, catatan.z) > math.max(250, 90 * math.sqrt(#titik))^2 then rapat = false break end"),
+            ("local renggang = math.sqrt(belakang.jarak) - math.sqrt(depan.jarak) > 420",
+             "local renggang = math.sqrt(belakang.jarak) - math.sqrt(depan.jarak) > math.max(420, 150 * math.sqrt(#titik))"),
+            ("if jarak2(p.x, p.z, cx, cz) > 280^2 then renggang = true break end",
+             "if jarak2(p.x, p.z, cx, cz) > math.max(280, 100 * math.sqrt(#titik))^2 then renggang = true break end"),
+            ("catatan.x, catatan.z = belakang.x, belakang.z",
+             "catatan.x, catatan.z = (cx + belakang.x) * .5, (cz + belakang.z) * .5"),
+        ]:
+            assert code.count(old) == 1, f"gerak_regu.lua changed in v3: {old[:50]!r}"
+            code = code.replace(old, new, 1)
+        squad.write_text(code, encoding="utf-8")
+    brain = game / "LuaRules/ai/otak_brutal.lua"
+    code = brain.read_text(encoding="utf-8-sig") if AI_PUSH else None
+    # C: retreat for repair at 25% HP instead of 45%, and never while the unit is in a base assault.
+    old = """            local batasHP = tingkat.mundurHP or (c.aturan.mode == "hancur" and .45 or .3)
+            if not mundur[u] and r < batasHP and adaInsinyur and tingkat.mundur then
+"""
+    new = """            local batasHP = tingkat.mundurHP or (c.aturan.mode == "hancur" and .25 or .3)
+            local serbuan = ExperimentalFormasi and ExperimentalFormasi.rencana[tim]
+            local diSerbuan = serbuan and serbuan.fase == "serbu" and serbuan.anggota and serbuan.anggota[u]
+            if not mundur[u] and not diSerbuan and r < batasHP and adaInsinyur and tingkat.mundur then
+"""
+    if AI_PUSH:
+        assert code.count(old) == 1, "otak_brutal.lua changed in v3"
+        code = code.replace(old, new, 1)
+        # E1: in that 2v2 one side led 1.5x for 20 minutes and never entered mode tekan (1.6x), so none of the
+        # pressing behaviour ran. Press at 1.3x.
+        old = "elseif kekuatanKita > 1.6 * kekuatanMusuh and kekuatanKita > 1500 then mode = \"tekan\""
+        assert code.count(old) == 1, "otak_brutal.lua mode changed in v3"
+        code = code.replace(old, old.replace("1.6 *", "1.3 *"), 1)
+        brain.write_text(code, encoding="utf-8")
+    arc = game / "LuaRules/ai/formasi_tembak.lua"
+    code = arc.read_text(encoding="utf-8-sig")
+    old = "            local lebar = math.max(def.xsize, def.zsize) * 8\n"
+    assert code.count(old) == 1, "formasi_tembak.lua changed in v3"
+    arc.write_text(code.replace(old, "            local lebar = math.max(def.xsize * 8, def.zsize * 8, (def.radius or 0) * 2)\n", 1),
+                   encoding="utf-8")
+
+
+AI_PUSH = True  # tests switch this off to compare with the old behaviour
+
+
+def ai_push_patches():
+    """AI never pressed home a lead (user 2026-12-12: "meskipun jumlah unggul selalu maju mundur seperti ragu ragu").
+    A: when far ahead (mode tekan) squads leave the rally point at 2.5x the usual strength, one big wave instead of
+    a trickle of 3-5 units. B: fear (stop before a hot target, hold at weapon range) compares the enemy with all our
+    combat units within 3 cells, not just the one small squad. C (otak_brutal.lua, in ai_spacing_patches): retreat
+    at 25% HP and not during a base assault."""
+    return [
+        ("""ExperimentalFormasi = {}
+""", """ExperimentalFormasi = {rencana = {}}
+-- E2: a wave is beaten only if the enemy around its centre outguns what is left of it.
+function ExperimentalFormasi.kalah(anggota, kuat, panas, panasDi, S)
+    local x, z, n = 0, 0, 0
+    for u in pairs(anggota) do
+        local ux, _, uz = Spring.GetUnitPosition(u)
+        if ux then x, z, n = x + ux, z + uz, n + 1 end
+    end
+    if n == 0 then return true end
+    x, z = x / n, z / n
+    return kuat < 1.2 * math.max(panas(x, z), panasDi(x, z, 2 * S) * .3)
+end
+-- B: strength of a squad plus every other combat unit of ours within r.
+function ExperimentalFormasi.kuatSekitar(semua, anggota, x, z, kuat, r, nilai)
+    local milik = {}
+    for _, u in ipairs(anggota) do milik[u] = true end
+    for _, u in ipairs(semua) do
+        if not milik[u] then
+            local ux, _, uz = Spring.GetUnitPosition(u)
+            if ux and (ux - x)^2 + (uz - z)^2 <= r * r then kuat = kuat + nilai(u, Spring.GetUnitDefID(u)) end
+        end
+    end
+    return kuat
+end
+"""),
+        # A
+        ("""        local cukup = c.tingkat.kekuatanRegu
+""", """        local cukup = c.tingkat.kekuatanRegu * (c.otak.Mode() == "tekan" and 2.5 or 1)
+"""),
+        # C: the base assault plan is visible to otak_brutal (same table, mutated in place).
+        ("""        local r = rencanaMarkas
+""", """        local r = rencanaMarkas
+        ExperimentalFormasi.rencana[c.tim] = r
+"""),
+        # B
+        ("""            x, z = x / kuat, z / kuat
+""", """            x, z = x / kuat, z / kuat
+            local kuatTakut = ExperimentalFormasi.kuatSekitar(tempur, anggota, x, z, kuat, 768, nilaiUnit)
+"""),
+        ("= sasaranTempur(x, z, kuat, frame)", "= sasaranTempur(x, z, kuatTakut, frame)"),
+        ("sasaranBangunan(x, z, kuat, dituju, kunciSasaran)", "sasaranBangunan(x, z, kuatTakut, dituju, kunciSasaran)"),
+        ("= sasaranRegu(x, z, kuat) end", "= sasaranRegu(x, z, kuatTakut) end"),
+        ("local tertahan = kuat < 2", "local tertahan = kuatTakut < 2"),
+        # Found by the 30-min test: when far ahead, squads still picked empty iron fields near home (weight 0.9,
+        # close) over the enemy HQ (2.2, far), parked there, were banned for 2 min and came back. Fields drop to 0.25
+        # in mode tekan, so the enemy economy and HQ win.
+        ("calon[#calon + 1] = {x = l[1], z = l[2], w = .9, ladang = kk}",
+         "calon[#calon + 1] = {x = l[1], z = l[2], w = tekan and .25 or .9, ladang = kk}"),
+        # Found by the test: the wave stopped outside the range of any enemy defence on the way (the HQ itself
+        # counts), waited for artillery, and gave up after minutes ("jalur terhalang"). When far ahead it walks in.
+        ("""        if not j or not j.blok then r.blokSejak, r.menungguSejak = nil, nil; return j end
+""", """        if j and j.blok and c.otak.Mode() == "tekan" then j = {x = j.x, z = j.z, sisi = j.sisi} end
+        if not j or not j.blok then r.blokSejak, r.menungguSejak = nil, nil; return j end
+"""),
+        # Found by the trace: a 25-unit assault wave moved ~600 elmo in 3 min, regrouping every few seconds. When
+        # far ahead, waves and squads no longer stop to regroup (members still share the slowest unit's speed).
+        ("gerak.kompak(k, milik, tx, tz, kuat, not kumpulAwal)",
+         "gerak.kompak(k, milik, tx, tz, kuat, not kumpulAwal and c.otak.Mode() ~= \"tekan\")"),
+        ("gerak.kompak(key, anggota, tx, tz, kuat, not bela and not tahan)",
+         "gerak.kompak(key, anggota, tx, tz, kuat, not bela and not tahan and c.otak.Mode() ~= \"tekan\")"),
+        # D (user 2026-12-12: "d gw setujui"): base assault at 1.2x the threat (was 1.5x), leave once half the wave
+        # has gathered (was 70%), and reserves waiting at the rally point join the wave instead of staying home.
+        ("kuat >= (c.tingkat.serbuRasio or 1.5) * ancaman",
+         "kuat >= math.min(1.2, c.tingkat.serbuRasio or 1.5) * ancaman"),
+        ("if dekat >= 4 and dekat >= (telat and .5 or .7) * n then",
+         "if dekat >= 4 and dekat >= (telat and .4 or .5) * n then"),
+        ("""        if tujuan or (sejakSiap and (daya >= ambang
+""", """        local rencanaKini = ExperimentalFormasi.rencana[c.tim]
+        if #siap > 0 and rencanaKini and rencanaKini.fase == "kumpul" and rencanaKini.semua then tujuan = nil; sejakSiap = sejakSiap or frame; daya = math.huge end
+        if tujuan or (sejakSiap and (daya >= ambang
+"""),
+        # E3 (user 2026-12-12, 2v2 minute 60: "semua unit seperti 1 perintah maju mundur"): a new wave gathered at
+        # the home rally point whenever the front was even mildly contested, so the whole army walked home first.
+        ("if panasDi(x, z, S) > .25 * kuat then x, z = titikSiap() end",
+         "if panasDi(x, z, S) > .6 * kuat then x, z = titikSiap() end"),
+        # Log why a base assault ends (losses, or the path stayed blocked).
+        ("""            elseif kuat < .4 * r.kuatAwal then
+                r.fase, r.sampai, r.anggota = "pulih", frame + MENIT, {}
+""", """            elseif kuat < .4 * r.kuatAwal and ExperimentalFormasi.kalah(sedang, kuat, panas, panasDi, S) then
+                sp.Echo(string.format("AI tim %d: pulih serbu, kekuatan %d dari %d (%d unit)", c.tim, kuat, r.kuatAwal, n))
+                r.fase, r.sampai, r.anggota = "pulih", frame + MENIT, {}
+"""),
+        ("""            r.fase, r.sampai, r.anggota, r.gagal = "pulih", frame + 25 * Game.gameSpeed, {}, true
+""", """            sp.Echo(string.format("AI tim %d: pulih serbu, jalur terhalang", c.tim))
+            r.fase, r.sampai, r.anggota, r.gagal = "pulih", frame + 25 * Game.gameSpeed, {}, true
+"""),
+    ]
+
+
 def t2_ai_patches():
     """AI Tech 2 (user 2026-12-10: "ai udah tau? gua mau test sebagai penonton"). Like BARb: once the economy is up
     (iron income 12/s or minute 10), one Tech 2 Vehicle Factory and one Tech 2 Robot Factory, each faction
@@ -1035,6 +1524,7 @@ end
     defs_code = prepare_marksman_f2(game, defs.read_text(encoding="utf-8-sig"))
     defs_code = prepare_artillery_robot(game, defs_code)
     defs_code = prepare_raider_robot(game, defs_code)
+    defs_code = prepare_squads(game, defs_code)
     defs_code = prepare_mbt_t2_f1(game, defs_code)
     defs_code = prepare_mbt_t2_f2(game, defs_code)
     defs_code = prepare_assault_t2_f1(game, defs_code)
@@ -1115,7 +1605,7 @@ return {{
                     local kx, _, kz = sp.GetUnitPosition(kerja)
                     local dekat, d0
                     for _, f in ipairs(bantuPabrik) do"""
-    patches = [(v3_order, robot_first), (v3_assist, assist_either)] + marksman_ai_patches() + artillery_robot_ai_patches() + raider_robot_ai_patches() + assault_robot_ai_patches() + t2_ai_patches()
+    patches = [(v3_order, robot_first), (v3_assist, assist_either), passive_rocket_ai_patch()] + marksman_ai_patches() + artillery_robot_ai_patches() + raider_robot_ai_patches() + assault_robot_ai_patches() + t2_ai_patches()
     for old, new in patches:
         assert ai_code.count(old) == 1, f"lawan_skenario.lua changed in v3: {old[:60]!r}"
         ai_code = ai_code.replace(old, new, 1)
@@ -1139,7 +1629,10 @@ return {{
 """
     assert plan_code.count(plan_old) == 1, "rencana_bangun.lua changed in v3"
     plan.write_text(plan_code.replace(plan_old, plan_new, 1), encoding="utf-8")
+    ai_spacing_patches(game)
     shutil.copy2(PROJECT / "Tools/recoil_unity_faction2.lua", game / "LuaUI/main.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_roket_pasif.lua", game / "LuaRules/Gadgets/experimental_roket_pasif.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_regu.lua", game / "LuaRules/Gadgets/experimental_regu.lua")
     shutil.copy2(PROJECT / "Tools/recoil_unity_hud.lua", game / "LuaUI/experimental_hud.lua")
     shutil.copy2(PROJECT / "Tools/recoil_unity_faction2_fx.lua", game / "LuaRules/Gadgets/experimental_fx.lua")
     # Forward the original effects' synced decisions to Unity, including surface and scale.

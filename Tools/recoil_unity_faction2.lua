@@ -19,6 +19,8 @@ local function opts() return queueOrders and {"shift"} or 0 end
 local deposits = {}
 local previousPieces = {}
 local previousCycle = {}
+local previousRoster = {}
+local previousFacing = {}
 local pieceNames = {}
 local lastImpact, impactUntil
 
@@ -141,16 +143,21 @@ local function catalog()
         local options = def.buildOptions or {}
         local title = def.humanName:gsub("[|\r\n]", " ")
         local range, minimum = reach(def)
-        -- Distances in elmos (Unity divides by 8): weapon range, minimum range, sight, radar; then the v3 icon type.
+        -- Distances in elmos (Unity divides by 8): weapon range, minimum range, sight, radar; then the v3 icon type and
+        -- the squad size (customParams.regu: Unity draws that many troopers for one unit, 0 = not a squad), the
+        -- trooper type per slot (regu_jenis, 1-based) and the model per type (regu_model), see Tools/recoil_regu.lua.
+        local cp = def.customParams or {}
         send(table.concat({"DEF", id, def.name, title, def.speed, def.metalCost, def.energyCost,
             table.concat(options, ","), range, minimum, def.sightDistance or 0, def.radarDistance or 0,
-            def.iconType or "default"}, "|"))
+            def.iconType or "default", tonumber(cp.regu) or 0, cp.regu_jenis or "", cp.regu_model or ""}, "|"))
         driveRig(id, def)
         send(hudData.Card(def))
         for _, option in ipairs(options) do add(option) end
     end
     for id, def in pairs(UnitDefs) do
-        if def.name == "inti_komando_f2" or def.name == "inti_komando" or def.customParams.fraksi == "2" then add(id) end
+        -- Squads too: a test squad is in no factory but the sandbox must be able to spawn it.
+        if def.name == "inti_komando_f2" or def.name == "inti_komando" or def.customParams.fraksi == "2"
+            or def.customParams.regu then add(id) end
         if def.name == "ekstraktor_besi" then ironDef = id end
     end
 end
@@ -202,6 +209,11 @@ local function apply(line)
     -- Sandbox (experimental_sandbox.lua checks the modoption): spawn, remove, clear a team.
     if (verb == "SPAWN" or verb == "REMOVE" or verb == "CLEAR") and not config.spectator then
         sp.SendLuaRulesMsg("sandbox|" .. verb .. "|" .. rest)
+        return
+    end
+    -- Squad test hook (Tools/recoil_regu.lua, sandbox only): REGUKILL <unit> <slot>.
+    if verb == "REGUKILL" and not config.spectator then
+        sp.SendLuaRulesMsg("regu|KILL|" .. rest)
         return
     end
     if config.spectator then
@@ -452,6 +464,18 @@ local function snapshot(frame)
                 sight))
             if sight == 1 then
                 pieces(unit, id, seen)
+                -- Squad troopers' health, one digit each (Tools/recoil_regu.lua): REGU|unit|digits.
+                local roster = sp.GetUnitRulesParam(unit, "regu")
+                if roster and previousRoster[unit] ~= roster then
+                    previousRoster[unit] = roster
+                    send("REGU|" .. unit .. "|" .. roster)
+                end
+                -- Trooper yaws in 3-degree steps (Tools/recoil_regu.lua): REGUYAW|unit|a,b,c...
+                local facing = sp.GetUnitRulesParam(unit, "regu_hadap")
+                if facing and previousFacing[unit] ~= facing then
+                    previousFacing[unit] = facing
+                    send("REGUYAW|" .. unit .. "|" .. facing)
+                end
                 local kind, target = workTarget(unit)
                 if kind then send("BEAM|" .. unit .. "|" .. kind .. "|" .. target) end
             end
@@ -467,7 +491,7 @@ local function snapshot(frame)
         end
     end
     for unit in pairs(previousPieces) do
-        if not seen[unit] then previousPieces[unit], previousCycle[unit] = nil, nil end
+        if not seen[unit] then previousPieces[unit], previousCycle[unit], previousRoster[unit] = nil, nil, nil; previousFacing[unit] = nil end
     end
     local fire = sp.GetGameRulesParam("experimental_vehicle_fire")
     if fire then
