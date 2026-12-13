@@ -434,9 +434,13 @@ BAZOOKA = dict(base="rts_robot_roket", name="Bazooka", damage=80, reload=2.5, ra
 ESCORT_RIFLE = dict(base="rts_robot_infanteri", name="Rifle", damage=10, reload=.6, range=26)
 # The Marksman Robot's Coil Rifle (110 per shot, 48 m, x.8 heavy, x.6 buildings). Each of the two snipers fires every
 # 6.4 s, so the team still lands one round per 3.2 s like the robot did (34 DPS).
+# Faction 2 submachine gun: more damage up close than the F1 Rifle/HMG, shorter reach (20 m against 26 m).
+SMG = dict(base="rts_robot_infanteri", name="Submachine Gun", damage=5, reload=.2, range=20)
 SNIPER = dict(base="rts_robot_skirmisher", name="Sniper Rifle", damage=110, reload=6.4, range=48,
               vs=dict(berat=.8, bangunan=.6))
 SQUADS = [
+    # Run speed 4.5 m/s for every squad: the Blender run clips were redone with a 2.1 m stride (Gemini, user
+    # 2026-12-13: "semua regu kenapa larinya pelan"), so the squad still moves 1:1 with its clip.
     # Heavy Infantry Squad F1 (Gemini model, 2026-12-12) replaces the Infantry Robot F1 (role riot). Per trooper:
     # 160 HP, one heavy machine gun firing a steady stream (user "senapan mesin menembak terus"): 6 per shot every
     # .24 s = 25 DPS. Six troopers -> 960 HP, 240 iron. Stats approved by the user 2026-12-12. Moves at the troopers'
@@ -446,23 +450,36 @@ SQUADS = [
     # (was 960 HP, 150 DPS). Cost and speed unchanged; per-trooper HP reuses the approved/proposed values above.
     dict(key="robot_infanteri", replace=True, name="Infantry Squad",
          description="One heavy machine gun with five riflemen", armour="ringan", iron=240, energy=670, seconds=18,
-         speed=2.8, members=[dict(model="infanteri-berat-f1", count=1, hp=160, weapon=HEAVY_MG, rear=True),
+         speed=4.5, members=[dict(model="infanteri-berat-f1", count=1, hp=160, weapon=HEAVY_MG, rear=True),
                              dict(model="infanteri-rifle-f1", count=5, hp=130, weapon=ESCORT_RIFLE)]),
     # Anti-Armour Squad F1 (Gemini models, 2026-12-13) replaces the Rocket Robot F1 (anti-armour). User: "2 bazooka
     # dan 3 rifle dalam 1 regu". Bazooka = the Rocket Robot's launcher (80 per rocket every 2.5 s, x1.25 against heavy
     # armour, x1.2 against buildings); rifles 10 every .6 s (16.7 DPS) keep infantry off them. rear=True places the
     # 2 Bazookas in the protected rear row while the 3 Rifle escorts hold the front point and flanks (weapon 1 & icon
-    # stay Bazooka). Proposal by Claude 2026-12-13, not yet approved: bazooka 150 HP, rifle 130 HP (690 HP), 220 iron.
+    # stay Bazooka). Stats approved by the user 2026-12-13 ("stat gua setujui"): bazooka 150 HP, rifle 130 HP (690 HP), 220 iron.
     dict(key="robot_roket", replace=True, name="Anti-Armour Squad",
          description="Two bazookas with three rifle escorts", armour="ringan", iron=220, energy=700, seconds=18,
-         speed=2.8, members=[dict(model="infanteri-bazooka-f1", count=2, hp=150, weapon=BAZOOKA, rear=True),
+         speed=4.5, members=[dict(model="infanteri-bazooka-f1", count=2, hp=150, weapon=BAZOOKA, rear=True),
                              dict(model="infanteri-rifle-f1", count=3, hp=130, weapon=ESCORT_RIFLE)]),
     # Sniper Team F1 (Gemini model, 2026-12-13) replaces the Marksman Robot F1 (skirmisher). User: "marksman udah jadi
     # 1 regu 2 orang sniper", animation 1:1 with the Blender clips (run 2.79 m/s -> 2.8). Stats approved by the user
     # 2026-12-13: the robot's totals split over two troopers (85 HP each = 170, one shot per 3.2 s), same cost.
     dict(key="robot_skirmisher", replace=True, name="Sniper Team",
          description="Two long-range snipers", armour="ringan", iron=90, energy=300, seconds=9,
-         speed=2.8, members=[dict(model="infanteri-sniper-f1", count=2, hp=85, weapon=SNIPER)]),
+         speed=4.5, members=[dict(model="infanteri-sniper-f1", count=2, hp=85, weapon=SNIPER)]),
+    # Infantry Squad F2 (Gemini model, 2026-12-13) replaces the Infantry Robot F2. User: "isinya submachine gun semua
+    # isi 5 orang dalam 1 squad". Stats approved by the user 2026-12-13, matched to the F1 Infantry Squad (810 HP,
+    # ~108 DPS at 26 m, 240 iron): 5 x 150 HP = 750 HP, 5 x 25 DPS = 125 DPS but only 20 m, same cost and build time.
+    dict(key="robot_infanteri_f2", replace=True, name="Infantry Squad",
+         description="Five troopers with submachine guns", armour="ringan", iron=240, energy=670, seconds=18,
+         speed=4.5, members=[dict(model="infanteri-smg-f2", count=5, hp=150, weapon=SMG)]),
+    # Anti-Armour Squad F2 (Gemini models, 2026-12-13) replaces the Rocket Robot F2. User: "formasi 5, 3 rifle,
+    # 2 bazooka untuk fraksi 2". Same weapons and stats as the F1 Anti-Armour Squad (approved 2026-12-13):
+    # bazooka 150 HP, rifle 130 HP (690 HP), 220 iron; the Bazookas hold the rear row.
+    dict(key="robot_roket_f2", replace=True, name="Anti-Armour Squad",
+         description="Two bazookas with three rifle escorts", armour="ringan", iron=220, energy=700, seconds=18,
+         speed=4.5, members=[dict(model="infanteri-bazooka-f2", count=2, hp=150, weapon=BAZOOKA, rear=True),
+                             dict(model="infanteri-rifle-f2", count=3, hp=130, weapon=ESCORT_RIFLE)]),
 ]
 
 SQUAD_SCRIPT = """-- Squad unit script (Tools/prepare_recoil_live.py). Recoil fires from here, but Tools/recoil_regu.lua replaces
@@ -602,7 +619,7 @@ def prepare_squads(game, defs_code):
     weapon.tracks = false   -- squad rounds never home (user 2026-12-12)
     weapon.damage = {{default = {w["damage"]}{"".join(f", {c} = {round(w['damage'] * f, 2)}" for c, f in w.get("vs", {}).items())}}}
     weapons.{name} = weapon""")
-        start = f"units.{key}" if squad.get("replace") else f'salin(units.{squad["base"]})'
+        start = f"kecil(units.{key})" if squad.get("replace") else f'kecil(salin(units.{squad["base"]}))'
         place = "" if squad.get("replace") or squad.get("test") else f"""
     table.insert(units.{squad.get("factory", "pabrik_robot")}.buildOptions, "{key}")"""
         armour = "" if squad.get("replace") else f"""
@@ -619,9 +636,12 @@ do
     def.collisionvolumescales, def.collisionvolumeoffsets = "{across} 18 {across}", "0 9 0"
     -- Hits land on the troopers' own boxes (kena_* pieces; Tools/recoil_regu.lua turns the others off).
     def.usepiececollisionvolumes = true
+    local old = def.customparams or {{}}
     def.customparams = {{duduki = "1", regu = "{size}", regu_jenis = "{",".join(map(str, kinds))}",
         regu_hp = "{",".join(map(str, hps))}", regu_model = "{",".join(m["model"] for m in members)}",
         regu_diam = "{",".join(stationary)}"}}
+    -- A Faction 2 unit keeps its F1 counterpart and faction (gamedata/fraksi.lua, AI roles in LuaRules/ai).
+    def.customparams.dasar, def.customparams.fraksi = old.dasar, old.fraksi
     def.weapons = {{{", ".join(weapon_list)}}}
     def.corpse, def.featuredefs = nil, nil
     units.{key} = def{"".join(weapon_lua)}
@@ -641,6 +661,14 @@ do
         if type(t) ~= "table" then return t end
         local hasil = {}
         for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    -- Faction 2 defs carry camelCase keys (gamedata/fraksi2.lua: customParams, objectName, buildPic, script); writing
+    -- the lowercase ones beside them left two of each and Recoil kept either (user 2026-12-13: F2 Anti-Armour rifles
+    -- never fired, F2 squads lost dasar/fraksi). Fold every key to lowercase before the squad overwrites it.
+    local function kecil(t)
+        local hasil = {}
+        for k, v in pairs(t) do hasil[type(k) == "string" and k:lower() or k] = v end
         return hasil
     end
     local elmo, fps = 8, 30
@@ -1601,7 +1629,9 @@ end
 -- Rocket Salvo F2 scatters a little less (2 m -> 1.5 m): it did about 10 damage per rocket against moving tanks.
 source.weapondefs.rts_robot_artileri_f2.customparams.sebaran = tostring(1.5 * 8)
 for key, unit in pairs(source.unitdefs) do
-    if key:match("_f2$") then
+    -- Squads are skipped: their body never turns to the target, so out-of-arc control dropped every rifle/SMG round
+    -- (F2 squads fired nothing, 2026-12-13). The squad gadget fires each round from the trooper's own hitbox.
+    if key:match("_f2$") and not (unit.customparams or {}).regu then
         for _, slot in ipairs(unit.weapons or {}) do
             local weapon = source.weapondefs[slot.name or slot.def]
             if weapon and (weapon.weaponType or weapon.weapontype) == "Cannon" and (weapon.burst or 1) > 1 then

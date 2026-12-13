@@ -28,7 +28,7 @@ for d in (MAPS, OBJ3D):
     d.mkdir(parents=True, exist_ok=True)
 SIZE = 1024
 ELMO = 8.0
-TEAM = "FX1_TEAM_COLOR"
+TEAM = {"FX1_TEAM_COLOR", "FX2_TEAM_COLOR"}   # team-colour material per faction kit
 # Armour paint per faction (user 2026-12-13: "ubah camo nya jadi warna abu bunker bangunan fraksi 1 untuk regu infantry
 # dan seterusnya yang regu"). The paint materials bake in this colour (linear) instead of their own, keeping their
 # light/dark variation (wear, stains); steel, brass, team colour, glow and hazard stripes stay as modelled.
@@ -160,7 +160,7 @@ def repaint(m, bsdf, colour):
 
 
 def base_color(m, bsdf):
-    if m.name == TEAM:
+    if m.name in TEAM:
         return (.5, .5, .5, 1)          # neutral under the team mask
     if m.name in PAINT:
         return repaint(m, bsdf, PAINT[m.name])
@@ -175,7 +175,7 @@ def emission(m, bsdf):
 
 scene.cycles.samples = 1
 bake("EMIT", image("base-color", True), base_color)
-bake("EMIT", image("mask-tim", False), lambda m, b: 1.0 if m.name == TEAM else 0.0)
+bake("EMIT", image("mask-tim", False), lambda m, b: 1.0 if m.name in TEAM else 0.0)
 bake("EMIT", image("emissive", False), emission)
 bake("EMIT", image("metallic", False), lambda m, b: float(b.inputs["Metallic"].default_value))
 scene.cycles.samples = 48
