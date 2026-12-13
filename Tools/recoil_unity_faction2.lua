@@ -238,6 +238,12 @@ local function apply(line)
         end
         return
     end
+    local facing
+    if verb == "ORIENT" then
+        facing, rest = rest:match("^(%d+) (.+)$")
+        if not facing or tonumber(facing) >= 360 then return end
+        verb = "MOVE"
+    end
     local x, z, raw = rest:match("^([%d.]+) ([%d.]+) ([%d,]+)$")
     if verb == "MOVE" or verb == "FIGHT" then
         x, z = tonumber(x), tonumber(z)
@@ -254,6 +260,11 @@ local function apply(line)
         if #units == 0 then return end
         local target = {x, sp.GetGroundHeight(x, z), z}
         local cmd = verb == "FIGHT" and CMD.FIGHT or CMD.MOVE
+        local function setFacing(id, goal)
+            if facing and UnitDefs[sp.GetUnitDefID(id)].customParams.regu then
+                sp.SendLuaRulesMsg(string.format("regu|FACE|%d %s %.2f %.2f", id, facing, goal[1], goal[3]))
+            end
+        end
         local ordered, slots = formation.Plan(movable, target, false)
         if ordered and slots then
             local ids, orders = {}, {}
@@ -261,9 +272,11 @@ local function apply(line)
                 ids[i], orders[i] = data.id, {cmd, slots[i], opts()}
             end
             sp.GiveOrderArrayToUnitArray(ids, orders, true)
+            for i, id in ipairs(ids) do setFacing(id, slots[i]) end
             if #statics > 0 and cmd == CMD.MOVE then sp.GiveOrderToUnitArray(statics, cmd, target, opts()) end
         else
             sp.GiveOrderToUnitArray(units, cmd, target, opts())
+            for _, id in ipairs(movable) do setFacing(id, target) end
         end
         return
     end
@@ -443,6 +456,41 @@ local function workTarget(unit)
     end
 end
 
+-- Read the actual simulation pieces in the same snapshot as the unit centre.
+local squadPieces = {}
+local function squadOffsets(unit, id, x, z)
+    local count = tonumber(UnitDefs[id].customParams.regu)
+    if not count then return "" end
+    -- Trooper world positions from Tools/recoil_regu.lua (regu_pos): exact, unlike the pieces, which turn with the
+    -- unit after the squad gadget placed them.
+    local placed = sp.GetUnitRulesParam(unit, "regu_pos")
+    if type(placed) == "string" and placed ~= "" then
+        local out, n = {}, 0
+        for a, b in placed:gmatch("([%-%d%.]+),([%-%d%.]+)") do
+            n = n + 1
+            out[n] = string.format("%.3f,%.3f", (tonumber(a) - x) / 8, (tonumber(b) - z) / 8)
+        end
+        if n == count then return table.concat(out, ",") end
+    end
+    local indices = squadPieces[id]
+    if not indices then
+        local map = sp.GetUnitPieceMap(unit)
+        indices = {}
+        for i = 1, count do
+            indices[i] = map["kena_" .. (i - 1)]
+            if not indices[i] then return "" end
+        end
+        squadPieces[id] = indices
+    end
+    local offsets = {}
+    for i, piece in ipairs(indices) do
+        local px, _, pz = sp.GetUnitPiecePosDir(unit, piece)
+        if not px then return "" end
+        offsets[i] = string.format("%.3f,%.3f", (px - x) / 8, (pz - z) / 8)
+    end
+    return table.concat(offsets, ",")
+end
+
 local function snapshot(frame)
     send("FRAME|" .. frame)
     local metal, _, _, mi, me = sp.GetTeamResources(team, "metal")
@@ -459,9 +507,9 @@ local function snapshot(frame)
         local id, x, y, z = sp.GetUnitDefID(unit), sp.GetUnitPosition(unit)
         local hp, maxHp, _, _, build = sp.GetUnitHealth(unit)
         if sight and id and x and hp and hp > 0 and z <= config.playableZ and not sp.GetUnitIsDead(unit) then
-            send(string.format("UNIT|%d|%d|%d|%.3f|%.3f|%.3f|%d|%.1f|%.1f|%.3f|%d",
+            send(string.format("UNIT|%d|%d|%d|%.3f|%.3f|%.3f|%d|%.1f|%.1f|%.3f|%d|%s",
                 unit, id, sp.GetUnitTeam(unit), x, y, z, sp.GetUnitHeading(unit) or 0, math.min(hp,maxHp), maxHp, build or 1,
-                sight))
+                sight, sight == 1 and squadOffsets(unit, id, x, z) or ""))
             if sight == 1 then
                 pieces(unit, id, seen)
                 -- Squad troopers' health, one digit each (Tools/recoil_regu.lua): REGU|unit|digits.

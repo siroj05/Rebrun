@@ -568,6 +568,12 @@ namespace Rts.Ui
             if (index >= 0) mapIndex = index;
             ShowFactionMatch(false, sandbox: true);
         }
+        internal void TestStartSpectator(string key)
+        {
+            int index = Array.FindIndex(maps, map => map.key == key);
+            if (index >= 0) mapIndex = index;
+            ShowFactionMatch(false, spectator: true);
+        }
         internal void TestStartSlopeMatch(string key)
         {
             int index = Array.FindIndex(maps, map => map.key == key);
@@ -757,7 +763,7 @@ namespace Rts.Ui
         {
             // Selection box in the style of the Galangan path test, drawn in panel space.
             var selectionBox = SelectionBox(hud);
-            Vector2? drag = null;
+            Vector2? drag = null, facingStart = null;
             Vector2 ToPanel(Vector2 screen) =>
                 RuntimePanelUtils.ScreenToPanel(hud.panel, new Vector2(screen.x, Screen.height - screen.y));
             void EndDrag()
@@ -767,7 +773,13 @@ namespace Rts.Ui
             }
             hud.RegisterCallback<PointerDownEvent>(evt =>
             {
-                if (evt.target != hud || evt.button != 0 || Mouse.current == null) return;
+                if (evt.target != hud || Mouse.current == null) return;
+                if (evt.button == 1)
+                {
+                    facingStart = Mouse.current.position.ReadValue();
+                    return;
+                }
+                if (evt.button != 0) return;
                 drag = Mouse.current.position.ReadValue();
                 hud.CapturePointer(evt.pointerId);
             });
@@ -803,7 +815,15 @@ namespace Rts.Ui
                     if ((point-from).sqrMagnitude > 36f) match.SelectRectangle(from, point, shift);
                     else match.Click(point, false, shift);
                 }
-                else if (evt.button == 1 && evt.target == hud) match.Click(point, true, shift);
+                else if (evt.button == 1)
+                {
+                    var origin = facingStart;
+                    facingStart = null;
+                    if (evt.target != hud) return;
+                    if (origin.HasValue && (point - origin.Value).sqrMagnitude > 36f
+                        && match.MoveFacing(origin.Value, point)) return;
+                    match.Click(point, true, shift);
+                }
             });
             hud.RegisterCallback<PointerCaptureOutEvent>(_ => EndDrag());
                 }

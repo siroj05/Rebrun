@@ -29,6 +29,17 @@ for d in (MAPS, OBJ3D):
 SIZE = 1024
 ELMO = 8.0
 TEAM = "FX1_TEAM_COLOR"
+# Armour paint per faction (user 2026-12-13: "ubah camo nya jadi warna abu bunker bangunan fraksi 1 untuk regu infantry
+# dan seterusnya yang regu"). The paint materials bake in this colour (linear) instead of their own, keeping their
+# light/dark variation (wear, stains); steel, brass, team colour, glow and hazard stripes stay as modelled.
+# F1_Beton is the Faction 1 bunker concrete (rts-pc/tools/blender/f1_kit.py), about sRGB 94 97 91 on the buildings.
+F1_CONCRETE = (0.150, 0.146, 0.136)
+PAINT = {
+    # x1.3: troopers carry more crevices and AO than a bunker wall; this lands their baked armour on the buildings'
+    # baked concrete (measured 2026-12-13: x1.0 gave sRGB 74 vs 94).
+    "F1_Unit_Hitam": tuple(c * 1.3 for c in F1_CONCRETE),          # main armour
+    "F1_Unit_Arang": tuple(c * 1.3 * .62 for c in F1_CONCRETE),    # panels, a shade darker so they still read
+}
 RENAME = {"senjata": "laras"}      # scripts/unit_fraksi1.lua aims the piece named laras
 LOOPS = {"idle", "walk", "run", "fire", "walk_fire"}
 
@@ -119,9 +130,40 @@ def bake(kind, img, value):
     img.save()
 
 
+def repaint(m, bsdf, colour):
+    """colour x (the material's own brightness / its design brightness): new hue, same variation."""
+    s = bsdf.inputs["Base Color"]
+    ref = max(.004, sum(c * w for c, w in zip(s.default_value[:3], (.2126, .7152, .0722))))
+    if not s.is_linked:
+        return tuple(colour) + (1,)
+    nt = m.node_tree
+    bw = nt.nodes.new("ShaderNodeRGBToBW")
+    nt.links.new(s.links[0].from_socket, bw.inputs[0])
+    ratio = nt.nodes.new("ShaderNodeMath")
+    ratio.operation, ratio.use_clamp = "DIVIDE", False
+    nt.links.new(bw.outputs[0], ratio.inputs[0])
+    ratio.inputs[1].default_value = ref
+    low = nt.nodes.new("ShaderNodeMath")
+    low.operation = "MAXIMUM"
+    nt.links.new(ratio.outputs[0], low.inputs[0])
+    low.inputs[1].default_value = .55
+    high = nt.nodes.new("ShaderNodeMath")
+    high.operation = "MINIMUM"
+    nt.links.new(low.outputs[0], high.inputs[0])
+    high.inputs[1].default_value = 1.6
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
+    mix.inputs[0].default_value = 1.0
+    mix.inputs[6].default_value = tuple(colour) + (1,)
+    nt.links.new(high.outputs[0], mix.inputs[7])
+    return mix.outputs[2]
+
+
 def base_color(m, bsdf):
     if m.name == TEAM:
         return (.5, .5, .5, 1)          # neutral under the team mask
+    if m.name in PAINT:
+        return repaint(m, bsdf, PAINT[m.name])
     s = bsdf.inputs["Base Color"]
     return s.links[0].from_socket if s.is_linked else tuple(s.default_value)
 

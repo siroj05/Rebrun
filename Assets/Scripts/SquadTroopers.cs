@@ -7,20 +7,15 @@ using Random = System.Random;
 namespace Rts.Ui
 {
     /// <summary>
-    /// Infantry squad drawn around ONE Recoil unit (user 2026-12-12: squads like Company of Heroes). Recoil simulates
-    /// the squad as a single unit; this component draws its troopers and moves them in formation, following
-    /// "Company of Heroes Squad Formations Explained" (Chris Jurney, AI Game Programming Wisdom 4, 2.1):
-    /// - each trooper heads for its slot offset from where the squad will be about a second ahead (the Recoil unit is
-    ///   the virtual leader), rotated by that future heading;
-    /// - speed control: ahead of its current slot (along the squad's motion) it slows, behind it speeds up;
-    /// - a personal drift moves every slot a little so the shape never looks drilled.
+    /// Recoil owns each member's position and health. Interpolate offsets with the unit centre.
+    /// Older packages without offsets use local formation steering around a virtual leader.
     /// Clips come from the Blender demo (Resources/Faction2/Squads/&lt;model&gt;.json, model-space piece poses). Walk and
     /// run advance by the distance actually travelled divided by the clip's own speed, so planted feet never slide.
     /// Troopers die one by one as the unit loses health.
     /// </summary>
     internal sealed class SquadTroopers : MonoBehaviour
     {
-        private const float Predict = 1.1f, BlendTime = .22f, CorpseTime = 9f, SinkTime = 2.5f;
+        private const float Predict = .45f, BlendTime = .22f, CorpseTime = 9f, SinkTime = 2.5f;
 
         [Serializable] private sealed class ClipPieceData { public string name; public float[] pos, fwd, up; }
         [Serializable] private sealed class ClipData
@@ -60,12 +55,22 @@ namespace Rts.Ui
             internal Kit K;
             internal Transform Root, Muzzle;
             internal Transform[] Parts;
-            internal Vector3 Slot, Position, Velocity;
+            internal Vector3 Slot, Position, Velocity, PreviousOffset, Offset;
             internal Vector2 Drift, DriftGoal;
             internal float Yaw, NextDrift, FireYaw, FireUntil, HitUntil, DiedAt = -1f;
             internal float KickUntil;              // own round: one fire-clip kick (FireUntil is the squad's combat stance)
+            internal float OwnFireUntil;           // own recent fire: keeps walk_fire active when firing on the move
             internal float RecoilYaw = float.NaN;  // facing from Tools/recoil_regu.lua (degrees); NaN until known
             internal int Shots, Kicks, Tracers;    // per status window: rounds from this barrel, kicks played, tracers drawn
+            // Per status window while the squad moves: samples, too slow (<.5x squad speed), too fast (>1.6x), summed
+            // speed change (m/s), samples inside a building. Measures how smooth the formation walks (user 2026-12-13).
+            internal int MoveSamples, Stalls, Surges, Inside;
+            internal float SpeedChange, LastSpeed = -1f, TurnSum, TurnMax, LastYaw = float.NaN;
+            internal Vector3 LastVelocity;
+            internal bool Running;                 // gait with hysteresis: run vs walk does not flicker at the threshold
+            internal float RunningSince = -10f;
+            internal bool Walking;                 // moving vs standing, also with hysteresis
+            internal float WalkingSince = -10f;
             internal Clip Current, Previous;
             internal float Time, PreviousTime, BlendStart = -1f;
             internal bool Alive = true;
@@ -74,7 +79,7 @@ namespace Rts.Ui
         // Wedge for any squad size (metres, x right, z forward): rows of 1, 2, 3, ... troopers, the squad leader alone
         // in front, each row wider and further back; a last, unfinished row is centred. Losses come from the back
         // rows first, the leader last.
-        private const float Spacing = 2.6f, RowDepth = 2.1f;
+        private const float Spacing = 3.6f, RowDepth = 3.0f;   // wider since 2026-12-13 (was 2.6 x 2.1)
 
         internal static Vector3[] Slots(int count)
         {
@@ -110,13 +115,35 @@ namespace Rts.Ui
 
         private readonly List<Trooper> troopers = new();
         private Transform anchor;
+        private bool hasOffsets;
+        internal float Blend { get; set; } = 1f;
+
+        internal void Offsets(string data)
+        {
+            var fields = data.Split(',');
+            if (fields.Length != troopers.Count * 2) return;
+            for (int i = 0; i < troopers.Count; i++)
+            {
+                var t = troopers[i];
+                var offset = new Vector3(float.Parse(fields[2 * i], System.Globalization.CultureInfo.InvariantCulture),
+                    0f, float.Parse(fields[2 * i + 1], System.Globalization.CultureInfo.InvariantCulture));
+                t.PreviousOffset = hasOffsets ? t.Offset : offset;
+                t.Offset = offset;
+                if (!hasOffsets) t.Position = anchor.position + offset;
+            }
+            if (!hasOffsets) Log("using Recoil member positions");
+            hasOffsets = true;
+        }
+
         private Func<Vector3, float> surface;
         private Func<Vector3, bool> blocked;
+        internal static string LastInside;   // building whose box the last "inside" sample touched (gait log)
+        private Action<Vector3, int> onTrooperKilled;
         private Vector3 lastAnchor, squadVelocity;
         private float heading, clock, lastHp = -1f;
         private string roster;
         private int salvo, softened;
-        private float lastShot = -10f, nextStatus;
+        private float lastShot = -10f, nextStatus, statusReal;
         private bool orphaned, started, wasHidden;
 
         /// <summary>Recoil unit id, for the squad log (SquadLog).</summary>
@@ -126,6 +153,14 @@ namespace Rts.Ui
 
         /// <summary>Set while the unit is still being built (the troopers appear when it is done).</summary>
         internal bool Hidden { get; set; }
+
+        /// <summary>Test hook: a living trooper stands inside a building's box.</summary>
+        internal bool AnyInside()
+        {
+            if (blocked == null) return false;
+            foreach (var t in troopers) if (t.Alive && blocked(t.Position)) return true;
+            return false;
+        }
         private Random random;
 
         /// <summary>Squad model key (Resources/Faction2/Squads/&lt;key with dashes&gt;.json) or null if it has no clips.</summary>
@@ -135,11 +170,12 @@ namespace Rts.Ui
 
         /// <summary>One model key and prefab per slot (mixed squads: user 2026-12-12). Slot order = formation order.</summary>
         internal bool Configure(string[] slotKeys, GameObject[] slotPrefabs, Transform unitModel, Func<Vector3, float> ground,
-            Func<Vector3, bool> obstacle, MaterialPropertyBlock team, int seed)
+            Func<Vector3, bool> obstacle, MaterialPropertyBlock team, int seed, Action<Vector3, int> killed = null)
         {
             int size = slotKeys.Length;
             var slots = Slots(size);
             blocked = obstacle;
+            onTrooperKilled = killed;
             anchor = unitModel;
             surface = ground;
             random = new Random(seed);
@@ -179,7 +215,7 @@ namespace Rts.Ui
                 {
                     K = kit, Root = body.transform, Slot = slots[i], Parts = new Transform[kit.Set.Pieces.Length],
                     Muzzle = body.transform.Find("moncong"),
-                    Drift = Jitter(.45f), NextDrift = (float)random.NextDouble() * 3f
+                    Drift = Jitter(.22f), NextDrift = (float)random.NextDouble() * 3f
                 };
                 for (int part = 0; part < kit.Set.Pieces.Length; part++) trooper.Parts[part] = body.transform.Find(kit.Set.Pieces[part]);
                 trooper.Position = SlotPoint(unitModel.position, heading, trooper);
@@ -316,7 +352,7 @@ namespace Rts.Ui
             skin.quality = SkinQuality.Bone1;
             skin.updateWhenOffscreen = false;
             var b = merged.Mesh.bounds;
-            skin.localBounds = new Bounds(b.center, b.size + Vector3.one * 2f);   // clips swing pieces outside the rest pose
+            skin.localBounds = new Bounds(b.center, b.size + Vector3.one * 8f);   // exploding armor fragments scatter ~3-4 m
             skin.SetPropertyBlock(team);
             foreach (var renderer in body.GetComponentsInChildren<MeshRenderer>(true)) renderer.enabled = false;
             return true;
@@ -413,7 +449,7 @@ namespace Rts.Ui
         /// match the remaining health.</summary>
         internal void Health(float hp, float maxHp)
         {
-            if (maxHp <= 0f) return;
+            if (Hidden || maxHp <= 0f) return;
             if (roster != null)
             {
                 if (hp <= 0f && lastHp != hp) Log($"health 0: every trooper falls");
@@ -443,10 +479,13 @@ namespace Rts.Ui
         {
             int alive = 0;
             foreach (var t in troopers) if (t.Alive) alive++;
-            Log($"trooper {troopers.IndexOf(trooper)} dies at ({trooper.Position.x:0.0},{trooper.Position.z:0.0}), {alive - 1} left");
+            int idx = troopers.IndexOf(trooper);
+            Log($"trooper {idx} dies at ({trooper.Position.x:0.0},{trooper.Position.z:0.0}), {alive - 1} left");
             trooper.Alive = false;
             trooper.DiedAt = clock;
             trooper.Velocity = Vector3.zero;
+            if (!Hidden && surface != null)
+                onTrooperKilled?.Invoke(new Vector3(trooper.Position.x, surface(trooper.Position), trooper.Position.z), UnitId * 31 + idx);
             Play(trooper, random.Next(2) == 0 ? trooper.K.DeathA : trooper.K.DeathB);
         }
 
@@ -457,7 +496,7 @@ namespace Rts.Ui
             trooper.DiedAt = -1f;
             trooper.Velocity = Vector3.zero;
             trooper.FireUntil = trooper.HitUntil = 0f;
-            if (anchor != null) trooper.Position = SlotPoint(anchor.position, heading, trooper);
+            if (anchor != null) trooper.Position = hasOffsets ? anchor.position + trooper.Offset : SlotPoint(anchor.position, heading, trooper);
             trooper.Yaw = heading;
             trooper.Previous = null;
             trooper.Current = trooper.K.Idle;
@@ -466,12 +505,12 @@ namespace Rts.Ui
             Log($"trooper {index} ({trooper.K.Key}) rejoins at ({trooper.Position.x:0.0},{trooper.Position.z:0.0})");
         }
 
-        /// <summary>One shot of the squad's stream. Recoil fires it from the shooting trooper's formation slot
-        /// (Tools/recoil_regu.lua), so the shooter is the living trooper nearest <paramref name="source"/>.
+        /// <summary>One shot of the squad's stream. Uses Recoil's explicit trooper slot when supplied (so mixed squads
+        /// never swap shooters during turns/drift), falling back to the living trooper nearest <paramref name="source"/>.
         /// Returns its muzzle.</summary>
-        internal bool Shot(Vector3 direction, Vector3 source, out Vector3 muzzle) => Shot(direction, source, out muzzle, out _);
+        internal bool Shot(Vector3 direction, Vector3 source, out Vector3 muzzle) => Shot(direction, source, out muzzle, out _, -1);
 
-        internal bool Shot(Vector3 direction, Vector3 source, out Vector3 muzzle, out int trooperIndex)
+        internal bool Shot(Vector3 direction, Vector3 source, out Vector3 muzzle, out int trooperIndex, int explicitSlot = -1)
         {
             muzzle = default;
             trooperIndex = -1;
@@ -479,11 +518,19 @@ namespace Rts.Ui
             lastShot = clock;
             Trooper shooter = null;
             float best = float.MaxValue;
-            foreach (var t in troopers)
+            if (explicitSlot >= 0 && explicitSlot < troopers.Count && troopers[explicitSlot].Alive)
             {
-                if (!t.Alive) continue;
-                float d = (Flat(t.Position) - Flat(source)).sqrMagnitude;
-                if (d < best) { best = d; shooter = t; }
+                shooter = troopers[explicitSlot];
+                best = (Flat(shooter.Position) - Flat(source)).sqrMagnitude;
+            }
+            else
+            {
+                foreach (var t in troopers)
+                {
+                    if (!t.Alive) continue;
+                    float d = (Flat(t.Position) - Flat(source)).sqrMagnitude;
+                    if (d < best) { best = d; shooter = t; }
+                }
             }
             if (shooter == null) { Log("shot with no living trooper"); return false; }
             float yaw = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
@@ -492,6 +539,7 @@ namespace Rts.Ui
             foreach (var t in troopers)
                 if (t.Alive) { if (clock >= t.FireUntil) t.FireYaw = t.Yaw; t.FireUntil = clock + 1.6f; }
             shooter.FireYaw = yaw;
+            shooter.OwnFireUntil = clock + .9f;
             shooter.Shots++;
             if (shooter.K.Fire != null)
             {
@@ -500,7 +548,7 @@ namespace Rts.Ui
             }
             trooperIndex = troopers.IndexOf(shooter);
             muzzle = shooter.Muzzle != null ? shooter.Muzzle.position : shooter.Root.position + Vector3.up * 1.4f;
-            Log($"shot stream={salvo} trooper={troopers.IndexOf(shooter)} yaw={yaw:0} recoilStart=({source.x:0.0},{source.z:0.0}) " +
+            Log($"shot stream={salvo} trooper={trooperIndex}({(explicitSlot >= 0 ? "exact" : "near")}) yaw={yaw:0} recoilStart=({source.x:0.0},{source.z:0.0}) " +
                 $"trooperOff={Mathf.Sqrt(best):0.00}m muzzle=({muzzle.x:0.0},{muzzle.y:0.0},{muzzle.z:0.0}) clip={shooter.Current?.Name}" +
                 (shooter.Muzzle == null ? " NO-MUZZLE" : "") + (Mathf.Sqrt(best) > 1.5f ? " FAR-FROM-SLOT" : ""));
             return true;
@@ -521,14 +569,41 @@ namespace Rts.Ui
             finally { TestTime.Stop(); }
         }
 
+        // Game seconds per real second, measured from the Recoil frame counter (30 frames per game second). At
+        // spectator 4x/8x the Recoil unit moves 4-8 times faster per real second; troopers stepping in real time fell
+        // hundreds of metres behind their unit icon (user 2026-12-13), so they move and animate in game time.
+        private static float gameRate = 1f, rateReal;
+        private static int rateFrame = -1, rateUnityFrame = -1;
+
+        private static float GameRate()
+        {
+            if (Time.frameCount == rateUnityFrame) return gameRate;
+            rateUnityFrame = Time.frameCount;
+            int frame = SquadLog.Frame;
+            if (rateFrame < 0 || frame < rateFrame) { rateFrame = frame; rateReal = 0f; return gameRate; }
+            rateReal += Time.unscaledDeltaTime;
+            if (frame != rateFrame && rateReal >= .25f)
+            {
+                float measured = Mathf.Clamp((frame - rateFrame) / 30f / rateReal, 0f, 12f);
+                gameRate = Mathf.Lerp(gameRate, measured, .5f);
+                rateFrame = frame;
+                rateReal = 0f;
+            }
+            else if (rateReal > 1.5f) gameRate = 0f;   // no new frame: paused or loading
+            return gameRate;
+        }
+
         private void Step()
         {
-            float dt = Mathf.Min(.1f, Time.deltaTime);
+            float real = Mathf.Min(.1f, Time.deltaTime);
+            float dt = Mathf.Min(1f, real * GameRate());
             if (dt <= 0f) return;
             clock += dt;
+            statusReal += real;
             if (anchor == null && !orphaned)
             {
                 // The Recoil unit is gone: the survivors fall, the bodies stay a while, then the squad is removed.
+                if (Hidden) { Destroy(gameObject); return; }
                 orphaned = true;
                 Log("unit gone: survivors fall");
                 foreach (var t in troopers) if (t.Alive) Kill(t);
@@ -542,7 +617,7 @@ namespace Rts.Ui
             }
             bool shown = anchor.gameObject.activeInHierarchy && !Hidden;
             if (Hidden != wasHidden) { Log(Hidden ? "hidden (being built)" : "shown (finished)"); wasHidden = Hidden; }
-            foreach (var t in troopers) t.Root.gameObject.SetActive(shown || !t.Alive);
+            foreach (var t in troopers) t.Root.gameObject.SetActive(shown);
             Vector3 centre = anchor.position;
             Vector3 moved = centre - lastAnchor;
             lastAnchor = centre;
@@ -553,10 +628,10 @@ namespace Rts.Ui
             squadVelocity = Vector3.Lerp(squadVelocity, velocity, 1f - Mathf.Exp(-dt * 6f));
             float speed = squadVelocity.magnitude;
             float target = speed > .3f ? Mathf.Atan2(squadVelocity.x, squadVelocity.z) * Mathf.Rad2Deg : anchor.eulerAngles.y;
-            heading = Mathf.MoveTowardsAngle(heading, target, 160f * dt);
+            heading = Mathf.MoveTowardsAngle(heading, target, 240f * dt);
             Vector3 future = centre + squadVelocity * Predict;
             foreach (var t in troopers) Present(t, dt, future, speed, heading);
-            if (clock >= nextStatus) { nextStatus = clock + 2f; Status(centre, speed); }
+            if (statusReal >= nextStatus) { nextStatus = statusReal + 2f; Status(centre, speed); }
         }
 
         // Every 2 s: squad speed/heading and, per trooper, clip, speed and distance from its slot.
@@ -565,20 +640,31 @@ namespace Rts.Ui
             var text = new System.Text.StringBuilder();
             float worst = 0f, spread = 0f;
             int alive = 0;
+            int samples = 0, stalls = 0, surges = 0, inside = 0;
+            float change = 0f, turnSum = 0f, turnMax = 0f;
             for (int i = 0; i < troopers.Count; i++)
             {
                 var t = troopers[i];
                 if (!t.Alive) { text.Append($" {i}:dead"); continue; }
                 alive++;
-                float off = Vector3.Distance(Flat(t.Position), Flat(SlotPoint(centre, heading, t)));
+                Vector3 expected = hasOffsets ? centre + Vector3.Lerp(t.PreviousOffset, t.Offset, Blend)
+                    : SlotPoint(centre, heading, t);
+                float off = Flat(t.Position - expected).magnitude;
                 worst = Mathf.Max(worst, off);
                 spread = Mathf.Max(spread, Vector3.Distance(Flat(t.Position), Flat(centre)));
-                text.Append($" {i}:{t.Current?.Name}@{t.Velocity.magnitude:0.0}/off{off:0.0}/shots{t.Shots}/kicks{t.Kicks}/tracers{t.Tracers}" +
+                text.Append($" {i}:{t.Current?.Name}@{t.Velocity.magnitude:0.0}/off{off:0.0}/d{Vector3.Distance(Flat(t.Position), Flat(centre)):0.0}/shots{t.Shots}/kicks{t.Kicks}/tracers{t.Tracers}" +
                             (t.Shots != t.Tracers ? "!" : ""));
+                samples += t.MoveSamples; stalls += t.Stalls; surges += t.Surges; inside += t.Inside; change += t.SpeedChange;
+                turnSum += t.TurnSum; turnMax = Mathf.Max(turnMax, t.TurnMax);
+                t.TurnSum = t.TurnMax = 0f;
+                t.MoveSamples = t.Stalls = t.Surges = t.Inside = 0;
+                t.SpeedChange = 0f;
                 t.Shots = t.Kicks = t.Tracers = 0;
             }
             Log($"status alive={alive}/{troopers.Count} roster={roster ?? "-"} at=({centre.x:0},{centre.z:0}) speed={speed:0.0} " +
-                $"heading={heading:0} spread={spread:0.0}m worstSlot={worst:0.0}m softened={softened}{(Hidden ? " hidden" : "")} |{text}");
+                $"heading={heading:0} spread={spread:0.0}m worstSlot={worst:0.0}m softened={softened}" +
+                (samples > 0 ? $" gait stall={100f * stalls / samples:0}% surge={100f * surges / samples:0}% " +
+                               $"shake={change / samples:0.000}m/s turn={turnSum / samples:0}/{turnMax:0}deg/s inside={inside}{(inside > 0 ? "(" + LastInside + ")" : "")}" : "") + $"{(Hidden ? " hidden" : "")} |{text}");
             softened = 0;
         }
 
@@ -598,58 +684,66 @@ namespace Rts.Ui
                 return true;
             }
 
-            // Drift: a slowly wandering personal offset (CoH "personal drift").
-            if (clock > t.NextDrift)
+            Vector3 step;
+            if (hasOffsets)
             {
-                t.DriftGoal = Jitter(.55f);
-                t.NextDrift = clock + 2f + (float)random.NextDouble() * 3f;
-            }
-            t.Drift = Vector2.MoveTowards(t.Drift, t.DriftGoal, .25f * dt);
-
-            Vector3 goal = Reachable(future, SlotPoint(future, squadYaw, t));
-            Vector3 toGoal = goal - t.Position;
-            toGoal.y = 0f;
-            float distance = toGoal.magnitude;
-            float want;
-            if (squadSpeed > .2f)
-            {
-                // Speed control against the slot around the squad's CURRENT position, along its motion.
-                Vector3 forward = Quaternion.Euler(0f, squadYaw, 0f) * Vector3.forward;
-                float ahead = Vector3.Dot(t.Position - SlotPoint(anchor.position, squadYaw, t), forward);
-                want = squadSpeed * Mathf.Clamp(1f - .45f * ahead, .35f, 1.9f);
-                if (distance > 5f) want = Mathf.Max(want, t.K.Run.Speed);
+                var next = anchor.position + Vector3.Lerp(t.PreviousOffset, t.Offset, Blend);
+                step = Flat(next - t.Position);
+                t.Position = next;
+                t.Velocity = Vector3.Lerp(t.Velocity, step / dt, 1f - Mathf.Exp(-12f * dt));
             }
             else
-                want = distance > 4f ? t.K.Run.Speed : distance > .35f ? t.K.Walk.Speed : 0f;
-            want = Mathf.Min(want, distance * 2.2f, t.K.Run.Speed * 1.05f);
-            Vector3 desired = distance > .05f ? toGoal / distance * want : Vector3.zero;
-            // Keep a little personal space.
-            foreach (var other in troopers)
             {
-                if (other == t || !other.Alive) continue;
-                Vector3 away = t.Position - other.Position;
-                away.y = 0f;
-                float d = away.magnitude;
-                if (d > .01f && d < 1.4f) desired += away / d * (1.4f - d) * 1.5f;
+                SteerLegacy(t, dt, future, squadSpeed, squadYaw);
+                step = t.Velocity * dt;
+                t.Position += step;
             }
-            t.Velocity = Vector3.MoveTowards(t.Velocity, desired, 5f * dt);
-            Vector3 step = t.Velocity * dt;
-            t.Position += step;
             float moving = t.Velocity.magnitude;
+            if (squadSpeed > .5f)
+            {
+                t.MoveSamples++;
+                if (moving < squadSpeed * .5f) t.Stalls++;
+                else if (moving > squadSpeed * 1.6f) t.Surges++;
+                // Velocity change as a vector: catches sideways shaking as well as surging (m/s per frame).
+                if (t.LastSpeed >= 0f) t.SpeedChange += (t.Velocity - t.LastVelocity).magnitude;
+                if (blocked != null && blocked(t.Position)) t.Inside++;
+            }
+            t.LastSpeed = moving;
+            t.LastVelocity = t.Velocity;
 
             bool firing = clock < t.FireUntil;
+            bool ownFire = clock < t.OwnFireUntil;
             float face = firing ? t.FireYaw : moving > .25f ? Mathf.Atan2(t.Velocity.x, t.Velocity.z) * Mathf.Rad2Deg : t.Yaw;
             if (!firing && moving <= .25f && squadSpeed <= .2f) face = Mathf.MoveTowardsAngle(t.Yaw, squadYaw, 40f * dt);
             if (!float.IsNaN(t.RecoilYaw)) face = t.RecoilYaw;   // Recoil decides where each barrel points
             t.Yaw = Mathf.MoveTowardsAngle(t.Yaw, face, (float.IsNaN(t.RecoilYaw) ? (firing ? 300f : 220f) : 450f) * dt);
+            if (squadSpeed > .5f && !float.IsNaN(t.LastYaw))
+            {
+                float rate = Mathf.Abs(Mathf.DeltaAngle(t.LastYaw, t.Yaw)) / dt;
+                t.TurnSum += rate;
+                t.TurnMax = Mathf.Max(t.TurnMax, rate);
+            }
+            t.LastYaw = t.Yaw;
 
             // Clip choice: locomotion advances by distance, everything else by time.
             Clip clip;
-            // The squad moves at the run speed by default (user 2026-12-12); slower catch-up steps walk, and only a
-            // walking trooper fires on the move (walk_fire).
+            // Actively firing while moving always uses walk_fire (gun levelled forward) when the kit has one, so a
+            // trooper never shoots while holding its weapon across its chest in the sprint (run) pose.
             var k = t.K;
-            bool fast = moving > (k.Walk.Speed + k.Run.Speed) * .5f;
-            if (moving > .25f) clip = fast ? k.Run : firing ? k.WalkFire : k.Walk;
+            bool hasWalkFire = k.WalkFire != null && k.WalkFire != k.Walk;
+            // Run/walk switch with a 0.35 m/s dead band (user 2026-12-13 "bergoyang"): a squad held at the walk_fire
+            // pace sat right on the old single threshold and flipped run<->walk several times a second.
+            float gaitMid = (k.Walk.Speed + k.Run.Speed) * .5f;
+            // ...and a gait is held at least 0.4 s (a 0.35 m/s band alone still left 31 of 90 switches flipping back
+            // within half a second in the regubelok test).
+            bool running = t.Running ? moving > gaitMid - .35f : moving > gaitMid + .35f;
+            if (running != t.Running && clock - t.RunningSince >= .4f) { t.Running = running; t.RunningSince = clock; }
+            bool fast = t.Running;
+            // Standing <-> walking: start above 0.35 m/s, stop below 0.15 m/s, held 0.25 s (idle/walk flickered at
+            // 0.25 m/s when a trooper started or settled).
+            bool walking = t.Walking ? moving > .15f : moving > .35f;
+            if (walking != t.Walking && clock - t.WalkingSince >= .25f) { t.Walking = walking; t.WalkingSince = clock; }
+            if (t.Walking) clip = (ownFire && hasWalkFire) ? k.WalkFire : fast ? k.Run : firing ? k.WalkFire : k.Walk;
             else if (clock < t.HitUntil) clip = k.Hit;
             else if (firing) clip = clock < t.KickUntil && k.Fire != null ? k.Fire : k.Aim ?? k.Idle;
             else clip = k.Idle;
@@ -667,6 +761,47 @@ namespace Rts.Ui
                 Quaternion.Euler(0f, t.Yaw, 0f));
             Pose(t);
             return true;
+        }
+
+        private void SteerLegacy(Trooper t, float dt, Vector3 future, float squadSpeed, float squadYaw)
+        {
+            // Drift: a slowly wandering personal offset (CoH "personal drift"), kept tight inside Recoil's hitbox.
+            if (clock > t.NextDrift)
+            {
+                t.DriftGoal = Jitter(.28f);
+                t.NextDrift = clock + 2f + (float)random.NextDouble() * 3f;
+            }
+            t.Drift = Vector2.MoveTowards(t.Drift, t.DriftGoal, .22f * dt);
+
+            Vector3 slotNow = Reachable(anchor.position, SlotPoint(anchor.position, squadYaw, t));
+            Vector3 goal = Reachable(future, SlotPoint(future, squadYaw, t));
+            Vector3 toGoal = goal - t.Position;
+            toGoal.y = 0f;
+            float distance = toGoal.magnitude;
+            float want;
+            if (squadSpeed > .2f)
+            {
+                // Speed control against the slot around the squad's CURRENT position, along its motion.
+                Vector3 forward = Quaternion.Euler(0f, squadYaw, 0f) * Vector3.forward;
+                float ahead = Vector3.Dot(t.Position - slotNow, forward);
+                want = squadSpeed * Mathf.Clamp(1f - .45f * ahead, .35f, 1.9f);
+                if (distance > 3.5f) want = Mathf.Max(want, t.K.Run.Speed);
+            }
+            else
+                want = distance > 3.5f ? t.K.Run.Speed : distance > .3f ? t.K.Walk.Speed : 0f;
+            // A squad faster than the run clip (e.g. a speed upgrade) must not leave its troopers behind.
+            want = Mathf.Min(want, distance * 2.6f, Mathf.Max(t.K.Run.Speed * 1.15f, squadSpeed * 1.3f));
+            Vector3 desired = distance > .05f ? toGoal / distance * want : Vector3.zero;
+            // Keep a little personal space.
+            foreach (var other in troopers)
+            {
+                if (other == t || !other.Alive) continue;
+                Vector3 away = t.Position - other.Position;
+                away.y = 0f;
+                float d = away.magnitude;
+                if (d > .01f && d < 1.35f) desired += away / d * (1.35f - d) * 1.5f;
+            }
+            t.Velocity = Vector3.MoveTowards(t.Velocity, desired, 11f * dt);
         }
 
         // CoH "softening the shape": a slot inside a building is pulled back toward the squad centre, to the last

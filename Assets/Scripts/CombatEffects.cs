@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
@@ -673,6 +673,21 @@ namespace Rts.Ui
             if (building)
                 Spray(debris, r, origin, 900, 3, 15, .08f, .35f, .6f, 2.1f,
                     new Color(.36f,.34f,.29f), Vector3.zero, .30f, 0);
+        }
+
+        // Small fiery burst for one armoured squad trooper exploding into pieces (lighter than a vehicle Death).
+        internal void TrooperDeath(Vector3 point, int seed)
+        {
+            var r = new Random(seed);
+            point.y = terrain.SurfaceHeight(point);
+            var chest = point + Vector3.up * 1.15f;
+            if (!Blast(rocketBlast, point, SmallRocketBlastScale * .58f))
+                Flash(r, chest, .95f, .38f, 4, .45f);
+            IlluminateMuzzle(chest, .95f, false);
+            Spray(sparks, r, chest, 55, 2.5f, 9.5f, .025f, .06f, .18f, .55f, Hot, Vector3.up, .15f, .35f, 3.8f);
+            for (int i = 0; i < 5; i++)
+                Emit(cloud, chest + Direction(r, .05f) * .35f, Direction(r, .2f) * Range(r, .6f, 1.8f) + Wind * .4f,
+                    Range(r, .7f, 1.25f), Range(r, .7f, 1.35f), WithAlpha(BlackSmoke, .55f));
         }
 
         // Procedural death fireball and smoke, used when the paket-5 atlases are missing.

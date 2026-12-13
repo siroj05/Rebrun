@@ -427,38 +427,69 @@ end
 # Each model needs Tools/recoil_units/<model with _>/ and Assets/Resources/Faction2/Squads/<model>.json, both made by
 # Tools/buat_regu.py. Fields: key, replace, test (sandbox only, not in a factory), name, description, base (unit copied
 # when not replacing), factory, armour class, iron, energy, build seconds, speed m/s, members (model, count, hp,
-# weapon: copied weapon, name, damage per shot, reload s, range m).
+# weapon: copied weapon, name, damage per shot, reload s, range m, optional vs = damage multiplier per armour class).
 HEAVY_MG = dict(base="rts_robot_infanteri", name="Heavy Machine Gun", damage=6, reload=.24, range=26)
+BAZOOKA = dict(base="rts_robot_roket", name="Bazooka", damage=80, reload=2.5, range=26, stationary=True,
+               vs=dict(berat=1.25, bangunan=1.2))
+ESCORT_RIFLE = dict(base="rts_robot_infanteri", name="Rifle", damage=10, reload=.6, range=26)
+# The Marksman Robot's Coil Rifle (110 per shot, 48 m, x.8 heavy, x.6 buildings). Each of the two snipers fires every
+# 6.4 s, so the team still lands one round per 3.2 s like the robot did (34 DPS).
+SNIPER = dict(base="rts_robot_skirmisher", name="Sniper Rifle", damage=110, reload=6.4, range=48,
+              vs=dict(berat=.8, bangunan=.6))
 SQUADS = [
     # Heavy Infantry Squad F1 (Gemini model, 2026-12-12) replaces the Infantry Robot F1 (role riot). Per trooper:
     # 160 HP, one heavy machine gun firing a steady stream (user "senapan mesin menembak terus"): 6 per shot every
     # .24 s = 25 DPS. Six troopers -> 960 HP, 240 iron. Stats approved by the user 2026-12-12. Moves at the troopers'
     # Blender run, 2.8 m/s (user: "secara default move itu berlari"; the walk is 1.44 m/s).
-    dict(key="robot_infanteri", replace=True, name="Heavy Infantry Squad",
-         description="Armoured troopers with heavy machine guns", armour="ringan", iron=240, energy=670, seconds=18,
-         speed=2.8, members=[dict(model="infanteri-berat-f1", count=6, hp=160, weapon=HEAVY_MG)]),
-    # Test only (sandbox): the mixed-squad example, 2 rocket troopers in front + 3 machine gunners. Same model for both
-    # until the rocket trooper model exists.
-    dict(key="uji_regu_campuran", test=True, name="Mixed Squad (test)", description="2 rockets + 3 machine guns",
-         base="robot_infanteri", armour="ringan", iron=260, energy=700, seconds=18, speed=2.8,
-         members=[dict(model="infanteri-berat-f1", count=2, hp=150,
-                       weapon=dict(base="rts_robot_roket", name="Rocket Launcher (test)", damage=80, reload=2.5,
-                                   range=26)),
-                  dict(model="infanteri-berat-f1", count=3, hp=160, weapon=HEAVY_MG)]),
+    # User 2026-12-13 ("infantry terlalu op"): one heavy machine gun, the rest rifles. Six troopers: 1 HMG (160 HP,
+    # 25 DPS, rear=True so it sits in the protected rear row) + 5 Rifles (130 HP, 16.7 DPS each) -> 810 HP, ~108 DPS
+    # (was 960 HP, 150 DPS). Cost and speed unchanged; per-trooper HP reuses the approved/proposed values above.
+    dict(key="robot_infanteri", replace=True, name="Infantry Squad",
+         description="One heavy machine gun with five riflemen", armour="ringan", iron=240, energy=670, seconds=18,
+         speed=2.8, members=[dict(model="infanteri-berat-f1", count=1, hp=160, weapon=HEAVY_MG, rear=True),
+                             dict(model="infanteri-rifle-f1", count=5, hp=130, weapon=ESCORT_RIFLE)]),
+    # Anti-Armour Squad F1 (Gemini models, 2026-12-13) replaces the Rocket Robot F1 (anti-armour). User: "2 bazooka
+    # dan 3 rifle dalam 1 regu". Bazooka = the Rocket Robot's launcher (80 per rocket every 2.5 s, x1.25 against heavy
+    # armour, x1.2 against buildings); rifles 10 every .6 s (16.7 DPS) keep infantry off them. rear=True places the
+    # 2 Bazookas in the protected rear row while the 3 Rifle escorts hold the front point and flanks (weapon 1 & icon
+    # stay Bazooka). Proposal by Claude 2026-12-13, not yet approved: bazooka 150 HP, rifle 130 HP (690 HP), 220 iron.
+    dict(key="robot_roket", replace=True, name="Anti-Armour Squad",
+         description="Two bazookas with three rifle escorts", armour="ringan", iron=220, energy=700, seconds=18,
+         speed=2.8, members=[dict(model="infanteri-bazooka-f1", count=2, hp=150, weapon=BAZOOKA, rear=True),
+                             dict(model="infanteri-rifle-f1", count=3, hp=130, weapon=ESCORT_RIFLE)]),
+    # Sniper Team F1 (Gemini model, 2026-12-13) replaces the Marksman Robot F1 (skirmisher). User: "marksman udah jadi
+    # 1 regu 2 orang sniper", animation 1:1 with the Blender clips (run 2.79 m/s -> 2.8). Stats approved by the user
+    # 2026-12-13: the robot's totals split over two troopers (85 HP each = 170, one shot per 3.2 s), same cost.
+    dict(key="robot_skirmisher", replace=True, name="Sniper Team",
+         description="Two long-range snipers", armour="ringan", iron=90, energy=300, seconds=9,
+         speed=2.8, members=[dict(model="infanteri-sniper-f1", count=2, hp=85, weapon=SNIPER)]),
 ]
 
 SQUAD_SCRIPT = """-- Squad unit script (Tools/prepare_recoil_live.py). Recoil fires from here, but Tools/recoil_regu.lua replaces
 -- every round with one from its trooper's own hit box and Unity turns the troopers, so every weapon is always ready.
 local aim = piece("moncong") or piece("akar")
+local kena = {}
 function script.Create() end
 function script.AimFromWeapon() return aim end
 function script.QueryWeapon() return aim end
 function script.AimWeapon() return true end
 function script.Killed() return 1 end
+-- Called via Spring.UnitScript.CallAsUnit from Tools/recoil_regu.lua to position each member relative to the squad.
+function SetKenaOffset(i, dx, dz)
+    local p = kena[i]
+    if p == nil then
+        p = piece("kena_" .. i) or false
+        kena[i] = p
+    end
+    if p then
+        Move(p, x_axis, dx)
+        Move(p, z_axis, dz)
+    end
+end
 """
 
 
-def squad_slots(count, spacing=2.6, row_depth=2.1):
+def squad_slots(count, spacing=3.6, row_depth=3.0):
     """SquadTroopers.Slots: wedge rows of 1, 2, 3, ... (metres, x right, z forward), centred on z."""
     slots, row = [], 0
     while len(slots) < count:
@@ -538,8 +569,12 @@ def prepare_squads(game, defs_code):
     for squad in SQUADS:
         key, members = squad["key"], squad["members"]
         size = sum(m["count"] for m in members)
-        kinds = [i + 1 for i, m in enumerate(members) for _ in range(m["count"])]
-        hps = [m["hp"] for m in members for _ in range(m["count"])]
+        # Front/escort members fill the leading wedge slots first; rear=True (heavy weapons like Bazooka) stay behind.
+        ordered = [(i + 1, m) for i, m in enumerate(members) if not m.get("rear")] + \
+                  [(i + 1, m) for i, m in enumerate(members) if m.get("rear")]
+        kinds = [w_idx for w_idx, m in ordered for _ in range(m["count"])]
+        hps = [m["hp"] for _, m in ordered for _ in range(m["count"])]
+        stationary = ["1" if m["weapon"].get("stationary") else "0" for m in members]
         for m in members:
             source = PROJECT / "Tools/recoil_units" / m["model"].replace("-", "_")
             for folder in ("objects3d", "unittextures", "unitpics"):
@@ -553,7 +588,7 @@ def prepare_squads(game, defs_code):
         if not squad.get("replace"):
             ikon_code = ikon_code.replace(old, old + f'    {key} = "robot",\n', 1)
         # Click area grows with the formation (about 2.6 m between troopers).
-        across = max(3, round(2.6 * (1 + (2 * size) ** .5) * 8))
+        across = max(3, round(3.6 * (1 + (2 * size) ** .5) * 8))
         weapon_lua, weapon_list = [], []
         for i, m in enumerate(members, 1):
             w = m["weapon"]
@@ -565,7 +600,7 @@ def prepare_squads(game, defs_code):
     -- One shot per living trooper of this type per reload, spread over it (Tools/recoil_regu.lua keeps it in step).
     weapon.burst, weapon.burstrate = {m["count"]}, {round(w["reload"] * .9 / m["count"], 4)}
     weapon.tracks = false   -- squad rounds never home (user 2026-12-12)
-    weapon.damage = {{default = {w["damage"]}}}
+    weapon.damage = {{default = {w["damage"]}{"".join(f", {c} = {round(w['damage'] * f, 2)}" for c, f in w.get("vs", {}).items())}}}
     weapons.{name} = weapon""")
         start = f"units.{key}" if squad.get("replace") else f'salin(units.{squad["base"]})'
         place = "" if squad.get("replace") or squad.get("test") else f"""
@@ -585,7 +620,8 @@ do
     -- Hits land on the troopers' own boxes (kena_* pieces; Tools/recoil_regu.lua turns the others off).
     def.usepiececollisionvolumes = true
     def.customparams = {{duduki = "1", regu = "{size}", regu_jenis = "{",".join(map(str, kinds))}",
-        regu_hp = "{",".join(map(str, hps))}", regu_model = "{",".join(m["model"] for m in members)}"}}
+        regu_hp = "{",".join(map(str, hps))}", regu_model = "{",".join(m["model"] for m in members)}",
+        regu_diam = "{",".join(stationary)}"}}
     def.weapons = {{{", ".join(weapon_list)}}}
     def.corpse, def.featuredefs = nil, nil
     units.{key} = def{"".join(weapon_lua)}
@@ -594,7 +630,12 @@ do
 end
 """)
     ikon.write_text(ikon_code, encoding="utf-8")
-    return defs_code.replace(anchor, anchor + """
+    # After every other experimental block (they all insert at `anchor`, so later ones run first): the Marksman Robot
+    # F2 and the Heavy Assault Robot copy units.robot_skirmisher, which must still be the robot when they do, not the
+    # Sniper Team that replaces it here (user 2026-12-13).
+    tail = "-- Ruang pemisah antarkendaraan"
+    assert defs_code.count(tail) == 1, "defs.lua changed in v3"
+    return defs_code.replace(tail, """
 do
     local function salin(t)
         if type(t) ~= "table" then return t end
@@ -603,7 +644,7 @@ do
         return hasil
     end
     local elmo, fps = 8, 30
-""" + "".join(lua) + "end\n", 1)
+""" + "".join(lua) + "end\n\n" + tail, 1)
 
 
 def raider_robot_ai_patches():
@@ -1498,6 +1539,19 @@ for _, daftar in ipairs({bobotKendaraan, bobotRobot}) do
     ]
 
 
+def road_rows(folder, config):
+    """One cell per 2 metres, south first. Editor layer 3 is the road paint."""
+    source = folder / "Splat1.png"
+    if not config.get("editor") or not source.is_file():
+        return "{}"
+    from PIL import Image
+    with Image.open(source) as image:
+        road = image.getchannel("A").resize((config["width"] // 2, config["depth"] // 2), Image.Resampling.BOX)
+    bits = road.point([int(value >= 128) + 48 for value in range(256)]).tobytes().decode("ascii")
+    rows = [bits[i:i + road.width] for i in range(0, len(bits), road.width)]
+    return "{" + ",\n".join(f'"{row}"' for row in reversed(rows)) + "}"
+
+
 def prepare_faction2(scratch, game, original_game, config, map_name, port, token, production_test, fire_test=False, spectator=False, map_key="galangan",
                      players=2, factions=None, slope_test=False, sandbox=False):
     # Keep the complete v3 game, including its economy, weapons, and both factions' AI.
@@ -1576,6 +1630,7 @@ return source
     (game / "gamedata/skenario.lua").write_text(f"""
 return {{
     mode = "hancur", titik = {{}}, ladang = {{{iron}}},
+    roads = {road_rows(ASSETS / map_key, config)},
     awal = {{{awal_lua}}},
 }}
 """, encoding="utf-8")
@@ -1633,6 +1688,7 @@ return {{
     shutil.copy2(PROJECT / "Tools/recoil_unity_faction2.lua", game / "LuaUI/main.lua")
     shutil.copy2(PROJECT / "Tools/recoil_roket_pasif.lua", game / "LuaRules/Gadgets/experimental_roket_pasif.lua")
     shutil.copy2(PROJECT / "Tools/recoil_regu.lua", game / "LuaRules/Gadgets/experimental_regu.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_formation.lua", game / "LuaRules/experimental_formation.lua")
     shutil.copy2(PROJECT / "Tools/recoil_unity_hud.lua", game / "LuaUI/experimental_hud.lua")
     shutil.copy2(PROJECT / "Tools/recoil_unity_faction2_fx.lua", game / "LuaRules/Gadgets/experimental_fx.lua")
     # Forward the original effects' synced decisions to Unity, including surface and scale.

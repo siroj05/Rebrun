@@ -32,14 +32,20 @@ end
 
 if not gadgetHandler:IsSyncedCode() then return end
 
-local LOG = 2
-local SPACING = 2.6 * 8      -- elmos between troopers (SquadTroopers.cs Spacing)
+local LOG = tonumber((Spring.GetModOptions() or {}).regu_log) or 1
+local SPACING = 3.6 * 8      -- elmos between troopers (SquadTroopers.cs Spacing)
 local SPREAD = 10 * 8        -- elmos around the main target where the other shots look for enemies
-local SLOT_SPACING, ROW_DEPTH, MUZZLE_AHEAD = 2.6, 2.1, .8   -- metres, as SquadTroopers.cs
+-- Wider since 2026-12-13 (user: "terlalu sempit, deket-deketan banget"; was 2.6 x 2.1).
+local SLOT_SPACING, ROW_DEPTH, MUZZLE_AHEAD = 3.6, 3.0, .8   -- metres, as SquadTroopers.cs
 local BASELINE = false     -- true: leave every round as Recoil fired it (hit-rate comparison)
 local spawning = false
 GG.ReguSuppress = GG.ReguSuppress or {}
 local RETARGET = 15          -- frames between target list refreshes
+local BRACE_FRAMES = 6       -- frames after stopping before stationary weapons (Bazooka) fire from kuda-kuda
+local COMBAT_ADVANCE_SPEED = 2.0 * 8   -- elmos/s: advance speed while firing on the move (walk_fire pace)
+local COMBAT_MOVE_HOLD = 18            -- frames after mobile fire before returning to full sprint speed
+local DISENGAGE_PAD = 3 * 8            -- elmos past range before FIGHT disengages a kiting target
+local SWITCH_MARGIN = 5 * 8            -- elmos closer another threat must be before FIGHT switches off engaged target
 -- Accuracy (user 2026-12-12): each round aims at a point scattered around the target, Gaussian, sideways and up/down.
 -- Spread (metres, one standard deviation) grows linearly with distance: close shots mostly hit, long ones often miss.
 local SPREAD_NEAR, SPREAD_FAR = .05, .32
@@ -56,9 +62,12 @@ for id, def in pairs(UnitDefs) do
     local cp = def.customParams or {}
     local n = tonumber(cp.regu)
     if n and n > 0 then
-        local t = {n = n, kind = {}, design = {}, total = 0, weapon = {}, number = {}}
+        local t = {n = n, kind = {}, design = {}, total = 0, weapon = {}, number = {}, stationary = {},
+            baseSpeed = def.speed or 0}
         for v in (cp.regu_jenis or ""):gmatch("%d+") do t.kind[#t.kind + 1] = tonumber(v) end
         for v in (cp.regu_hp or ""):gmatch("[%d.]+") do t.design[#t.design + 1] = tonumber(v) end
+        local diam = {}
+        for v in (cp.regu_diam or ""):gmatch("%d+") do diam[#diam + 1] = tonumber(v) == 1 end
         for i = 1, n do
             t.kind[i] = t.kind[i] or 1
             t.design[i] = t.design[i] or 1
@@ -66,6 +75,7 @@ for id, def in pairs(UnitDefs) do
         end
         for w, entry in ipairs(def.weapons or {}) do
             t.weapon[w], t.number[entry.weaponDef] = entry.weaponDef, w
+            t.stationary[w] = diam[w] == true
         end
         types[id] = t
     end
@@ -85,6 +95,7 @@ end
 local TROOPER_RADIUS = .5 * 8
 local TROOPER_CENTRE = 1 * 8 -- hit box centre above its piece origin (box 2 m tall)
 
+local formation = VFS.Include("LuaRules/experimental_formation.lua")
 local squads = {}            -- unitID -> state
 local flying = {}            -- projectileID -> {squad, trooper, target, shot}
 local tally = {}             -- squadID -> {shots, hits, damage, misses}
@@ -175,7 +186,8 @@ function gadget:UnitCreated(unit, def)
     local n = t.n
     local hp, maxHp = sp.GetUnitHealth(unit)
     hp = hp or 0
-    local s = {t = t, hp = {}, shot = {}, salvo = 0, targets = {}, retarget = {}, aliveW = {}, yaw = {}, held = 0}
+    local s = {unit = unit, t = t, hp = {}, shot = {}, salvo = 0, targets = {}, retarget = {}, aliveW = {}, yaw = {}, held = 0,
+        moving = false, stoppedAt = -100, lastMobileFire = -100, throttled = false, members = {}, origins = {}}
     -- A unit under construction starts near zero health; every trooper starts alive and grows with it.
     for i = 1, n do s.hp[i] = math.max(hp * t.design[i] / t.total, .01) end
     squads[unit] = s
@@ -226,6 +238,7 @@ function gadget:UnitDestroyed(unit, def, team, attacker, attackerDef, weapon)
     log(1, "squad %d destroyed by %s %s (weapon %s), troopers hp %s, %d rounds fired", unit, tostring(attacker),
         attackerDef and UnitDefs[attackerDef] and UnitDefs[attackerDef].name or "-",
         weapon and WeaponDefs[weapon] and WeaponDefs[weapon].name or tostring(weapon), hpText(s), s.salvo)
+    s.members = {}
     squads[unit] = nil
 end
 
@@ -343,7 +356,30 @@ local function salvoTargets(owner, s, weapon, w, shooters)
         end
     end
     table.sort(near, function(a, b) return a.d < b.d end)
-    for i = 1, math.min(#near, math.max(0, shooters - 1)) do list[#list + 1] = near[i].unit end
+    local seen = {[main] = true}
+    for i = 1, math.min(#near, math.max(0, shooters - 1)) do
+        list[#list + 1] = near[i].unit
+        seen[near[i].unit] = true
+    end
+    -- If fewer targets than shooters are clustered near `main`, also pick visible ground enemies within weapon range
+    -- of the squad itself so a flanked squad can engage threats from multiple directions (CoH-style split fire).
+    if #list < shooters then
+        local flank = {}
+        local _, oy, _ = sp.GetUnitPosition(owner)
+        for _, other in ipairs(sp.GetUnitsInSphere(ox, oy, oz, range + 4 * 8)) do
+            if not seen[other] and not sp.AreTeamsAllied(team, sp.GetUnitTeam(other)) and not sp.GetUnitIsDead(other) then
+                local def = UnitDefs[sp.GetUnitDefID(other)]
+                local los = sp.GetUnitLosState(other, ally)
+                local x, _, z = sp.GetUnitPosition(other)
+                local reach = math.sqrt((x - ox)^2 + (z - oz)^2) - (sp.GetUnitRadius(other) or 0)
+                if def and not def.canFly and los and los.los and reach <= range then
+                    flank[#flank + 1] = {unit = other, d = reach}
+                end
+            end
+        end
+        table.sort(flank, function(a, b) return a.d < b.d end)
+        for i = 1, math.min(#flank, shooters - #list) do list[#list + 1] = flank[i].unit end
+    end
     return list, kind
 end
 
@@ -351,6 +387,39 @@ local function normalise(x, y, z)
     local l = math.sqrt(x*x + y*y + z*z)
     if l < 1e-6 then return end
     return x / l, y / l, z / l
+end
+
+-- Exact 3D launch velocity from (sx, sy, sz) to scattered point (bx, by, bz) at speed under gravity (elmos/frame^2).
+-- Valid for ANY aim angle 0..180 deg (replaces the small-angle `v + n - o` shift which distorted wide flanking shots).
+local function ballisticVel(sx, sy, sz, bx, by, bz, speed, gravity, komp)
+    local dx, dy, dz = bx - sx, by - sy, bz - sz
+    local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if dist < 1e-6 or speed <= 1e-6 then return end
+    if gravity >= -1e-6 then
+        local nx, ny, nz = dx / dist, dy / dist, dz / dist
+        return nx, ny, nz, nx * speed, ny * speed, nz * speed
+    end
+    local horiz = math.sqrt(dx * dx + dz * dz)
+    if horiz < 1e-3 then
+        local sySign = dy >= 0 and 1 or -1
+        return 0, sySign, 0, 0, sySign * speed, 0
+    end
+    local t = dist / speed
+    local vy, vh
+    for _ = 1, 3 do
+        vy = (dy - .5 * gravity * t * t) / math.max(t, 1e-3)
+        local maxVy = speed * .95
+        if vy > maxVy then vy = maxVy elseif vy < -maxVy then vy = -maxVy end
+        vh = math.sqrt(math.max(1e-4, speed * speed - vy * vy))
+        t = horiz / vh
+    end
+    local svx = dx / horiz * vh
+    local svz = dz / horiz * vh
+    local svy = vy
+    -- Discrete Recoil tick integrates y(t) = y0 + t*vy0 + 0.5*g*t*(t+1). lintasan_meriam.lua (layer 0) subtracts 0.5*g
+    -- when kompensasi_tick == "1", turning continuous svy into exact discrete velocity; otherwise compensate here.
+    local spawnVy = komp and svy or (svy - .5 * gravity)
+    return svx / speed, svy / speed, svz / speed, svx, spawnVy, svz
 end
 
 function gadget:ProjectileCreated(projectile, owner, weapon)
@@ -396,6 +465,12 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
     local valid = {}
     for _, t in ipairs(s.targets[w]) do if sp.ValidUnitID(t) and not sp.GetUnitIsDead(t) then valid[#valid + 1] = t end end
     local main, target = valid[1], valid[(k - 1) % math.max(1, #valid) + 1]
+    -- The trooper shoots what it faces (turnTroopers); Recoil's target only sets the original aim line.
+    local own = s.aim and s.aim[trooper]
+    if own and sp.ValidUnitID(own) and not sp.GetUnitIsDead(own) then
+        target = own
+        main = main or own
+    end
     -- Where Recoil aimed (main target) and where this trooper aims.
     local ax, ay, az, bx, by, bz
     if main then
@@ -414,8 +489,17 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
         if fl < 1e-6 then fx, fz, fl = 0, 1, 1 end
         fx, fz = fx / fl, fz / fl
         local slot = slots(#s.hp)[trooper]
-        sx = ux + (-fz * slot.x + fx * slot.z) * 8   -- x mirrored, like the kena_* boxes
-        sz = uz + (fx * slot.x + fz * slot.z) * 8
+        sx = ux + (fz * slot.x + fx * slot.z) * 8   -- matches Recoil kena_* world layout
+        sz = uz + (-fx * slot.x + fz * slot.z) * 8
+    end
+    -- Stationary weapons (e.g. Bazooka) must stop and brace in kuda-kuda before firing (never during CMD.MOVE).
+    local curCmd = sp.GetUnitCurrentCommand and sp.GetUnitCurrentCommand(owner)
+    if s.t.stationary[w] and (s.moving or curCmd == CMD.MOVE or frame - (s.stoppedAt or -100) < BRACE_FRAMES) then
+        GG.ReguSuppress[projectile] = true
+        sp.DeleteProjectile(projectile)
+        s.held = s.held + 1
+        log(2, "squad %d weapon %d shot %d: trooper %d HELD, stationary weapon moving/bracing", owner, w, shot, trooper - 1)
+        return
     end
     local hx, hz = bx - sx, bz - sz
     local hl = math.sqrt(hx * hx + hz * hz)
@@ -447,31 +531,33 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
     local ox, oy, oz = normalise(ax - px, ay - py, az - pz)
     local nx, ny, nz = normalise(bx - sx, by - sy, bz - sz)
     if not ox or not nx then return end
-    -- Keep the weapon's own spread and gravity lead: turn the flight by the turn from the old to the new aim.
-    local wx, wy, wz = normalise(vx / speed + nx - ox, vy / speed + ny - oy, vz / speed + nz - oz)
+    local gravity = sp.GetProjectileGravity(projectile) or 0
+    local wd = WeaponDefs[weapon]
+    local komp = wd and wd.customParams and wd.customParams.kompensasi_tick == "1"
+    local wx, wy, wz, svx, svy, svz = ballisticVel(sx, sy, sz, bx, by, bz, speed, gravity, komp)
     if not wx then return end
     -- Replace the round with one fired from the trooper's slot. Moving and turning a live round does not work:
     -- Recoil's unit collision keeps using the round's original line, so turned rounds flew through their targets
     -- (log 2026-12-12: 26 hits of 156). The replacement is a real Recoil projectile built on the new line.
-    -- Cannon Trajectories (layer 0) already took half a tick of gravity off this round and will do it again for
-    -- the new one: put it back first.
-    local gravity = sp.GetProjectileGravity(projectile) or 0
     local ttl = sp.GetProjectileTimeToLive and sp.GetProjectileTimeToLive(projectile)
         or math.ceil(WeaponDefs[weapon].range / speed) + 2
     local range2 = WeaponDefs[weapon].range * 2
     spawning = true
+    GG.ReguShooter = trooper - 1
     local new = sp.SpawnProjectile(weapon, {
         -- "end" lies on the round's own line: a missile steers toward its end point, so a point beside the line
         -- would bend it. Squad rounds are dumb: they fly the line they were fired on (user 2026-12-12).
         pos = {sx, sy, sz}, ["end"] = {sx + wx * range2, sy + wy * range2, sz + wz * range2},
-        speed = {wx * speed, wy * speed + gravity * .5, wz * speed},
+        speed = {svx, svy, svz},
         owner = owner, team = sp.GetUnitTeam(owner), ttl = ttl,
     })
+    GG.ReguShooter = nil
     spawning = false
     if not new then
         log(1, "squad %d weapon %d shot %d: SpawnProjectile failed, round %d left as fired", owner, w, shot, projectile)
         return
     end
+    if s.moving and not s.t.stationary[w] then s.lastMobileFire = frame end
     GG.ReguSuppress[projectile] = true   -- recoil_unity_faction2_fx.lua drops the old round's muzzle event
     sp.DeleteProjectile(projectile)
     -- No homing, even for rockets: a squad round never locks on (user 2026-12-12: "peluru ga auto aim").
@@ -641,43 +727,109 @@ local function moveAim(unit, s)
     s.aimAt = i - 1
 end
 
--- Every frame: turn each living trooper toward where it should face, and publish the yaws when they change.
+-- Enemies a trooper of weapon w may pick: Recoil's own targets (main + its neighbours) or, when Recoil has none (AI
+-- matches 2026-12-13: "target 0:nil" while enemies shot the squad), every visible ground enemy in range of the squad.
+local function candidates(unit, s, w, living, frame)
+    if frame - (s.retarget[w] or -100) >= RETARGET then
+        s.retarget[w] = frame
+        local list = salvoTargets(unit, s, s.t.weapon[w], w, #living)
+        if #list == 0 then
+            local ux, uy, uz = sp.GetUnitPosition(unit)
+            local ally, team = sp.GetUnitAllyTeam(unit), sp.GetUnitTeam(unit)
+            local range = WeaponDefs[s.t.weapon[w]].range
+            local near = {}
+            for _, other in ipairs(sp.GetUnitsInSphere(ux, uy, uz, range + 4 * 8)) do
+                if not sp.AreTeamsAllied(team, sp.GetUnitTeam(other)) and not sp.GetUnitIsDead(other) then
+                    local def = UnitDefs[sp.GetUnitDefID(other)]
+                    local los = sp.GetUnitLosState(other, ally)
+                    if def and not def.canFly and los and los.los then
+                        local x, _, z = sp.GetUnitPosition(other)
+                        near[#near + 1] = {unit = other, d = (x - ux) ^ 2 + (z - uz) ^ 2}
+                    end
+                end
+            end
+            table.sort(near, function(a, b) return a.d < b.d end)
+            for i = 1, math.min(#near, 8) do list[i] = near[i].unit end
+        end
+        s.targets[w] = list
+    end
+    local valid = {}
+    for _, t in ipairs(s.targets[w] or {}) do if sp.ValidUnitID(t) and not sp.GetUnitIsDead(t) then valid[#valid + 1] = t end end
+    return valid
+end
+
+-- Every frame: each living trooper keeps (or picks) its own target, turns toward it, and the yaws go to Unity. A
+-- trooper keeps a target while it is alive, in range and (when moving) inside MOVE_ARC of the way the squad goes;
+-- stationary weapons (Bazooka) face along the run while moving and only aim once stopped.
 local function turnTroopers(unit, s, frame)
     local vx, _, vz = sp.GetUnitVelocity(unit)
-    local moving = vx and math.sqrt(vx * vx + vz * vz) > MOVING
+    local moving = vx and math.sqrt(vx * vx + vz * vz) > MOVING or false
+    local curCmd = sp.GetUnitCurrentCommand and sp.GetUnitCurrentCommand(unit)
+    if s.moving and not moving then s.stoppedAt = frame end
+    s.moving = moving
+    -- Throttle to combat advance speed while firing on the move (walk_fire pace); sprint at full speed otherwise.
+    if s.t.baseSpeed > COMBAT_ADVANCE_SPEED then
+        local wantThrottle = moving and (frame - (s.lastMobileFire or -100) <= COMBAT_MOVE_HOLD)
+        if wantThrottle ~= s.throttled then
+            s.throttled = wantThrottle
+            local lim = wantThrottle and COMBAT_ADVANCE_SPEED or s.t.baseSpeed
+            pcall(sp.MoveCtrl.SetGroundMoveTypeData, unit, {maxSpeed = lim, maxWantedSpeed = lim})
+        end
+    end
     local moveYaw = moving and math.atan2(vx, vz)
     local dx, _, dz = sp.GetUnitDirection(unit)
     local rest = math.atan2(dx or 0, dz or 1)
     local ux, _, uz = sp.GetUnitPosition(unit)
+    s.aim = s.aim or {}
     local byWeapon = {}
     for w in ipairs(s.t.weapon) do
         local living = livingOf(s, w)
-        if #living > 0 and frame - (s.retarget[w] or -100) >= RETARGET then
-            s.retarget[w] = frame
-            s.targets[w] = salvoTargets(unit, s, s.t.weapon[w], w, #living)
-        end
-        local valid = {}
-        for _, t in ipairs(s.targets[w] or {}) do if sp.ValidUnitID(t) and not sp.GetUnitIsDead(t) then valid[#valid + 1] = t end end
-        byWeapon[w] = {living = living, valid = valid}
+        byWeapon[w] = {living = living, valid = #living > 0 and candidates(unit, s, w, living, frame) or {},
+            range = WeaponDefs[s.t.weapon[w]].range, stationary = s.t.stationary[w]}
     end
-    local parts, changed = {}, false
+    local parts = {}
     for i, hp in ipairs(s.hp) do
         local yaw = s.yaw[i] or rest
         if hp > 0 then
             local b = byWeapon[s.t.kind[i]]
-            local k = 1
-            for n, j in ipairs(b.living) do if j == i then k = n end end
-            local target = #b.valid > 0 and b.valid[(k - 1) % #b.valid + 1]
-            local want = moveYaw or rest
-            if target then
-                local sx, _, sz = trooperCentre(unit, s, i)
-                sx, sz = sx or ux, sz or uz
-                local tx, _, tz = aimPoint(target)
+            local sx, _, sz = trooperCentre(unit, s, i)
+            sx, sz = sx or ux, sz or uz
+            local function bearingTo(t)
+                if (moving or curCmd == CMD.MOVE) and b.stationary then return end
+                local tx, _, tz = aimPoint(t)
+                if not tx then return end
+                local reach = math.sqrt((tx - sx) ^ 2 + (tz - sz) ^ 2) - (sp.GetUnitRadius(t) or 0)
+                if reach > b.range + 2 * 8 then return end
                 local bearing = math.atan2(tx - sx, tz - sz)
-                if not moving or math.abs(angleDiff(bearing, moveYaw)) <= MOVE_ARC then want = bearing end
+                if moving and math.abs(angleDiff(bearing, moveYaw)) > MOVE_ARC then return end
+                return bearing
             end
+            local target = s.aim[i]
+            local bearing = target and sp.ValidUnitID(target) and not sp.GetUnitIsDead(target) and bearingTo(target)
+            if not bearing then
+                target = nil
+                local eligible = {}
+                for _, t in ipairs(b.valid) do
+                    local bb = bearingTo(t)
+                    if bb then eligible[#eligible + 1] = {t, bb} end
+                end
+                if #eligible > 0 then
+                    local k = 1
+                    for n, j in ipairs(b.living) do if j == i then k = n end end
+                    local pick = eligible[(k - 1) % #eligible + 1]
+                    target, bearing = pick[1], pick[2]
+                end
+            end
+            s.aim[i] = target
+            -- Without a target a trooper faces its own walking direction, so on a turn the bodies turn one after
+            -- another along the arc instead of all at once with the unit (user 2026-12-13).
+            local m = s.members and s.members[i]
+            local ownYaw = m and m.vx and (m.vx * m.vx + m.vz * m.vz) > MOVING * MOVING and math.atan2(m.vx, m.vz)
+            local want = (s.settled and s.dragYaw) or bearing or ownYaw or s.finalYaw or moveYaw or rest
             local d = angleDiff(want, yaw)
             yaw = yaw + math.max(-TURN, math.min(TURN, d))
+        else
+            s.aim[i] = nil
         end
         s.yaw[i] = yaw
         parts[i] = tostring(math.floor(math.deg(yaw) % 360 / 3 + .5) % 120)   -- 3-degree steps
@@ -689,8 +841,583 @@ local function turnTroopers(unit, s, frame)
     end
 end
 
+-- Recoil routes the centre. Each surviving member has its own world position and
+-- follows a compacted formation, keeping its original piece and roster identity.
+local GAP, MIN_GAP = 13, 10 -- column spacing and body clearance, in map units
+local function obstacles(unit, x, z)
+    local boxes = {neighbours={}, terrain={}}
+    for _, id in ipairs(sp.GetUnitsInCylinder(x, z, 160)) do
+        local def = UnitDefs[sp.GetUnitDefID(id)]
+        if id ~= unit and def and not sp.GetUnitIsDead(id) then
+            if squads[id] then
+                boxes.neighbours[#boxes.neighbours+1] = squads[id]
+            elseif not def.canFly then
+                local bx, _, bz = sp.GetUnitPosition(id)
+                local sx, sz = def.xsize, def.zsize
+                if (sp.GetUnitBuildFacing(id) or 0) % 2 == 1 then sx, sz = sz, sx end
+                local mobile = def.speed > 0
+                local w,d = sx*4+4,sz*4+4
+                if mobile then
+                    local vx,_,vz = sp.GetUnitVelocity(id)
+                    bx,bz = bx+vx*3,bz+vz*3
+                    w = math.min(w,(sp.GetUnitRadius(id) or w)+3)
+                    d = math.min(d,w)
+                end
+                boxes[#boxes+1] = {x=bx,z=bz,w=w,d=d,mobile=mobile}
+            end
+        end
+    end
+    for _, id in ipairs(sp.GetFeaturesInCylinder(x,z,120)) do
+        if sp.GetFeatureBlocking(id) then
+            local bx,_,bz = sp.GetFeaturePosition(id)
+            local radius = math.min(32,sp.GetFeatureRadius(id) or 5)+4
+            boxes[#boxes+1] = {x=bx,z=bz,w=radius,d=radius}
+        end
+    end
+    return boxes
+end
+
+-- Slopes and water only shape where SLOTS go. A member's own steps are stopped by buildings, features and the map
+-- edge only: whatever the Recoil unit itself walks through (a trench, user 2026-12-13 "melewati palung beberapa
+-- prajurit ditinggal ... tidak bergerak") its troopers can walk through too. advanceMember clears this flag.
+local terrainBlocks = true
+local function blocked(boxes, x, z)
+    if x < 4 or z < 4 or x > Game.mapSizeX - 4 or z > Game.mapSizeZ - 4 then return true end
+    for _, box in ipairs(boxes) do
+        if math.abs(x - box.x) < box.w and math.abs(z - box.z) < box.d then return true end
+    end
+    if not terrainBlocks then return false end
+    -- Match regu_* movement limits. Cache only until the next local obstacle refresh.
+    local key = math.floor(x/4) + math.floor(z/4)*65536
+    if boxes.terrain[key] == nil then
+        local _, ny = sp.GetGroundNormal(x,z)
+        boxes.terrain[key] = ny < .88295 or sp.GetGroundHeight(x,z) < 0
+    end
+    return boxes.terrain[key]
+end
+
+local function clearPath(boxes, x, z, dx, dz)
+    local steps = math.ceil(math.max(math.abs(dx), math.abs(dz)) / 4)
+    for k = 1, steps do
+        if blocked(boxes, x + dx * k / steps, z + dz * k / steps) then return false end
+    end
+    return true
+end
+
+-- A bounded local A* serves two purposes: find a reachable slot from the leader's
+-- path, and steer a displaced member to that slot. Return the closest node visited
+-- when the ideal destination is inside an obstacle or beyond the search budget.
+local directions = {{1,0},{0,1},{-1,0},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1}}
+local function search(boxes, x, z, tx, tz, limit)
+    local start = {x=x, z=z, key=0, cost=0, score=0}
+    local open, costs = {start}, {[0]=0}
+    local best, nearest = start, (tx-x)^2+(tz-z)^2
+    local validGoal = not blocked(boxes,tx,tz)
+    for step = 1, limit do
+        if #open == 0 then break end
+        local first = 1
+        for k = 2,#open do
+            if open[k].score < open[first].score then first = k end
+        end
+        local node = open[first]
+        open[first] = open[#open]
+        open[#open] = nil
+        if node.cost == costs[node.key] then
+            if validGoal and clearPath(boxes,node.x,node.z,tx-node.x,tz-node.z) then
+                return tx,tz,node.first or node
+            end
+            for k,dir in ipairs(directions) do
+                local key = node.key + dir[1] + dir[2]*512
+                local cost = node.cost + (k <= 4 and 6 or 6*math.sqrt(2))
+                local dx,dz = dir[1]*6,dir[2]*6
+                if (not costs[key] or cost < costs[key]) and clearPath(boxes,node.x,node.z,dx,dz) then
+                    local nx,nz = node.x+dx,node.z+dz
+                    local d = (tx-nx)^2+(tz-nz)^2
+                    local point = {x=nx,z=nz,key=key,cost=cost,score=cost+math.sqrt(d)}
+                    if node ~= start then point.first = node.first or node end
+                    costs[key],open[#open+1] = cost,point
+                    if d < nearest then best,nearest = point,d end
+                end
+            end
+        end
+    end
+    return best.x,best.z,best.first or best
+end
+
+local function waypoint(boxes, member, tx, tz, frame)
+    local x,z = member.x,member.z
+    -- Standing inside a building's box (just out of the factory door): walk straight out, nothing to plan around.
+    if blocked(boxes,x,z) then
+        member.next = nil
+        return tx,tz
+    end
+    if clearPath(boxes,x,z,tx-x,tz-z) then
+        member.next = nil
+        return tx,tz
+    end
+    local point = member.next
+    if point and frame < member.replan and (member.lastX-tx)^2+(member.lastZ-tz)^2 < 16
+        and clearPath(boxes,x,z,point.x-x,point.z-z)
+        and (point.wait or (point.x-x)^2+(point.z-z)^2 > 4) then
+        return point.x,point.z
+    end
+    local _,_,nextPoint = search(boxes,x,z,tx,tz,160)
+    nextPoint.wait = nextPoint.x == x and nextPoint.z == z
+    member.next,member.replan = nextPoint,frame+18
+    member.lastX,member.lastZ = tx,tz
+    return nextPoint.x,nextPoint.z
+end
+
+-- Goals keep a body's width apart. A member whose softened spot is taken waits beside or BEHIND it (queues at a
+-- gap) rather than jumping ahead, and never across a wall from it.
+local function reserveGoal(s, rank, hx, hz, tx, tz)
+    -- Reservations belong to the destination formation only (Jurney). On the move a taken spot used to push the later
+    -- member's goal a ring BEHIND and back again, so it stopped and turned round every few steps (user 2026-12-13:
+    -- "setiap beberapa langkah regu berhenti sejenak"). Walking troopers keep apart by local separation instead.
+    if not s.settled and not blocked(s.boxes, tx, tz) then return tx, tz end
+    local function available(gx, gz)
+        if blocked(s.boxes, gx, gz) then return false end
+        for j = 1, rank-1 do
+            local other = s.members[s.order[j]]
+            if other and other.tx and (other.tx-gx)^2 + (other.tz-gz)^2 < (MIN_GAP+1)^2 then return false end
+        end
+        for _, neighbour in ipairs(s.boxes.neighbours) do
+            for j, other in pairs(neighbour.members) do
+                if neighbour.hp[j] > 0 and other.tx and (other.hold or (not s.settled and neighbour.unit < s.unit))
+                    and (other.tx-gx)^2+(other.tz-gz)^2 < (MIN_GAP+1)^2 then return false end
+            end
+        end
+        return true
+    end
+    if available(tx, tz) then return tx, tz end
+    local best, bestX, bestZ = math.huge, tx, tz
+    for ring = 1, 3 do
+        for k = 0, 7 + ring*4 do
+            local a = k / (8 + ring*4) * 2 * math.pi
+            local ox, oz = math.sin(a) * ring * (MIN_GAP+2), math.cos(a) * ring * (MIN_GAP+2)
+            local gx, gz = tx + ox, tz + oz
+            local ahead = ox*hx + oz*hz
+            local cost = ox*ox + oz*oz + math.max(0, ahead) * 12
+            if cost < best and available(gx, gz) and clearPath(s.boxes, tx, tz, ox, oz) then
+                best, bestX, bestZ = cost, gx, gz
+            end
+        end
+        if best < math.huge then break end
+    end
+    return bestX, bestZ
+end
+
+-- Stuck watchdog (user 2026-12-13: troopers left behind for good). Nearest trail point to (mx, mz) and a point a
+-- few steps further along the trail toward the centre: the trail is ground the Recoil unit actually walked.
+local function trailTarget(s, mx, mz)
+    local trail = s.trail
+    if not trail or #trail == 0 then return end
+    local best, bestD = 1, math.huge
+    for k, q in ipairs(trail) do
+        local d = (q.x-mx)^2 + (q.z-mz)^2
+        if d < bestD then best, bestD = k, d end
+    end
+    if bestD > 16^2 then return trail[best].x, trail[best].z end   -- off the trail: get onto it first
+    local q = trail[math.max(1, best-3)]
+    return q.x, q.z
+end
+
+local function advanceMember(s, i, m, fx, fz, frame)
+    local boxes = s.boxes
+    local ox, oz = m.x, m.z
+    local gx, gz
+    if m.rejoin then
+        local rx, rz = trailTarget(s, m.x, m.z)
+        if rx then gx, gz = waypoint(boxes, m, rx, rz, frame) end
+    end
+    if not gx then gx, gz = waypoint(boxes, m, m.tx, m.tz, frame) end
+    local dx, dz = gx-m.x, gz-m.z
+    for j = 1, #s.hp do
+        local other = s.members[j]
+        if other and j ~= i and s.hp[j] > 0 then
+            local ax, az = m.x-other.x, m.z-other.z
+            local distance = math.sqrt(ax*ax + az*az)
+            if distance < GAP then
+                local push = (GAP-distance) * .35 / math.max(1, distance)
+                dx, dz = dx+ax*push, dz+az*push
+                if distance < MIN_GAP then
+                    local turn = (i < j and 1 or -1) * (MIN_GAP-distance)
+                    dx, dz = dx + fz*turn, dz - fx*turn
+                end
+            end
+        end
+    end
+    for _, neighbour in ipairs(boxes.neighbours) do
+        for j = 1, #neighbour.hp do
+            local other = neighbour.members[j]
+            if other and neighbour.hp[j] > 0 then
+                local ax,az = m.x-other.x,m.z-other.z
+                local distance = math.sqrt(ax*ax+az*az)
+                if distance < GAP then
+                    if distance < .01 then ax, az = s.unit < neighbour.unit and -.01 or .01, 0 end
+                    local strength = (GAP-distance)/math.max(.01,distance)
+                    dx,dz = dx+ax*strength,dz+az*strength
+                end
+            end
+        end
+    end
+    -- Adjust speed from longitudinal error, independently of lateral slot corrections.
+    local distance = math.sqrt(dx*dx+dz*dz)
+    local behind = (m.tx-m.x)*s.hx + (m.tz-m.z)*s.hz
+    local cruise = s.t.baseSpeed/30
+    -- CoH speed modifier (Jurney; PizzaCutter's sandbox uses .8-1.2 over 5 m): a member ahead of its slot along the
+    -- squad's motion slows to .8x, one behind speeds up to 1.2x, so the squad keeps its shape without sprint-stop
+    -- surges. Further behind (a detour round a building) it closes the gap at up to 1.4x.
+    local wanted
+    if m.rejoin then
+        wanted = math.max(s.speed, cruise) * 1.7   -- catching up after being stuck: a sprint
+    elseif s.speed > MOVING then
+        local catchUp = math.max(-1, math.min(1, behind/40))
+        local far = math.max(0, math.min(1, (behind-40)/56))
+        wanted = s.speed * (1 + .2*catchUp + .2*far)
+        if distance > 18 and behind < 8 then wanted = math.max(wanted, s.speed) end   -- sideways: keep pace
+    else
+        -- Squad stopped: walk to the slot, slowing over the last metre.
+        wanted = math.max(cruise*.45, cruise*math.min(1, distance/32))
+    end
+    wanted = math.min(distance, wanted, cruise*1.4)
+    local accel = 8*8/(30*30)
+    local speed = m.speed or 0
+    m.speed = speed + math.max(-accel,math.min(accel,wanted-speed))
+    local step = math.min(1,m.speed/math.max(.001,distance))
+    local nx, nz = m.x+dx*step, m.z+dz*step
+    -- Slide along neighbours instead of crossing through them during a turn.
+    for pass = 1, 2 do
+        local adjusted = false
+        for k = 0, #boxes.neighbours do
+            local group = k == 0 and s or boxes.neighbours[k]
+            for j = 1, #group.hp do
+                local other = group.members[j]
+                if other and other ~= m and group.hp[j] > 0 then
+                    local ax, az = nx-other.x, nz-other.z
+                    local d2 = ax*ax + az*az
+                    if d2 > .000001 and d2 < MIN_GAP^2 then
+                        -- Head-on with a squadmate (user 2026-12-13: a trooper stood still for 8 s, its every step
+                        -- projected straight back onto the gap circle): drop only the part of the step INTO the other
+                        -- body and walk round it on the side its goal lies, instead of standing nose to nose.
+                        local cx, cz = m.x-other.x, m.z-other.z
+                        local c = math.sqrt(cx*cx + cz*cz)
+                        if c > MIN_GAP*.9 then
+                            local rx, rz = cx/c, cz/c
+                            local sx, sz = nx-m.x, nz-m.z
+                            local want = math.sqrt(sx*sx + sz*sz)
+                            local dot = sx*rx + sz*rz
+                            if dot < 0 then sx, sz = sx-dot*rx, sz-dot*rz end
+                            if sx*sx + sz*sz < (want*.5)^2 then
+                                local side = (gx-m.x)*rz - (gz-m.z)*rx
+                                side = math.abs(side) > 1 and (side > 0 and 1 or -1) or (i < j and 1 or -1)
+                                sx, sz = sx + side*rz*want*.8, sz - side*rx*want*.8
+                            end
+                            nx, nz = m.x+sx, m.z+sz
+                            ax, az = nx-other.x, nz-other.z
+                            d2 = ax*ax + az*az
+                        end
+                    end
+                    if d2 > .000001 and d2 < MIN_GAP^2 then
+                        local scale = MIN_GAP/math.sqrt(d2)
+                        nx, nz = other.x + ax*scale, other.z + az*scale
+                        adjusted = true
+                    end
+                end
+            end
+        end
+        if not adjusted then break end
+    end
+    if not blocked(boxes, nx, nz) or blocked(boxes, m.x, m.z) then
+        m.x, m.z = nx, nz
+    elseif not blocked(boxes, nx, m.z) then
+        m.x = nx
+    elseif not blocked(boxes, m.x, nz) then
+        m.z = nz
+    end
+    -- Own walking velocity (map units per frame, smoothed): each body faces where IT walks (turnTroopers).
+    m.vx = (m.vx or 0) * .8 + (m.x - ox) * .2
+    m.vz = (m.vz or 0) * .8 + (m.z - oz) * .2
+end
+
+-- Company of Heroes squad formations (Chris Jurney, "Company of Heroes Squad Formations Explained"): followers take
+-- their offsets from points ON the leader's path, turned to the path heading there, not from the leader turned as one
+-- rigid body. Members behind the centre use the trail the centre actually walked, so a turn runs back through the
+-- squad like a wave (each man turns where the man ahead turned) instead of swinging the whole wedge like a vehicle
+-- (user 2026-12-13: "saat belok udah kaya kendaraan kakunya"). Trail points are newest first, in map units.
+local TRAIL_STEP, TRAIL_LENGTH, HEADING_SPAN = 4, 240, 10
+local function recordTrail(s, x, z)
+    local trail = s.trail
+    local last = trail and trail[1]
+    if not last or (x-last.x)^2 + (z-last.z)^2 > 160^2 then   -- new, or teleported
+        s.trail = {{x = x, z = z}}
+        return
+    end
+    if (x-last.x)^2 + (z-last.z)^2 < TRAIL_STEP^2 then return end
+    table.insert(trail, 1, {x = x, z = z})
+    local total = 0
+    for k = 2, #trail do
+        total = total + math.sqrt((trail[k].x-trail[k-1].x)^2 + (trail[k].z-trail[k-1].z)^2)
+        if total > TRAIL_LENGTH then
+            for r = #trail, k+1, -1 do trail[r] = nil end
+            break
+        end
+    end
+end
+
+-- The point `back` map units behind the centre along the trail; past its end, straight on along the last heading.
+local function trailPoint(s, x, z, fx, fz, back)
+    local px, pz, hx, hz = x, z, fx, fz
+    for _, q in ipairs(s.trail or {}) do
+        local dx, dz = px-q.x, pz-q.z
+        local len = math.sqrt(dx*dx + dz*dz)
+        if len > .01 then
+            if len >= back then
+                local t = back/len
+                return px - dx*t, pz - dz*t
+            end
+            back = back - len
+            hx, hz = dx/len, dz/len
+            px, pz = q.x, q.z
+        end
+    end
+    return px - hx*back, pz - hz*back
+end
+
+-- Heading of the trail at `back`, measured over a short span so small steps do not jitter it.
+local function trailHeading(s, x, z, fx, fz, back)
+    local ax, az = trailPoint(s, x, z, fx, fz, math.max(0, back - HEADING_SPAN))
+    local bx, bz = trailPoint(s, x, z, fx, fz, back + HEADING_SPAN)
+    local dx, dz = ax-bx, az-bz
+    local len = math.sqrt(dx*dx + dz*dz)
+    if len < 2 then return fx, fz end
+    return dx/len, dz/len
+end
+
+local function moveMembers(unit, s, frame)
+    if not s.kena[1] or s.alive == 0 or sp.GetUnitIsBeingBuilt(unit) then return end
+    local env = sp.UnitScript.GetScriptEnv(unit)
+    if not env or not env.SetKenaOffset then return end
+    local x, _, z = sp.GetUnitPosition(unit)
+    if not x then return end
+    if not s.boxes or frame % 6 == 0 then s.boxes = obstacles(unit, x, z) end
+    local boxes = s.boxes
+    local fx, _, fz = sp.GetUnitDirection(unit)
+    local length = math.max(.001, math.sqrt(fx*fx + fz*fz))
+    fx, fz = fx/length, fz/length
+    -- Imported meshes may have an off-centre root. Measure each unshifted piece once.
+    if not s.origins[1] then
+        for i, piece in ipairs(s.kena) do
+            local px, _, pz = sp.GetUnitPiecePosDir(unit, piece)
+            s.origins[i] = {x = fz*(px-x) - fx*(pz-z), z = fx*(px-x) + fz*(pz-z)}
+        end
+    end
+    recordTrail(s, x, z)
+    local shape = slots(s.alive)
+    formation.update(unit,s,shape,frame,x,z,fx,fz,blocked)
+    -- Pause log (user 2026-12-13: "setiap beberapa langkah regu berhenti sejenak"): the Recoil unit itself slowing
+    -- to a near stop while it still has a travel order, with what might have caused it.
+    do
+        local cmd, _, _, gx, _, gz = sp.GetUnitCurrentCommand(unit)
+        local travel = (cmd == CMD.MOVE or cmd == CMD.FIGHT or cmd == CMD.PATROL) and gx
+        local slow = s.speed < .25 * s.t.baseSpeed / 30
+        if travel and slow and not s.paused and s.wasFast then
+            s.paused, s.pauseFrame = true, frame
+            local md = sp.GetUnitMoveTypeData(unit) or {}
+            log(1, "squad %d PAUSE cmd %s %.1f m from goal, speed %.2f, maxSpeed %s wanted %s, throttled %s, " ..
+                "leaps %d, near units %d", unit, tostring(cmd), math.sqrt((gx-x)^2 + (gz-z)^2)/8, s.speed*30/8,
+                tostring(md.maxSpeed and md.maxSpeed*30/8), tostring(md.maxWantedSpeed and md.maxWantedSpeed*30/8),
+                tostring(s.throttled), (function() local n = 0 for _ in pairs(s.leaps or {}) do n = n + 1 end return n end)(),
+                #sp.GetUnitsInCylinder(x, z, 40))
+        elseif s.paused and not slow then
+            log(1, "squad %d RESUME after %.2f s", unit, (frame - s.pauseFrame)/30)
+            s.paused = nil
+        end
+        if not travel then s.paused = nil end
+        s.wasFast = s.speed > .6 * s.t.baseSpeed / 30
+    end
+    for i, hp in ipairs(s.hp) do
+        if hp <= 0 then s.members[i] = nil end
+    end
+    for rank, i in ipairs(s.order) do
+        local side, forward = formation.offset(s,shape[rank],rank)
+        local m = s.members[i]
+        local fresh = not m
+        if fresh then
+            m = {}
+            s.members[i] = m
+        end
+        if not s.settled or not m.driftX then
+            -- Personal drift ~0.6-0.75 m (was 0.15 m: every trooper sat locked on its slot, user 2026-12-13
+            -- "kaya masih kekunci di sebuah kurungan"). Two slow waves so the wander never looks periodic.
+            m.driftX = 3.5*math.sin(frame*.011+i*3+unit) + 1.5*math.sin(frame*.029+i*7+unit*.5)
+            m.driftZ = 4*math.cos(frame*.009+i*5+unit) + 2*math.cos(frame*.023+i*11)
+        end
+        if s.alive > 1 then side,forward = side+m.driftX,forward+m.driftZ end
+        local px,pz,hx,hz = x,z,s.hx,s.hz
+        if not s.finalYaw then
+            local back = math.max(0,-forward)
+            px,pz = trailPoint(s,x,z,fx,fz,back)
+            hx,hz = trailHeading(s,x,z,fx,fz,back)
+            -- The front anticipates bends. Rear members round the corner on the actual trail.
+            -- (s.hx, s.hz is the smoothed heading toward the forecast, recoil_formation.lua: a path refresh no
+            -- longer swings the front of the squad in one frame.)
+            if forward >= 0 then
+                px,pz = x+s.hx*forward,z+s.hz*forward
+                hx,hz = s.hx,s.hz
+            end
+        else
+            px,pz = x+hx*forward,z+hz*forward
+        end
+        -- Validate from the centre as well, even if a forward slot landed beyond a wall.
+        -- Pull a slot base that a wall corner hides from the centre back along the line to its last clear point. Snapping
+        -- it to the centre made the point man's goal jump 3 m back and forth at corners (user 2026-12-13 "berhenti
+        -- sejenak").
+        if not clearPath(boxes,x,z,px-x,pz-z) then
+            local bx,bz = x,z
+            for k = 1, 8 do
+                local cx,cz = x+(px-x)*k/8, z+(pz-z)*k/8
+                if blocked(boxes,cx,cz) then break end
+                bx,bz = cx,cz
+            end
+            px,pz = bx,bz
+        end
+        local gx,gz = px+hz*side,pz-hx*side
+        local tx,tz = formation.adjust(s,rank,frame,gx,gz,clearPath)
+        if m.hold and s.settled and (m.anchorX-x)^2+(m.anchorZ-z)^2 < 4
+            and not blocked(boxes,m.tx,m.tz) then
+            tx,tz = m.tx,m.tz
+        else
+            local goal = m.goal
+            if goal and frame < goal.expiry and math.abs(goal.speed-s.speed) < .1 and (goal.x-tx)^2+(goal.z-tz)^2 < 4
+                and not blocked(boxes,goal.tx,goal.tz) then
+                tx,tz = goal.tx,goal.tz
+            elseif not clearPath(boxes,px,pz,tx-px,tz-pz) then
+                local ax,az = search(boxes,px,pz,tx,tz,80)
+                m.goal = {x=tx,z=tz,tx=ax,tz=az,expiry=frame+15+i%8,speed=s.speed}
+                tx,tz = ax,az
+            else
+                m.goal = nil
+            end
+            tx,tz = reserveGoal(s,rank,hx,hz,tx,tz)
+            m.hold = s.settled
+            m.anchorX,m.anchorZ = x,z
+        end
+        m.tx,m.tz = tx,tz
+        if fresh then m.x,m.z = tx,tz end
+        -- Stuck watchdog: more than 4 m from its slot, 6 m from the centre and not 1 m closer in 2 s, or 15 m from the
+        -- centre: follow the
+        -- centre's trail at a sprint until back within 3 m of the slot. 40 m away (trail too short): rejoin at once.
+        local dGoal = math.sqrt((tx-m.x)^2 + (tz-m.z)^2)
+        local dCentre = math.sqrt((x-m.x)^2 + (z-m.z)^2)
+        if dGoal > 32 then
+            if not m.bestD or dGoal < m.bestD - 8 then m.bestD, m.bestFrame = dGoal, frame end
+            -- Only a trooper that is also away from the squad (6 m) is lost; one near the centre but short of its slot
+            -- (the point man held up at a corner) just catches up normally.
+            if not m.rejoin and ((frame - m.bestFrame > 60 and dCentre > 48) or dCentre > 120) then
+                m.rejoin = true
+                log(1, "squad %d trooper %d stuck %.1f m from its slot (%.1f m from the centre): following the trail",
+                    unit, i-1, dGoal/8, dCentre/8)
+            end
+        else
+            m.bestD = nil
+            if m.rejoin and dGoal < 24 then m.rejoin = nil end
+        end
+        if dCentre > 320 then
+            log(1, "squad %d trooper %d %.0f m from the centre: rejoins at its slot", unit, i-1, dCentre/8)
+            m.x, m.z, m.next, m.rejoin, m.bestD, m.speed = tx, tz, nil, nil, nil, s.speed
+        end
+        terrainBlocks = false
+        advanceMember(s,i,m,fx,fz,frame)
+        terrainBlocks = true
+        local ox, oz = m.x-x, m.z-z
+        local mx = fz*ox - fx*oz - s.origins[i].x
+        local mz = fx*ox + fz*oz - s.origins[i].z
+        if not m.mx or math.abs(mx-m.mx)+math.abs(mz-m.mz) > .01 then
+            sp.UnitScript.CallAsUnit(unit, env.SetKenaOffset, i-1, mx, mz)
+            m.mx, m.mz = mx, mz
+        end
+    end
+    -- Unity draws the troopers at THESE world positions (recoil_unity_faction2.lua squadOffsets). The kena pieces sit
+    -- in the unit's frame and the unit still turns after this callin, so reading the pieces afterwards swung the whole
+    -- squad by that turn every frame (user 2026-12-13: "bergoyang ... terbang kiri kanan").
+    s.lastPos = s.lastPos or {}
+    local parts = {}
+    for i = 1, #s.hp do
+        local m = s.members[i]
+        if m then s.lastPos[i] = {m.x, m.z} end
+        local p = s.lastPos[i] or {x, z}
+        parts[i] = string.format("%.1f,%.1f", p[1], p[2])
+    end
+    local text = table.concat(parts, ";")
+    if text ~= s.posText then
+        s.posText = text
+        sp.SetUnitRulesParam(unit, "regu_pos", text, {inlos = true})
+    end
+end
+
+-- Attack-move like Company of Heroes (AI matches 2026-12-13: squads on FIGHT orders ran past enemies, troopers facing
+-- the way they ran could not shoot back, 90% of held rounds were on the move). A squad on FIGHT or PATROL with an
+-- enemy in reach stops for it: an internal ATTACK goes in front of the queue. If that enemy kites out of range, drops
+-- out of LOS, or a much closer threat appears, the temporary ATTACK is removed so FIGHT resumes without chasing.
+local CMD_FIGHT, CMD_PATROL, CMD_ATTACK, CMD_INSERT, CMD_REMOVE = CMD.FIGHT, CMD.PATROL, CMD.ATTACK, CMD.INSERT, CMD.REMOVE
+local function engage(unit, s)
+    local cmds = sp.GetUnitCommands(unit, 2)
+    local first, second = cmds and cmds[1], cmds and cmds[2]
+    if not first then s.engagedTarget = nil; return end
+    local ux, _, uz = sp.GetUnitPosition(unit)
+    local ally = sp.GetUnitAllyTeam(unit)
+    local maxRange = 0
+    local best, bestD
+    for w in ipairs(s.t.weapon) do
+        local range = WeaponDefs[s.t.weapon[w]].range
+        if #livingOf(s, w) > 0 then
+            if range > maxRange then maxRange = range end
+            for _, t in ipairs(s.targets[w] or {}) do
+                if sp.ValidUnitID(t) and not sp.GetUnitIsDead(t) then
+                    local x, _, z = sp.GetUnitPosition(t)
+                    local d = math.sqrt((x - ux) ^ 2 + (z - uz) ^ 2) - (sp.GetUnitRadius(t) or 0)
+                    if d <= range and (not bestD or d < bestD) then best, bestD = t, d end
+                end
+            end
+        end
+    end
+    -- Already on our temporary ATTACK ahead of FIGHT/PATROL: drop it if the target kites out of range or loses LOS.
+    if first.id == CMD_ATTACK and second and (second.id == CMD_FIGHT or second.id == CMD_PATROL)
+        and s.engagedTarget and first.params and first.params[1] == s.engagedTarget then
+        local tgt = s.engagedTarget
+        local keep = false
+        if sp.ValidUnitID(tgt) and not sp.GetUnitIsDead(tgt) then
+            local los = sp.GetUnitLosState(tgt, ally)
+            if los and los.los then
+                local tx, _, tz = sp.GetUnitPosition(tgt)
+                local curD = math.sqrt((tx - ux) ^ 2 + (tz - uz) ^ 2) - (sp.GetUnitRadius(tgt) or 0)
+                if curD <= maxRange + DISENGAGE_PAD and not (best and best ~= tgt and bestD + SWITCH_MARGIN < curD) then
+                    keep = true
+                end
+            end
+        end
+        if not keep then
+            sp.GiveOrderToUnit(unit, CMD_REMOVE, {first.tag}, 0)
+            s.engagedTarget = nil
+            log(1, "squad %d disengages from %d (out of range / closer threat), resuming FIGHT", unit, tgt)
+        end
+        return
+    end
+    if first.id ~= CMD_FIGHT and first.id ~= CMD_PATROL then s.engagedTarget = nil; return end
+    s.engagedTarget = nil
+    if not best then return end
+    sp.GiveOrderToUnit(unit, CMD_INSERT, {0, CMD_ATTACK, CMD.OPT_INTERNAL, best}, {"alt"})
+    s.engagedTarget = best
+    s.engaged = (s.engaged or 0) + 1
+    log(1, "squad %d stops to fight %d %s (%.0f m) instead of running past", unit, best, nameOf(best), bestD / 8)
+end
+
 function gadget:GameFrame(frame)
-    for unit, s in pairs(squads) do turnTroopers(unit, s, frame) end
+    for unit, s in pairs(squads) do
+        moveMembers(unit, s, frame)
+        turnTroopers(unit, s, frame)
+    end
     if frame % AIM_EVERY == 0 then
         for unit, s in pairs(squads) do moveAim(unit, s) end
     end
@@ -709,6 +1436,7 @@ function gadget:GameFrame(frame)
     if frame % 15 ~= 0 then return end
     for unit, s in pairs(squads) do
         reconcile(unit, s)
+        if s.alive and s.alive > 0 then engage(unit, s) end
         if frame % 150 == 0 then status(unit, s) end
     end
 end
@@ -722,7 +1450,16 @@ function gadget:AllowWeaponTarget(attacker, target, number, weapon, priority)
 end
 
 -- Sandbox test hook: "regu|KILL|<unit> <slot>".
-function gadget:RecvLuaMsg(message)
+function gadget:RecvLuaMsg(message, player)
+    local id, yaw, gx, gz = message:match("^regu|FACE|(%d+) (%d+) ([%d.]+) ([%d.]+)$")
+    if id then
+        id, yaw, gx, gz = tonumber(id), tonumber(yaw), tonumber(gx), tonumber(gz)
+        local _, active, spectator, team = sp.GetPlayerInfo(player)
+        if active and not spectator and squads[id] and team == sp.GetUnitTeam(id) and gx and gz and yaw < 360 then
+            formation.face(squads[id],math.rad(yaw),gx,gz,sp.GetGameFrame())
+        end
+        return
+    end
     local unit, slot = message:match("^regu|KILL|(%d+) (%d+)$")
     if not unit or (sp.GetModOptions() or {}).sandbox ~= "1" then return end
     unit, slot = tonumber(unit), tonumber(slot) + 1

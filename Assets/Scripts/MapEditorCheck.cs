@@ -21,13 +21,15 @@ namespace Rts.Ui
     [InitializeOnLoad]
     internal sealed class MapEditorCheck : MonoBehaviour
     {
-        [Serializable] private sealed class Request { public string stage = "all"; public bool quit = true; public string map = ""; }
+        [Serializable] private sealed class Request { public string stage = "all"; public bool quit = true; public string map = ""; public string unit = ""; }
 
         private const int ShotWidth = 960, ShotHeight = 540;
         private static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Logs/RtsUiCheck"));
         private static string RequestPath => Path.Combine(Folder, "editor-check-request.json");
 
         private Request request;
+        // Squad unit for regucampur / regupalung (default the Anti-Armour Squad); e.g. "robot_skirmisher" (Sniper Team).
+        private string SquadKey => string.IsNullOrEmpty(request?.unit) ? "robot_roket" : request.unit;
         private readonly List<string> report = new();
         private readonly List<string> errors = new();
 
@@ -70,7 +72,7 @@ namespace Rts.Ui
         {
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("loading" or "mainmenu" or "hud" or "orders" or "sandbox" or "regu" or "regucampur" or "regu4" or "regubanyak" or "regumundur")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("loading" or "mainmenu" or "hud" or "orders" or "sandbox" or "regu" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regupalung")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             if (request.stage is "diag") yield return Diagnose();
             if (request.stage is "look" or "visual") yield return Looks();
@@ -96,9 +98,12 @@ namespace Rts.Ui
             if (request.stage is "sandbox" && ui != null) yield return SandboxRun(ui);
             if (request.stage is "regu" && ui != null) yield return SquadRun(ui);
             if (request.stage is "regucampur" && ui != null) yield return MixedSquadRun(ui);
+            if (request.stage is "regubelok" && ui != null) yield return TurnSquadRun(ui);
+            if (request.stage is "regupalung" && ui != null) yield return TrenchSquadRun(ui);
             if (request.stage is "regu4" && ui != null) yield return FourSquadsRun(ui);
             if (request.stage is "regubanyak" && ui != null) yield return ManySquadsRun(ui);
             if (request.stage is "regumundur" && ui != null) yield return RetreatRun(ui);
+            if (request.stage is "airegu" && ui != null) yield return AiSquadsRun(ui);
             if (request.stage is "mainmenu" && ui != null)
                 foreach (var page in new[] { "main", "settings", "credits", "skirmish" })
                 {
@@ -944,6 +949,193 @@ namespace Rts.Ui
             Note($"BACK end f={SquadLog.Frame}: {match.TestSquadInfo()}");
         }
 
+        // AI vs AI with squads (user 2026-12-13: "hasil ai vs ai kacau bgt yang regu"): 1v1 on Green Peak at 8x for
+        // four real minutes; the Recoil infolog [regu] lines are read afterwards (held rounds, wiped squads).
+        private IEnumerator AiSquadsRun(RtsInterface ui)
+        {
+            ui.TestStartSpectator("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 150 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            Note($"AI loaded={match?.Loaded} error={match?.LoadError}");
+            if (match == null || !match.Loaded) yield break;
+            yield return new WaitForSecondsRealtime(2f);
+            match.SetSpectatorSpeed(8);
+            for (int minute = 1; minute <= 4; minute++)
+            {
+                yield return new WaitForSecondsRealtime(60f);
+                Note($"AI minute {minute}: frame {SquadLog.Frame} (game {SquadLog.Frame / 30f / 60f:0.0} min), " +
+                     $"squads {match.TestIdsAnyTeam("robot_infanteri") + match.TestIdsAnyTeam("robot_roket")}, error {match.LoadError ?? "none"}");
+            }
+        }
+
+        // Squad walking round a building and turning sharply (user 2026-12-13: "kurang luwes saat regu melewati
+        // object ... saat belok udah kaya kendaraan"). The Anti-Armour Squad walks round the Command Core, turns back
+        // and passes along its side; Logs/regu.log status lines carry the gait numbers (stall, surge, jerk, inside).
+        private IEnumerator TurnSquadRun(RtsInterface ui)
+        {
+            ui.TestStartSandbox("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 150 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            Note($"TURN loaded={match?.Loaded} error={match?.LoadError}");
+            if (match == null || !match.Loaded) yield break;
+            yield return new WaitForSecondsRealtime(3f);
+            var world = match.GetComponent<GalanganPathTest>();
+            var catalog = match.SandboxCatalog().ToList();
+            int Def(string key) => catalog.FirstOrDefault(c => c.Key == key).Id;
+            int[] cores = match.TestIds("inti_komando");
+            if (cores.Length == 0) cores = match.TestIds("inti_komando_f2");
+            if (cores.Length == 0) { Note("TURN no Command Core"); yield break; }
+            Vector3 core = match.TestPosition(cores[0]);
+            Vector2 ScreenOf(Vector3 point)
+            {
+                var p = world.View.WorldToScreenPoint(point);
+                return new Vector2(p.x, p.y);
+            }
+            var centre = new Vector2(Screen.width * .5f, Screen.height * .45f);
+            Pose(world.View, world.SurfaceHeight, core, 30f, 55f, 30f);
+            yield return new WaitForSecondsRealtime(.5f);
+            match.ArmSpawn(Def("robot_roket"), 0, 1);
+            match.Click(ScreenOf(core + new Vector3(-24f, 0f, -24f)), false, false);
+            match.Click(centre, true, false);
+            yield return new WaitForSecondsRealtime(4f);
+            int[] ids = match.TestIds("robot_roket");
+            Note($"TURN spawned {ids.Length}: {match.TestSquadInfo()}");
+            if (ids.Length == 0) yield break;
+            var legs = new (string Name, Vector3 Goal)[]
+            {
+                ("round the core", core + new Vector3(22f, 0f, 22f)),
+                ("sharp turn back", core + new Vector3(24f, 0f, -26f)),
+                ("along its side", core + new Vector3(-26f, 0f, 14f)),
+            };
+            int shot = 0;
+            bool insideShot = false;
+            foreach (var leg in legs)
+            {
+                match.TestSelectIds(ids);
+                Pose(world.View, world.SurfaceHeight, core, 30f, 55f, 30f);
+                yield return new WaitForSecondsRealtime(.3f);
+                match.Click(ScreenOf(leg.Goal), true, false);
+                float start = Time.realtimeSinceStartup;
+                bool captured = false;
+                while (Time.realtimeSinceStartup - start < 25f)
+                {
+                    yield return new WaitForSecondsRealtime(.5f);
+                    Vector3 at = match.TestPosition(ids[0]);
+                    float left = Vector2.Distance(new Vector2(at.x, at.z), new Vector2(leg.Goal.x, leg.Goal.z));
+                    if (!captured && Time.realtimeSinceStartup - start > 3.5f)
+                    {
+                        captured = true;
+                        world.Suspended = true;
+                        Pose(world.View, world.SurfaceHeight, at, 14f, 55f, 30f);
+                        yield return new WaitForSecondsRealtime(.4f);
+                        yield return Capture(world.View, $"belok-{++shot}.png");
+                        world.Suspended = false;
+                    }
+                    if (match.TestSquadInside(ids[0]) && !insideShot)
+                    {
+                        insideShot = true;
+                        world.Suspended = true;
+                        Pose(world.View, world.SurfaceHeight, at, 10f, 60f, 30f);
+                        yield return new WaitForSecondsRealtime(.4f);
+                        yield return Capture(world.View, "belok-dalam.png");
+                        world.Suspended = false;
+                        Note($"TURN inside a building box: {SquadTroopers.LastInside} at {at}");
+                    }
+                    if (left < 4f && Time.realtimeSinceStartup - start > 3f) break;
+                }
+                Note($"TURN leg '{leg.Name}' {Time.realtimeSinceStartup - start:0.0} s: {match.TestSquadInfo()}");
+                yield return new WaitForSecondsRealtime(2.5f);
+            }
+            world.Suspended = true;
+            Pose(world.View, world.SurfaceHeight, match.TestPosition(ids[0]), 14f, 55f, 30f);
+            yield return new WaitForSecondsRealtime(.4f);
+            yield return Capture(world.View, "belok-tiba.png");
+        }
+
+        // Squad crossing the trench where troopers were left behind for good in the user's game (2026-12-13, squad
+        // 24153 near x -205, z 156): east across it and back. Every trooper must stay with the squad.
+        private IEnumerator TrenchSquadRun(RtsInterface ui)
+        {
+            ui.TestStartSandbox("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 150 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            Note($"TRENCH loaded={match?.Loaded} error={match?.LoadError}");
+            if (match == null || !match.Loaded) yield break;
+            yield return new WaitForSecondsRealtime(3f);
+            var world = match.GetComponent<GalanganPathTest>();
+            var catalog = match.SandboxCatalog().ToList();
+            int Def(string key) => catalog.FirstOrDefault(c => c.Key == key).Id;
+            var profile = new System.Text.StringBuilder();
+            for (float px = -260f; px <= -140f; px += 6f)
+                profile.Append($" {px:0}:{world.SurfaceHeight(new Vector3(px, 0f, 156f)):0.0}");
+            Note($"TRENCH ground height along z=156:{profile}");
+            Vector2 ScreenOf(Vector3 point)
+            {
+                var p = world.View.WorldToScreenPoint(point);
+                return new Vector2(p.x, p.y);
+            }
+            var centre = new Vector2(Screen.width * .5f, Screen.height * .45f);
+            var start = new Vector3(-252f, 0f, 153f);
+            Pose(world.View, world.SurfaceHeight, start, 30f, 55f, 30f);
+            yield return new WaitForSecondsRealtime(.5f);
+            match.ArmSpawn(Def(SquadKey), 0, 1);
+            match.Click(ScreenOf(start), false, false);
+            match.Click(centre, true, false);
+            yield return new WaitForSecondsRealtime(4f);
+            int[] ids = match.TestIds(SquadKey);
+            Note($"TRENCH spawned {ids.Length}: {match.TestSquadInfo()}");
+            if (ids.Length == 0) yield break;
+            var legs = new (string Name, Vector3 Goal)[]
+            {
+                ("east across", new Vector3(-150f, 0f, 165f)),
+                ("back west", new Vector3(-255f, 0f, 150f)),
+            };
+            int shot = 0;
+            foreach (var leg in legs)
+            {
+                match.TestSelectIds(ids);
+                Pose(world.View, world.SurfaceHeight, leg.Goal, 40f, 55f, 30f);
+                yield return new WaitForSecondsRealtime(.3f);
+                match.Click(ScreenOf(leg.Goal), true, false);
+                float begin = Time.realtimeSinceStartup;
+                while (Time.realtimeSinceStartup - begin < 50f)
+                {
+                    yield return new WaitForSecondsRealtime(1f);
+                    Vector3 at = match.TestPosition(ids[0]);
+                    if (Mathf.Abs(at.x + 205f) < 6f && shot < 2 * (legs.Length) && Time.realtimeSinceStartup - begin > 2f)
+                    {
+                        world.Suspended = true;
+                        Pose(world.View, world.SurfaceHeight, at, 12f, 50f, 30f);
+                        yield return new WaitForSecondsRealtime(.4f);
+                        yield return Capture(world.View, $"palung-{++shot}.png");
+                        world.Suspended = false;
+                    }
+                    float left = Vector2.Distance(new Vector2(at.x, at.z), new Vector2(leg.Goal.x, leg.Goal.z));
+                    if (left < 4f) break;
+                }
+                yield return new WaitForSecondsRealtime(4f);
+                Note($"TRENCH leg '{leg.Name}' {Time.realtimeSinceStartup - begin:0.0} s at {match.TestPosition(ids[0])}: {match.TestSquadInfo()}");
+            }
+        }
+
         private IEnumerator MixedSquadRun(RtsInterface ui)
         {
             ui.TestStartSandbox("puncakedit");
@@ -961,7 +1153,7 @@ namespace Rts.Ui
             var world = match.GetComponent<GalanganPathTest>();
             var catalog = match.SandboxCatalog().ToList();
             int Def(string key) => catalog.FirstOrDefault(c => c.Key == key).Id;
-            Note($"MIX in catalog: mixed {Def("uji_regu_campuran") != 0}, infantry squad {Def("robot_infanteri") != 0}");
+            Note($"MIX in catalog: mixed {Def(SquadKey) != 0}, infantry squad {Def("robot_infanteri") != 0}");
             var centre = new Vector2(Screen.width * .5f, Screen.height * .45f);
             Vector2 ScreenOf(Vector3 point)
             {
@@ -970,12 +1162,12 @@ namespace Rts.Ui
             }
             Physics.Raycast(world.View.ScreenPointToRay(centre), out var ground, 2000f);
             Vector3 origin = ground.collider != null ? ground.point : world.View.transform.position;
-            match.ArmSpawn(Def("uji_regu_campuran"), 0, 1);
+            match.ArmSpawn(Def(SquadKey), 0, 1);
             match.Click(ScreenOf(origin + new Vector3(-30f, 0f, -28f)), false, false);
             match.Click(centre, true, false);
             yield return new WaitForSecondsRealtime(4f);
-            int[] ids = match.TestIds("uji_regu_campuran");
-            Note($"MIX spawned {ids.Length}: {match.TestSquadInfo()}");
+            int[] ids = match.TestIds(SquadKey);
+            Note($"MIX spawned {ids.Length}: {match.TestSquadInfo()} recoil error: {match.LoadError ?? "none"}");
             if (ids.Length == 0) yield break;
             IEnumerator Close(string name, float scale = 9f, float yaw = 30f)
             {
@@ -998,10 +1190,10 @@ namespace Rts.Ui
             while (Time.realtimeSinceStartup - start < 20f && match.TestIdsAnyTeam("robot_infanteri_f2") > 0)
                 yield return new WaitForSecondsRealtime(.5f);
             Note($"MIX after fight: enemies {match.TestIdsAnyTeam("robot_infanteri_f2")}: {match.TestSquadInfo()}");
-            if (match.TestIds("uji_regu_campuran").Length == 0) yield break;
-            // Both rocket troopers fall.
-            match.TestKillTrooper(ids[0], 0);
-            match.TestKillTrooper(ids[0], 1);
+            if (match.TestIds(SquadKey).Length == 0) yield break;
+            // Both rear rocket troopers fall (slots 3 & 4; slots 0..2 are the front/flank rifle escorts).
+            match.TestKillTrooper(ids[0], 3);
+            match.TestKillTrooper(ids[0], 4);
             yield return new WaitForSecondsRealtime(2f);
             Note($"MIX rockets down: {match.TestSquadInfo()}");
             yield return Close("campur-gugur.png", 9f);
@@ -1011,7 +1203,7 @@ namespace Rts.Ui
             Note($"MIX command cores: {cores.Length}");
             if (cores.Length == 0) yield break;
             Vector3 core = match.TestPosition(cores[0]) + new Vector3(8f, 0f, -8f);
-            match.TestSelect("uji_regu_campuran");
+            match.TestSelect(SquadKey);
             match.Click(ScreenOf(core), true, false);
             start = Time.realtimeSinceStartup;
             string info = "";
@@ -1021,7 +1213,7 @@ namespace Rts.Ui
                 info = match.TestSquadInfo();
                 Note($"MIX healing ({Time.realtimeSinceStartup - start:0} s): {info}");
                 int open = info.IndexOf('['), close = info.IndexOf(']');
-                if (open >= 0 && close > open + 2 && info[open + 1] != '0' && info[open + 2] != '0') break;
+                if (open >= 0 && close > open + 5 && info[open + 4] != '0' && info[open + 5] != '0') break;
             }
             Note($"MIX result: {info}");
             yield return Close("campur-kembali.png", 9f);
@@ -1078,7 +1270,9 @@ namespace Rts.Ui
             }
             yield return Close("regu-diam.png");
             match.TestSelect("robot_infanteri");
-            match.Click(ScreenOf(match.TestPosition(ids[0]) + new Vector3(-22f, 0f, -6f)), true, false);
+            var marchGoal = match.TestPosition(ids[0]) + new Vector3(-22f, 0f, -6f);
+            if (!match.MoveFacing(ScreenOf(marchGoal), ScreenOf(marchGoal + Vector3.right * 4f)))
+                throw new InvalidOperationException("REGU failed to issue a facing order");
             yield return new WaitForSecondsRealtime(2.5f);
             Note($"REGU walking: {match.TestSquadInfo()}");
             yield return Close("regu-jalan.png", 11f);
@@ -1806,7 +2000,8 @@ namespace Rts.Ui
             camera.targetTexture = target;
             camera.aspect = ShotWidth / (float)ShotHeight;
             yield return null;
-            yield return new WaitForEndOfFrame();
+            // Batch mode never resumes WaitForEndOfFrame. The camera already rendered to target.
+            if (!Application.isBatchMode) yield return new WaitForEndOfFrame();
             var active = RenderTexture.active;
             RenderTexture.active = target;
             var image = new Texture2D(ShotWidth, ShotHeight, TextureFormat.RGB24, false);

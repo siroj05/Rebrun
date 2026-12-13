@@ -25,6 +25,7 @@ function gadget:Initialize()
         if action == "v2_muzzle" then
             local weapon = select(10, ...)
             fields[#fields + 1] = WeaponDefs[weapon].customParams.fx_jejak
+            fields[#fields + 1] = GG.ReguShooter ~= nil and tostring(GG.ReguShooter) or "-1"
         end
         combatEvents[#combatEvents + 1] = table.concat(fields, ",")
         if #combatEvents > 192 then table.remove(combatEvents, 1) end
