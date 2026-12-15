@@ -72,7 +72,7 @@ namespace Rts.Ui
         {
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("loading" or "mainmenu" or "hud" or "orders" or "sandbox" or "regu" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regupalung")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("loading" or "mainmenu" or "hud" or "orders" or "sandbox" or "regu" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "kamuflase")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             if (request.stage is "diag") yield return Diagnose();
             if (request.stage is "look" or "visual") yield return Looks();
@@ -80,6 +80,9 @@ namespace Rts.Ui
             if (request.stage is "all" or "editor") yield return EditorRun();
             if (request.stage is "match") yield return MatchRun();
             if (request.stage is "shots") yield return ShotsRun();
+            if (request.stage is "t2shells" && ui != null) yield return HeavyShellsRun(ui);
+            if (request.stage is "artileriroket" && ui != null) yield return RocketArtilleryRun(ui);
+            if (request.stage is "kamuflase" && ui != null) yield return CamoRun(ui);
             if (request.stage is "ledakan") yield return BlastRun();
             if (request.stage is "zoom") yield return ZoomRun();
             if (request.stage is "loading") yield return LoadingRun(ui);
@@ -96,6 +99,7 @@ namespace Rts.Ui
             if (request.stage is "hud" && ui != null) yield return HudRun(ui);
             if (request.stage is "orders" && ui != null) yield return OrdersRun(ui);
             if (request.stage is "sandbox" && ui != null) yield return SandboxRun(ui);
+            if (request.stage is "sniper" && ui != null) yield return SniperRun(ui);
             if (request.stage is "regu" && ui != null) yield return SquadRun(ui);
             if (request.stage is "regucampur" && ui != null) yield return MixedSquadRun(ui);
             if (request.stage is "regubelok" && ui != null) yield return TurnSquadRun(ui);
@@ -121,6 +125,258 @@ namespace Rts.Ui
         // ---------------------------------------------------------------- game views
 
         // Fire test (10 Light Tanks shooting): are tracers moving every rendered frame, or in steps?
+        private IEnumerator HeavyShellsRun(RtsInterface ui)
+        {
+            ui.TestStartSandbox("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 120 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            if (match == null || !match.Loaded)
+                throw new InvalidOperationException("Super-heavy tank test could not load: " + match?.LoadError);
+
+            var world = match.GetComponent<GalanganPathTest>();
+            var combat = match.GetComponent<CombatEffects>();
+            var tankAt = new Vector3(-362f, 0f, -129.5f);
+            var targetAt = tankAt + Vector3.right * 36f;
+            int Definition(string key) => match.SandboxCatalog().First(entry => entry.Key == key).Id;
+            Vector2 ScreenOf(Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                var screen = world.View.WorldToScreenPoint(point);
+                return new Vector2(screen.x, screen.y);
+            }
+            void Spawn(string key, int team, Vector3 point)
+            {
+                match.ArmSpawn(Definition(key), team, 1);
+                match.Click(ScreenOf(point), false, false);
+                match.Click(ScreenOf(point), true, false);
+            }
+
+            foreach (string faction in new[] { "f1", "f2" })
+            {
+                string key = "tank_mbt_t2_" + faction;
+                Pose(world.View, world.SurfaceHeight, (tankAt + targetAt) * .5f, 30f, 50f, 0f);
+                yield return new WaitForSecondsRealtime(.7f);
+                if (faction == "f1") Spawn("inti_komando_f2", 1, targetAt);
+                Spawn(key, 0, tankAt);
+                var timeout = Time.realtimeSinceStartup + 15f;
+                Vector3 head;
+                float width, length;
+                int shells;
+                int needed = faction == "f1" ? 4 : 1;
+                while ((shells = combat.TestEnlargedTracers(out head, out width, out length)) < needed)
+                {
+                    if (Time.realtimeSinceStartup >= timeout)
+                        throw new InvalidOperationException("Too few enlarged tracers seen from " + key);
+                    yield return null;
+                }
+
+                if (faction == "f1" && !match.GetComponentsInChildren<AudioSource>().Any())
+                    throw new InvalidOperationException("Rotary burst did not start its audio source");
+                match.SetPaused(true);
+                var shooter = match.TestPosition(match.TestIds(key).Single());
+                Pose(world.View, world.SurfaceHeight, Vector3.Lerp(shooter, head, .56f), 12f, 46f, 0f);
+                Note($"T2SHELL {faction}: {shells} tracers in flight, width={width:0.00} m length={length:0.00} m");
+                yield return Capture(world.View, $"super-heavy-rotary-{faction}.png");
+                match.SetPaused(false);
+                match.TestSelect(key);
+                match.SandboxRemoveSelected();
+                yield return new WaitForSecondsRealtime(1.5f);
+            }
+        }
+
+        // Rocket Artillery T2 F1: spawned beside an enemy Command Core 120 m to its right, the stopped hull must turn,
+        // raise the launcher and fire its 15-rocket salvo. Shots: launch, rockets in flight, impact area.
+        // Grey camo check: every F1 vehicle and robot in a row on open grass, seen from the RTS camera.
+        private IEnumerator CamoRun(RtsInterface ui)
+        {
+            ui.TestStartSandbox("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 120 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            if (match == null || !match.Loaded)
+                throw new InvalidOperationException("Camo test could not load: " + match?.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            string[] stems = { "tank-ringan", "medium-tank", "medium-tank-destroyer", "heavy-tank", "riot-tank", "artileri-ringan",
+                "medium-artileri", "pengintai", "tank-mbt-t2-f1", "artileri-roket-t2-f1", "robot-infanteri", "robot-insinyur", "robot-roket",
+                "robot-anti-swarm", "robot-skirmisher", "robot-artileri", "robot-penyerbu", "robot-raider", "robot-assault-t2-f1" };
+            var catalog = match.SandboxCatalog().ToList();
+            var keys = new List<string>();
+            foreach (string stem in stems)
+            {
+                string key = stem.Replace('-', '_');
+                var hit = catalog.FirstOrDefault(e => e.Key == key || e.Key == key + "_f1");
+                if (hit.Key != null) keys.Add(hit.Key); else Note($"CAMO no catalog key for {stem}");
+            }
+            Note($"CAMO catalog F1 keys: {string.Join(", ", keys)}");
+            var origin = new Vector3(-450f, 0f, -200f);
+            Vector2 ScreenOf(Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                var screen = world.View.WorldToScreenPoint(point);
+                return new Vector2(screen.x, screen.y);
+            }
+            Vector3 Slot(int i) => origin + new Vector3(i % 5 * 14f, 0f, -(i / 5) * 14f);
+            for (int i = 0; i < keys.Count; i++)
+            {
+                var at = Slot(i);
+                Pose(world.View, world.SurfaceHeight, at, 20f, 60f, 0f);
+                yield return new WaitForSecondsRealtime(.3f);
+                match.ArmSpawn(catalog.First(e => e.Key == keys[i]).Id, 0, 1);
+                match.Click(ScreenOf(at), false, false);
+                match.Click(ScreenOf(at), true, false);
+                yield return new WaitForSecondsRealtime(.3f);
+            }
+            yield return new WaitForSecondsRealtime(3f);
+            match.SetPaused(true);
+            Note($"CAMO spawned: {string.Join(", ", keys.Select(k => $"{k} {match.TestIds(k).Length}"))}");
+            var centre = origin + new Vector3(28f, 0f, -21f);
+            Pose(world.View, world.SurfaceHeight, centre, 34f, 55f, 0f);
+            yield return Capture(world.View, "kamuflase-semua.png");
+            Pose(world.View, world.SurfaceHeight, origin + new Vector3(28f, 0f, -4f), 18f, 50f, 20f);
+            yield return Capture(world.View, "kamuflase-kendaraan.png");
+            Pose(world.View, world.SurfaceHeight, origin + new Vector3(28f, 0f, -32f), 18f, 50f, 20f);
+            yield return Capture(world.View, "kamuflase-robot.png");
+            match.SetPaused(false);
+        }
+
+        private IEnumerator RocketArtilleryRun(RtsInterface ui)
+        {
+            ui.TestStartSandbox("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 120 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            if (match == null || !match.Loaded)
+                throw new InvalidOperationException("Rocket artillery test could not load: " + match?.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var combat = match.GetComponent<CombatEffects>();
+            const string key = "artileri_roket_t2_f1";
+            // Open grass west of the sandbox base (the base building stands on -362, -129.5).
+            var tankAt = new Vector3(-420f, 0f, -175f);
+            var targetAt = tankAt + Vector3.right * 120f;
+            int Definition(string name) => match.SandboxCatalog().First(entry => entry.Key == name).Id;
+            Vector2 ScreenOf(Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                var screen = world.View.WorldToScreenPoint(point);
+                return new Vector2(screen.x, screen.y);
+            }
+            void Spawn(string name, int team, Vector3 point)
+            {
+                match.ArmSpawn(Definition(name), team, 1);
+                match.Click(ScreenOf(point), false, false);
+                match.Click(ScreenOf(point), true, false);
+            }
+            Note($"ROCKET in catalog: {match.SandboxCatalog().Any(entry => entry.Key == key)}");
+            Pose(world.View, world.SurfaceHeight, targetAt, 40f, 60f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            Spawn("inti_komando_f2", 1, targetAt);
+            // The battery sees only 45 m: a scout 30 m short of the target spots for it.
+            Spawn("pengintai", 0, targetAt - Vector3.right * 30f);
+            Pose(world.View, world.SurfaceHeight, tankAt, 26f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            Spawn(key, 0, tankAt);
+            yield return new WaitForSecondsRealtime(1.5f);
+            if (match.TestIds(key).Length == 0) throw new InvalidOperationException("Rocket Artillery T2 F1 did not spawn");
+            var start = match.TestPosition(match.TestIds(key).Single());
+            match.SetPaused(true);
+            Pose(world.View, world.SurfaceHeight, start, 18f, 45f, 30f);
+            yield return Capture(world.View, "roket-t2-spawn.png");
+            match.SetPaused(false);
+            var heads = new List<Vector3>();
+            var timeout = Time.realtimeSinceStartup + 40f;
+            while (combat.TestTracers(heads) == 0)
+            {
+                if (Time.realtimeSinceStartup >= timeout)
+                    throw new InvalidOperationException("Rocket Artillery T2 F1 never fired");
+                yield return null;
+            }
+            Note($"ROCKET first rocket after {watch.Elapsed.TotalSeconds:0} s");
+            yield return new WaitForSecondsRealtime(.5f);
+            match.SetPaused(true);
+            var shooter = match.TestPosition(match.TestIds(key).Single());
+            // Side-on and close: the rocket trails must leave along the raised launcher.
+            Pose(world.View, world.SurfaceHeight, shooter + Vector3.right * 3f, 7f, 8f, 0f);
+            yield return Capture(world.View, "roket-t2-launch.png");
+            // Gemini's baked launch from the RTS angle, behind-left and front-right (the left side is mirrored).
+            Note($"ROCKET launch effects playing: {combat.TestLaunches()}, 3D rockets visible: {combat.TestRockets()}");
+            Pose(world.View, world.SurfaceHeight, shooter, 30f, 55f, 0f);
+            yield return Capture(world.View, "roket-t2-fx-a.png");
+            Pose(world.View, world.SurfaceHeight, shooter, 30f, 55f, 135f);
+            yield return Capture(world.View, "roket-t2-fx-b.png");
+            match.SetPaused(false);
+            yield return new WaitForSecondsRealtime(2.5f);
+            match.SetPaused(true);
+            Note($"ROCKET mid-salvo 3D rockets visible: {combat.TestRockets()}");
+            Pose(world.View, world.SurfaceHeight, shooter, 30f, 55f, 0f);
+            yield return Capture(world.View, "roket-t2-fx-c.png");
+            Pose(world.View, world.SurfaceHeight, (shooter + targetAt) * .5f, 90f, 45f, 0f);
+            yield return Capture(world.View, "roket-t2-flight.png");
+            match.SetPaused(false);
+            int most = 0;
+            timeout = Time.realtimeSinceStartup + 14f;
+            while (Time.realtimeSinceStartup < timeout)
+            {
+                most = Math.Max(most, combat.TestTracers(heads));
+                yield return null;
+            }
+            Note($"ROCKET most rockets in flight at once: {most}, scars {match.TestScarCount()}");
+            var end = match.TestPosition(match.TestIds(key).Single());
+            Note($"ROCKET battery moved {Vector3.Distance(start, end):0.0} m (start {start}, now {end}), target at {targetAt}");
+            match.SetPaused(true);
+            Pose(world.View, world.SurfaceHeight, targetAt, 30f, 60f, 0f);
+            yield return Capture(world.View, "roket-t2-impact.png");
+            match.SetPaused(false);
+            var list = new List<(string Key, int Team, Vector3 Position, bool Visible)>();
+            match.TestUnits(list);
+            Note($"ROCKET target alive: {list.Any(u => u.Key == "inti_komando_f2")}");
+            // Passive front SMGs: two enemy scouts ahead-left and ahead-right, inside 30 m (under the rocket minimum).
+            var battery = match.TestPosition(match.TestIds(key).Single());
+            Vector3 ahead = (targetAt - battery); ahead.y = 0; ahead.Normalize();
+            Vector3 side = Vector3.Cross(Vector3.up, ahead);
+            Pose(world.View, world.SurfaceHeight, battery + ahead * 12f, 40f, 60f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            Spawn("pengintai_f2", 1, battery + ahead * 18f - side * 9f);
+            Spawn("pengintai_f2", 1, battery + ahead * 22f + side * 10f);
+            var origins = new List<Vector3>();
+            int left = 0, right = 0, mostBlue = 0;
+            bool shot = false;
+            timeout = Time.realtimeSinceStartup + 15f;
+            while (Time.realtimeSinceStartup < timeout)
+            {
+                int blue = combat.TestBlueTracers(origins);
+                mostBlue = Math.Max(mostBlue, blue);
+                foreach (var o in origins)
+                    if (Vector3.Dot(o - battery, side) < 0) left++; else right++;
+                if (blue > 0 && !shot && left > 0 && right > 0)
+                {
+                    shot = true;
+                    match.SetPaused(true);
+                    Pose(world.View, world.SurfaceHeight, battery + ahead * 10f, 22f, 55f, 0f);
+                    yield return Capture(world.View, "roket-t2-smg.png");
+                    match.SetPaused(false);
+                }
+                yield return null;
+            }
+            match.TestUnits(list);
+            Note($"ROCKET SMG blue tracer samples left {left} right {right}, most at once {mostBlue}, scouts left alive {list.Count(u => u.Key == "pengintai_f2")}");
+        }
+
         private IEnumerator ShotsRun()
         {
             Faction2Match match;
@@ -194,7 +450,7 @@ namespace Rts.Ui
             yield return new WaitForSecondsRealtime(1f);
         }
 
-        // Paket-5 explosions in a row (artillery, rocket, tank, building, F1 energy) from the RTS camera.
+        // V5 terrain impacts at two scales plus the tank, building and F1 energy effects.
         private IEnumerator BlastRun()
         {
             Faction2Match match;
@@ -214,6 +470,34 @@ namespace Rts.Ui
             Vector3 right = world.View.transform.right;
             right.y = 0;
             right.Normalize();
+            // Check both animated contact points off-centre where perspective used to move them.
+            var scars = world.GetComponent<ScarMap>();
+            Pose(world.View, world.SurfaceHeight, centre, 13f, 55f, 18f);
+            yield return Capture(world.View, "v5-before.png");
+            for (int kind = 0; kind < 2; kind++)
+            {
+                Vector3 point = centre + right * ((kind - .5f) * 14f);
+                point.y = world.SurfaceHeight(point);
+                scars.Hit(point, "artileri", 1f, 7 + kind);
+                combat.TestBlast(kind, point);
+            }
+            yield return Capture(world.View, "v5-flash.png");
+            float flashCount = Shader.GetGlobalFloat("_GroundFlashCount");
+            Note($"V5 active ground lights: {flashCount}");
+            if (flashCount < 2) errors.Add("Missing ground impact flash.");
+            yield return new WaitForSecondsRealtime(.25f);
+            yield return Capture(world.View, "v5-dust.png");
+            foreach (float pitch in new[] { 30f, 55f, 68f })
+            {
+                Pose(world.View, world.SurfaceHeight, centre, 13f, pitch, 18f);
+                yield return null;
+                var (count, maxPixels) = combat.TestGroundPivots(world.View);
+                Note($"GROUND PIVOT pitch={pitch:0}° count={count} max error={maxPixels:0.000}px");
+                if (count < 2 || maxPixels > .1f)
+                    errors.Add("Terrain explosion atlas moved away from its ground contact.");
+                yield return Capture(world.View, $"ledakan-kontak-{pitch:0}.png");
+            }
+            Pose(world.View, world.SurfaceHeight, centre, 35f, 55f, 0f);
             for (int kind = 0; kind < 5; kind++)
                 combat.TestBlast(kind, centre + right * ((kind - 2) * 22f));
             var since = Stopwatch.StartNew();
@@ -222,13 +506,6 @@ namespace Rts.Ui
                 while (since.Elapsed.TotalSeconds < at) yield return null;
                 yield return Capture(world.View, $"ledakan-{at:0.00}s.png");
             }
-            // Close-up of the tank blast at its peak.
-            Pose(world.View, world.SurfaceHeight, centre, 12f, 55f, 0f);
-            for (int kind = 0; kind < 5; kind++)
-                combat.TestBlast(kind, centre + right * ((kind - 2) * 22f));
-            since.Restart();
-            while (since.Elapsed.TotalSeconds < .9f) yield return null;
-            yield return Capture(world.View, "ledakan-dekat.png");
             world.Suspended = false;
             match.gameObject.SetActive(false);
             Destroy(match.gameObject);
@@ -1134,6 +1411,51 @@ namespace Rts.Ui
                 yield return new WaitForSecondsRealtime(4f);
                 Note($"TRENCH leg '{leg.Name}' {Time.realtimeSinceStartup - begin:0.0} s at {match.TestPosition(ids[0])}: {match.TestSquadInfo()}");
             }
+        }
+
+        private IEnumerator SniperRun(RtsInterface ui)
+        {
+            const string key = "robot_skirmisher_f2";
+            ui.TestStartSandbox("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 120 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            if (match == null || !match.Loaded)
+                throw new InvalidOperationException("Sniper test failed to load: " + match?.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var start = new Vector3(-252f, 0f, 153f);
+            var goal = start + Vector3.left * 12f;
+            Vector2 ScreenOf(Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                var screen = world.View.WorldToScreenPoint(point);
+                return new Vector2(screen.x, screen.y);
+            }
+            Pose(world.View, world.SurfaceHeight, start, 24f, 55f, 30f);
+            yield return new WaitForSecondsRealtime(.5f);
+            match.ArmSpawn(match.SandboxCatalog().First(c => c.Key == key).Id, 0, 1);
+            match.Click(ScreenOf(start), false, false);
+            match.Click(ScreenOf(start), true, false);
+            yield return new WaitForSecondsRealtime(2f);
+            int id = match.TestIds(key).Single();
+            var sniper = match.GetComponentsInChildren<SoloInfantryMotion>().Single();
+            if (sniper.GetComponentInChildren<SquadTroopers>() != null)
+                throw new InvalidOperationException("Sniper spawned a squad");
+            var spawn = match.TestPosition(id);
+            match.TestSelectIds(id);
+            match.Click(ScreenOf(goal), true, false);
+            yield return new WaitForSecondsRealtime(2.5f);
+            var travelled = Vector3.Distance(spawn, match.TestPosition(id));
+            if (travelled < 2f) throw new InvalidOperationException("Sniper did not move");
+            Note($"SNIPER one unit moved {travelled:0.0} m");
+            Pose(world.View, world.SurfaceHeight, match.TestPosition(id), 6f, 48f, 35f);
+            yield return new WaitForSecondsRealtime(.5f);
+            yield return Capture(world.View, "sniper-f2.png");
         }
 
         private IEnumerator MixedSquadRun(RtsInterface ui)

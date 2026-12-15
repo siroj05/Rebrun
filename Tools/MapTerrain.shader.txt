@@ -153,6 +153,8 @@ Shader "RTS/Map Terrain"
                 return lit;
             }
 
+            #include "Assets/Resources/CombatFx/GroundFlash.hlsl"
+
             half4 TerrainPBR(InputData inputData, SurfaceData surface)
             {
                 half scarLight = ApplyScars(inputData, surface);
@@ -166,6 +168,7 @@ Shader "RTS/Map Terrain"
                 half3 color = GlobalIllumination(brdf, inputData.bakedGI, surface.occlusion, inputData.positionWS,
                                                  inputData.normalWS, inputData.viewDirectionWS);
                 color += LightingPhysicallyBased(brdf, sun, inputData.normalWS, inputData.viewDirectionWS);
+                color += GroundFlash(inputData.positionWS, inputData.normalWS, surface.albedo);
                 if (_FogOfWarOn > 0.5)
                 {
                     float2 fogUV = (inputData.positionWS.xz - _FogOfWarRect.xy) * _FogOfWarRect.zw;

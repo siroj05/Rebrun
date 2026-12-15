@@ -6,7 +6,9 @@ import shutil
 import struct
 
 import numpy as np
+from PIL import Image
 
+import kamuflase_abu_f1
 from test_recoil_paths import PROJECT, V3
 
 GAME = V3 / "game/RTSPC.sdd"
@@ -65,6 +67,10 @@ def model(source, texture_dir=GAME / "unittextures"):
             faces.tofile(out)
     for i, texture in enumerate(textures, start=1):
         shutil.copyfile(texture_dir / texture, OUTPUT / f"{source.stem}-t{i}.png")
+    # Faction 1 vehicles and robots wear the grey camo in experimental (sources stay untouched).
+    if source.stem.removesuffix("-bangkai") in kamuflase_abu_f1.STEMS:
+        t1, t2 = (np.asarray(Image.open(texture_dir / t).convert("RGBA")) for t in textures)
+        Image.fromarray(kamuflase_abu_f1.recolor(t1, t2)[0]).save(OUTPUT / f"{source.stem}-t1.png")
 
 
 def building_cycles():

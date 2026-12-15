@@ -175,14 +175,12 @@ end
 
 
 def prepare_marksman_f2(game, defs_code):
-    """Marksman Robot F2 (sniper), only in experimental. Model, textures and build picture come from
-    Tools/recoil_units/robot_skirmisher_f2 (blender-assets/fraksi-2/robot-marksman-f2). Piece names match the
-    F1 Marksman, so it uses the same unit script and a copy of its rig. Returns defs.lua with the unit added."""
-    source = PROJECT / "Tools/recoil_units/robot_skirmisher_f2"
+    """Replace the F2 marksman with one infantry sniper, keeping its production and AI key."""
+    source = PROJECT / "Tools/recoil_units/infanteri_sniper_f2"
     for folder in ("objects3d", "unittextures", "unitpics"):
         for file in (source / folder).iterdir():
             shutil.copy2(file, game / folder / file.name)
-    shutil.copy2(game / "gamedata/robot_skirmisher-rig.lua", game / "gamedata/robot_skirmisher_f2-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_sniper.lua", game / "scripts/sniper.lua")
     anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
     assert anchor in defs_code, "defs.lua changed in v3"
     return defs_code.replace(anchor, anchor + """
@@ -196,8 +194,12 @@ do
         return hasil
     end
     local def = salin(units.robot_skirmisher)
-    def.name, def.description = "Marksman Robot", "Long-range sniper. Needs a spotter beyond 48 m"
-    def.objectname, def.buildpic = "robot-skirmisher-f2.glb", "robot-skirmisher-f2.png"
+    def.name, def.description = "Sniper", "Solo marksman. Needs a spotter beyond 48 m"
+    def.objectname, def.buildpic, def.script = "infanteri-sniper-f2.glb", "infanteri-sniper-f2.png", "sniper.lua"
+    def.corpse, def.featuredefs = nil, nil
+    def.footprintx, def.footprintz = 1, 1
+    def.collisionvolumetype, def.collisionvolumescales, def.collisionvolumeoffsets = "Box", "8 16 6", "0 8 0"
+    def.customparams.solo_infantry = "infanteri-sniper-f2"
     def.health, def.speed = 140, 3.0 * 8
     def.customparams.dasar, def.customparams.fraksi = "robot_skirmisher", "2"
     def.weapons[1].name = "rts_robot_skirmisher_f2"
@@ -892,7 +894,8 @@ return {
              kanan = {fase = {"track_kanan", "track_kanan_1", "track_kanan_2", "track_kanan_3"}, pitch = 1.61107, jarak = 17.9200}},
     roda = {kiri = {{"roda_kiri_0", 3.8400}, {"roda_kiri_1", 3.5200}, {"roda_kiri_2", 3.5200}, {"roda_kiri_3", 3.5200}, {"roda_kiri_4", 3.5200}, {"roda_kiri_5", 3.5200}, {"roda_kiri_6", 3.5200}, {"roda_kiri_7", 4.8534}},
             kanan = {{"roda_0", 3.8400}, {"roda_1", 3.5200}, {"roda_2", 3.5200}, {"roda_3", 3.5200}, {"roda_4", 3.5200}, {"roda_5", 3.5200}, {"roda_6", 3.5200}, {"roda_7", 4.8534}}},
-    putar = "turret", min = -8, max = 20, max_roket = 25, hentak_laras = 0, hentak_roket = .5,
+    putar = "turret", min = -8, max = 20, max_roket = 25, hentak_laras = .8, hentak_roket = .5,
+    recoil = {piece = "laras", jarak = .88, pulih = 13},
 }
 """
 
@@ -924,7 +927,7 @@ do
         for k, v in pairs(t) do hasil[k] = salin(v) end
         return hasil
     end
-    local elmo = 8
+    local elmo, fps = 8, 30
     local def = salin(units.tank_mbt_t2_f2)
     def.name, def.description = "Siege Tank", "Tech 2 battle tank. Twin rotary cannons and roof missiles"
     def.objectname, def.buildPic = "tank-mbt-t2-f1.glb", "tank-mbt-t2-f1.png"
@@ -938,9 +941,10 @@ do
     }
     units.tank_mbt_t2_f1 = def
     local gun = salin(weapons.rts_pengintai)
-    gun.name, gun.range, gun.reloadtime = "Twin Rotary Cannons", 40 * elmo, .25
-    gun.burst, gun.burstrate = 1, .1
-    gun.damage = {default = 18}
+    -- One round per tick for a sustained rotary burst. Keep average damage near 72 per second.
+    gun.name, gun.range, gun.reloadtime = "Twin Rotary Cannons", 40 * elmo, 46 / fps
+    gun.burst, gun.burstrate, gun.sprayAngle = 25, 1 / fps, 180
+    gun.damage = {default = 4.4}
     weapons.rts_tank_mbt_t2_f1_meriam = gun
     local rudal = salin(weapons.rts_robot_roket)
     rudal.name, rudal.range, rudal.reloadtime = "Roof Missiles", 46 * elmo, 8
@@ -959,6 +963,139 @@ do
     padananF2.tank_mbt_t2_f2 = "tank_mbt_t2_f1"
 end
 """, 1)
+
+
+ROCKET_ARTILLERY_T2_RIG = """-- Rig Rocket Artillery T2 F1 (experimental). Model: blender-assets/fraksi-1/rocket-artillery-f1-t2 (user's model,
+-- game mesh by buat_mesh_game.py), numbers from paket_artileri_roket_t2_f1.py (paket/geometri.json). Tracks and wheels
+-- are driven by Unity (TRACKRIG). Script: scripts/artileri_roket_t2.lua (naik = pod angle when firing, piston = ram
+-- swing for that angle, both in degrees).
+return {
+    track = {kiri = {fase = {"track_kiri", "track_kiri_1", "track_kiri_2", "track_kiri_3"}, pitch = PITCH, jarak = JARAK},
+             kanan = {fase = {"track_kanan", "track_kanan_1", "track_kanan_2", "track_kanan_3"}, pitch = PITCH, jarak = JARAK}},
+    roda = {kiri = {RODA_KIRI},
+            kanan = {RODA_KANAN}},
+    naik = NAIK, piston = PISTON, laju_naik = 18,
+    recoil = {piece = "pod", jarak = .25, pulih = 6},
+}
+"""
+
+
+def prepare_rocket_artillery_t2(game, defs_code):
+    """Rocket Artillery T2 F1, only in experimental (user 2026-12-15: "lanjutin"; the user's model brought into the
+    triangle budget). Built in the Tech 2 Vehicle Factory F1. Fixed launcher: the hull turns to the target, the pod
+    rises and fires 15 rockets that land at random within 10 m (at 30 m) to 30 m (at 200 m) of the aim point (user: "sebaran jatuh roket secara
+    random dalam radius N, tentuin N nya"). Leaves a wreck. Returns defs.lua with the unit added."""
+    source = PROJECT / "Tools/recoil_units/artileri_roket_t2_f1"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    geo = json.loads((source / "geometri.json").read_text(encoding="utf-8"))["rig"]
+    wheels = {side: ", ".join(f'{{"{prefix}{i}", {geo["roda_elmo"][f"{prefix}{i}"]:.4f}}}'
+                              for i in range(sum(1 for k in geo["roda_elmo"] if k.startswith(prefix) and k[len(prefix):].isdigit())))
+              for side, prefix in (("kiri", "roda_kiri_"), ("kanan", "roda_"))}
+    rig = (ROCKET_ARTILLERY_T2_RIG.replace("PITCH", f'{geo["pitch_elmo"]:.5f}').replace("JARAK", f'{geo["jarak_elmo"]:.4f}')
+           .replace("RODA_KIRI", wheels["kiri"]).replace("RODA_KANAN", wheels["kanan"])
+           .replace("NAIK", f'{geo["pod_naik_deg"]:.1f}').replace("PISTON", f'{geo["piston_deg"]:.1f}'))
+    (game / "gamedata/artileri_roket_t2_f1-rig.lua").write_text(rig, encoding="utf-8")
+    shutil.copy2(PROJECT / "Tools/recoil_artileri_roket_t2.lua", game / "scripts/artileri_roket_t2.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_smg_terdekat.lua", game / "LuaRules/Gadgets/experimental_smg_terdekat.lua")
+    file = game / "gamedata/ikon_unit.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    old = '    robot_skirmisher = "robot",\n'
+    assert code.count(old) == 1, "ikon_unit.lua changed in v3"
+    file.write_text(code.replace(old, old + '    artileri_roket_t2_f1 = "artileri",\n', 1), encoding="utf-8")
+    # A weapon with customparams sudut_tetap leaves at that elevation (degrees) instead of the 25-55 deg lob, and the
+    # gadget solves the drop for it. The Rocket Artillery's rockets then leave along its raised launcher (user
+    # 2026-12-15: "elevasi peluncuran roket biar singkron sama elevasi peluncurnya").
+    file = game / "LuaRules/Gadgets/lintasan_meriam.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    for old, new in (
+        ("            sebaran[id] = {r = tonumber(def.customParams.sebaran), range = def.range}\n        end\n",
+         "            sebaran[id] = {r = tonumber(def.customParams.sebaran), range = def.range}\n        end\n"
+         "        if def.customParams.sudut_tetap then sudutTetap[id] = math.rad(tonumber(def.customParams.sudut_tetap)) end\n"
+         "        if def.customParams.sebaran_min then\n"
+         "            sebaran[id].min = tonumber(def.customParams.sebaran_min)\n"
+         "            sebaran[id].dekat = tonumber(def.customParams.jarak_min) or 0\n"
+         "        end\n"),
+        ("local arcs, exact, sebaran = {}, {}, {}\n", "local arcs, exact, sebaran, sudutTetap = {}, {}, {}, {}\n"),
+        ("        local pitch = lontar.sudut(math.sqrt((tx-bx)^2 + (tz-bz)^2))\n",
+         "        local pitch = sudutTetap[weapon] or lontar.sudut(math.sqrt((tx-bx)^2 + (tz-bz)^2))\n"),
+        # sebaran_min: the radius grows linearly from sebaran_min at jarak_min to sebaran at full range (user
+        # 2026-12-15: "sebaran naikin jadi 30m, makin deket makin merapat sebaran sampai 10m").
+        ("            local r = s.r * math.min(1, d / s.range) * math.sqrt(math.random())\n",
+         "            local r = s.r * math.min(1, d / s.range)\n"
+         "            if s.min then\n"
+         "                local t = math.max(0, math.min(1, (d - s.dekat) / math.max(1, s.range - s.dekat)))\n"
+         "                r = s.min + (s.r - s.min) * t\n"
+         "            end\n"
+         "            r = r * math.sqrt(math.random())\n"),
+    ):
+        assert code.count(old) == 1, "lintasan_meriam.lua changed in v3"
+        code = code.replace(old, new, 1)
+    file.write_text(code, encoding="utf-8")
+    tail = "-- Ruang pemisah antarkendaraan"
+    assert defs_code.count(tail) == 1, "defs.lua changed in v3"
+    block = """-- Experimental: Rocket Artillery T2 F1 (user 2026-12-15). Stats are Claude's proposal (direction accepted by the user:
+-- "cocok, lanjutin"): out-ranges the Medium Artillery (160 m), 15 rockets every 20 s that land at random within 30 m
+-- of the aim point at full range, closing to 10 m at the 30 m minimum range, weak up close and blind
+-- (45 m sight, needs spotters). Tech 2 Vehicle Factory F1.
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local elmo, fps = 8, 30
+    local def = salin(units.medium_artileri)
+    def.name, def.description = "Rocket Artillery", "Tech 2 rocket battery. 15-rocket salvo, 10-30 m spread (tighter up close). Minimum range: 30 m. Two front SMGs fire on their own at the nearest enemy"
+    def.objectname, def.buildpic, def.script = "artileri-roket-t2-f1.glb", "artileri-roket-t2-f1.png", "artileri_roket_t2.lua"
+    def.health, def.metalcost, def.energycost, def.buildtime = 1400, 650, 2600, 45 * fps
+    def.speed, def.turnrate = 2.2 * elmo, 40 * 65536 / (360 * fps)
+    def.sightdistance = 45 * elmo
+    def.footprintx, def.footprintz, def.movementclass = 4, 4, "artileri_roket_t2_f1"
+    def.collisionvolumetype, def.collisionvolumescales, def.collisionvolumeoffsets = "Box", "42 28 72", "0 14 0"
+    def.customparams = {duduki = "1", lontar = "1", tier = "2"}
+    -- Weapons 2-3: the two front submachine guns, passive and independent (user 2026-12-15: "senjata utamanya roket,
+    -- pasifnya 2x smg"). Each covers a 70 deg cone ahead (+-35 deg, about the traverse of the user's "Tengok" mounts)
+    -- and shoots the enemy nearest its own muzzle (customparams target_terdekat, Tools/recoil_smg_terdekat.lua).
+    local gun = {name = "rts_artileri_roket_t2_f1_smg", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 70}
+    def.weapons = {{name = "rts_artileri_roket_t2_f1", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
+        gun, salin(gun)}
+    units.artileri_roket_t2_f1 = def
+    -- Same numbers as the F2 squad Submachine Gun (5 damage every 0.2 s) with 30 m reach, the rockets' minimum range.
+    local smg = salin(weapons.rts_robot_infanteri)
+    smg.name, smg.range, smg.reloadtime, smg.burst, smg.burstrate = "Submachine Gun", 30 * elmo, .2, 1, .1
+    smg.tracks = false
+    smg.damage = {default = 5}
+    smg.customparams = smg.customparams or {}
+    smg.customparams.fx_jejak = "kecil"         -- v3 effects: small-gun muzzle and hits
+    smg.customparams.fx_unity = "smg_biru"      -- Unity: white-blue tracer (user: "warna tracer putih kebiruan")
+    smg.customparams.target_terdekat = "1"
+    weapons.rts_artileri_roket_t2_f1_smg = smg
+    local w = salin(weapons.rts_robot_artileri_f2)
+    w.name, w.range, w.reloadtime, w.burst, w.burstrate = "Rocket Barrage", 200 * elmo, 20, 15, .2
+    w.damage = {default = 60, berat = 50, bangunan = 70}
+    -- 14 m across (7 m radius, 35% at the edge): bigger than the Medium Artillery's 8 m so a salvo spread over
+    -- up to 30 m still blankets the area (user 2026-12-15: "damage areanya harusnya lebih besar").
+    w.areaofeffect, w.edgeeffectiveness = 14 * elmo, .35
+    w.craterareaofeffect, w.cratermult = 48, 3
+    w.customparams.skala_benturan = "1"
+    w.customparams.volume_tembak, w.customparams.volume_bentur = 6, 5
+    w.customparams.jarak_min = tostring(30 * elmo)
+    w.customparams.sebaran = tostring(30 * elmo)       -- at 200 m
+    w.customparams.sebaran_min = tostring(10 * elmo)   -- at the 30 m minimum range, linear between
+    w.customparams.sudut_tetap = "%.1f"
+    w.customparams.fx_jejak = "roket_t2"   -- Unity: Gemini launch flipbooks + FX5-style trail
+    weapons.rts_artileri_roket_t2_f1 = w
+    movement[#movement + 1] = {name = "artileri_roket_t2_f1", footprintx = 4, footprintz = 4, speedmodclass = 0,
+        maxslope = 28, maxwaterdepth = 0}
+    table.insert(units.pabrik_t2_kendaraan.buildOptions, "artileri_roket_t2_f1")
+    table.insert(fraksi.armor.berat, "artileri_roket_t2_f1")
+end
+
+""".replace('sudut_tetap = "%.1f"', f'sudut_tetap = "{geo["pod_naik_deg"]:.1f}"')
+    return defs_code.replace(tail, block + tail, 1)
 
 
 def prepare_assault_t2_f1(game, defs_code):
@@ -1613,6 +1750,7 @@ end
     defs_code = prepare_assault_t2_f2(game, defs_code)
     defs_code = prepare_assault_robot(game, defs_code)
     defs_code = prepare_t2_factory(game, defs_code)
+    defs_code = prepare_rocket_artillery_t2(game, defs_code)
     defs.write_text("local source = (function()\n" + defs_code + """
 end)()
 -- Artillery damage (user 2026-12-10: "setuju ubah stats nya", Claude's proposal from the BAR comparison). BAR T1

@@ -26,7 +26,8 @@ namespace Rts.Ui
             "robot_raider_f2",
             "robot_insinyur", "pengintai", "tank_ringan", "medium_tank", "heavy_tank",
             "medium_tank_destroyer", "riot_tank", "artileri_ringan", "medium_artileri",
-            "robot_infanteri", "robot_roket", "robot_anti_swarm", "robot_skirmisher", "robot_artileri", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "tank_mbt_t2_f2", "tank_mbt_t2_f1"
+            "robot_infanteri", "robot_roket", "robot_anti_swarm", "robot_skirmisher", "robot_artileri", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "tank_mbt_t2_f2", "tank_mbt_t2_f1",
+            "artileri_roket_t2_f1"
         };
 
         // Archived pre-configuration Light Tank captures are still replayable in the Editor.
@@ -54,6 +55,7 @@ namespace Rts.Ui
             internal int Squad;
             internal int[] SquadKinds = Array.Empty<int>();
             internal string[] SquadModels = Array.Empty<string>();
+            internal string InfantryModel = "";
             internal int[] Options;
             internal TrackedVehicleMotion.Rig Rig;
             internal WalkerMotion.Rig Gait;
@@ -62,6 +64,9 @@ namespace Rts.Ui
         {
             internal int Id, Team, Seen;
             internal int LaunchSnapshot = -1;
+            internal int LastRotaryFrame = -1000;
+            internal int LastSalvoFrame = -1000;    // Rocket Artillery T2: last rocket of the current salvo
+            internal AudioSource RotaryAudio;
             internal Definition Definition;
             internal Transform Model;
             internal BoxCollider Hit;
@@ -79,6 +84,7 @@ namespace Rts.Ui
             internal WalkerMotion WalkerMotion;
             internal RobotGait RobotGait;
             internal SquadTroopers Squad;
+            internal SoloInfantryMotion Infantry;
             internal string Roster;   // REGU digits from Tools/recoil_regu.lua, one per trooper
             internal string Facing;   // REGUYAW: trooper yaws in 3-degree steps
             internal BuildingCycle BuildingCycle;
@@ -135,6 +141,7 @@ namespace Rts.Ui
         private int cursorShown = -1;
         private CombatEffects combat;
         private bool nativeEffects;
+        private AudioClip rotaryBurstClip;
         private int frame, builder, building;
         // Complete snapshots received; the loading screen waits for the first ones with units.
         private int snapshots;
@@ -293,6 +300,12 @@ namespace Rts.Ui
         {
             terrain.Suspended = paused;
             combat.Pause(paused);
+            foreach (var unit in units.Values)
+            {
+                if (unit.RotaryAudio == null) continue;
+                if (paused) unit.RotaryAudio.Pause();
+                else unit.RotaryAudio.UnPause();
+            }
             live.Send(paused ? "PAUSE" : "RESUME");
         }
 
@@ -1280,6 +1293,7 @@ namespace Rts.Ui
                 unit.TrackedMotion?.Present(deltaTime, launching ? frame : renderFrame);
                 unit.WalkerMotion?.Present(deltaTime);
                 unit.RobotGait?.Present(deltaTime);
+                unit.Infantry?.Present(deltaTime, (unit.Position - unit.PreviousPosition).sqrMagnitude > .00005f, unit.Build >= 1f);
                 unit.BuildingCycle?.Present(renderFrame);
             }
         }
@@ -1342,8 +1356,11 @@ namespace Rts.Ui
                         Icon = icons.TypeIndex(p.Length > 12 ? p[12] : ""),
                         Squad = p.Length > 13 ? int.Parse(p[13]) : 0,
                         SquadKinds = p.Length > 14 && p[14].Length > 0 ? Array.ConvertAll(p[14].Split(','), int.Parse) : Array.Empty<int>(),
+                        InfantryModel = p.Length > 16 ? p[16].Replace('-', '_') : "",
                         SquadModels = p.Length > 15 && p[15].Length > 0 ? p[15].Split(',') : Array.Empty<string>(),
                     };
+                    if (definitions[id].InfantryModel.Length > 0)
+                        trooperModels.Add(definitions[id].InfantryModel);
                     // Infantry squads (customParams.regu): one Recoil unit, that many troopers drawn by SquadTroopers.
                     if (definitions[id].Squad > 0)
                     {
@@ -1431,7 +1448,8 @@ namespace Rts.Ui
                     break;
                 case "PIECE":
                     if (units.TryGetValue(int.Parse(p[1]), out var owner) && owner.Parts.TryGetValue(p[2], out var part)
-                        && (owner.RobotGait == null || !owner.RobotGait.Owns(part)))
+                        && (owner.RobotGait == null || !owner.RobotGait.Owns(part))
+                        && (owner.Infantry == null || p[2] == "akar"))
                     {
                         float xBasis = ModelXBasis(owner.Definition.Key);
                         Vector3 forward = new(xBasis * F(p[6]), F(p[7]), F(p[8]));
@@ -1462,7 +1480,7 @@ namespace Rts.Ui
                     if (p.Length > 7 && squadRounds.Count > 0 && squadRounds.Remove(int.Parse(p[7]), out var round) && round.squad != null)
                         round.squad.TracerSeen(round.trooper);
                     combat.Projectile(World(p, 1), Vector(p, 4), p.Length > 7 ? int.Parse(p[7]) : -1,
-                        p.Length > 8 ? p[8] : "");
+                        p.Length > 8 ? p[8] : "", p.Length > 9 ? F(p[9]) : 1f);
                     break;
                 case "HIT":
                     var impact = World(p, 1);
@@ -1486,7 +1504,14 @@ namespace Rts.Ui
                     bool changed = false;
                     foreach (int unitId in units.Where(entry => entry.Value.Seen != frame).Select(entry => entry.Key).ToArray())
                     {
-                        Destroy(units[unitId].Model.gameObject);
+                        var removed = units[unitId];
+                        if (removed.Infantry != null && removed.Infantry.Dying && removed.Visible)
+                        {
+                            removed.Hit.enabled = false;
+                            removed.Ring.gameObject.SetActive(false);
+                            removed.Infantry.PlayDeath();
+                        }
+                        else Destroy(removed.Model.gameObject);
                         if (units[unitId].Blip != null) Destroy(units[unitId].Blip);
                         units.Remove(unitId);
                         changed |= selection.Remove(unitId);
@@ -1581,6 +1606,34 @@ namespace Rts.Ui
         private static Vector3 Vector(string[] values, int index) =>
             new(F(values[index]), F(values[index + 1]), F(values[index + 2]));
 
+        private void PlayRotaryBurst(Unit shooter, int shotFrame, Vector3 point)
+        {
+            bool newBurst = shotFrame - shooter.LastRotaryFrame > 5;
+            shooter.LastRotaryFrame = shotFrame;
+            if (!newBurst || !shooter.Visible) return;
+
+            var view = terrain.View.WorldToViewportPoint(point);
+            if (view.z <= 0f) return;
+            float offscreen = Vector2.Distance(new Vector2(view.x, view.y),
+                new Vector2(Mathf.Clamp01(view.x), Mathf.Clamp01(view.y)));
+            if (offscreen > .6f) return;
+            if (rotaryBurstClip == null)
+            {
+                rotaryBurstClip = RotaryBurstAudio.CreateClip();
+                assets.Add(rotaryBurstClip);
+                if (FindAnyObjectByType<AudioListener>() == null)
+                    terrain.View.gameObject.AddComponent<AudioListener>();
+            }
+            if (shooter.RotaryAudio == null)
+            {
+                shooter.RotaryAudio = shooter.Model.gameObject.AddComponent<AudioSource>();
+                shooter.RotaryAudio.playOnAwake = false;
+            }
+            shooter.RotaryAudio.volume = .65f * (1f - offscreen / .6f);
+            shooter.RotaryAudio.panStereo = Mathf.Clamp((view.x - .5f) * 1.4f, -.8f, .8f);
+            shooter.RotaryAudio.PlayOneShot(rotaryBurstClip);
+        }
+
         private void ReceiveCombatEffect(string[] p)
         {
             int seed = int.Parse(p[1]);
@@ -1601,7 +1654,18 @@ namespace Rts.Ui
                         squadRounds[int.Parse(p[13])] = (shooter.Squad, trooperIndex);
                     }
                     if (!squadShot) muzzle = source;
-                    combat.Muzzle(int.Parse(p[13]), muzzle, Vector(p, 6), F(p[9]), p[14], seed, squadShot ? .12f : 1f);
+                    shooter?.Infantry?.Fire();
+                    bool rotary = p.Length > 16 && p[16] == "rotary";
+                    if (rotary && shooter != null) PlayRotaryBurst(shooter, int.Parse(p[11]), muzzle);
+                    if (p[14] == "roket_t2" && shooter != null)
+                    {
+                        // One baked launch per salvo (15 rockets, 0.2 s apart); a new salvo comes 20 s later.
+                        int salvoFrame = int.Parse(p[11]);
+                        if (salvoFrame - shooter.LastSalvoFrame > 45 && shooter.Visible) combat.RocketLaunch(shooter.Model);
+                        shooter.LastSalvoFrame = salvoFrame;
+                    }
+                    combat.Muzzle(int.Parse(p[13]), muzzle, Vector(p, 6), F(p[9]), p[14], seed,
+                        squadShot ? .12f : rotary ? .25f : 1f);
                     if (squadShot)
                     {
                         // Recoil starts the shot at the trooper's hit box (a few tenths of a metre from the barrel).
@@ -1614,15 +1678,24 @@ namespace Rts.Ui
                     }
                     break;
                 case "rts_benturan":
-                    combat.FinishProjectile(int.Parse(p[7]), World(p, 4));
-                    combat.Impact(p[3], World(p, 4), new Vector3(F(p[10]), 0, F(p[11])), F(p[9]), seed);
+                    Vector3 surfaceHit = World(p, 4);
+                    float surfaceScale = F(p[9]);
+                    combat.FinishProjectile(int.Parse(p[7]), surfaceHit);
+                    if (p[3] == "baja" || p.Length <= 12 || p[12] != "true" ||
+                        !combat.GroundImpact(surfaceHit, p[3] == "artileri" ? 1.1f : .85f * surfaceScale))
+                        combat.Impact(p[3], surfaceHit, new Vector3(F(p[10]), 0, F(p[11])), surfaceScale, seed);
                     // Shells that miss and hit the ground leave a permanent scar; "baja" is a hit on armour.
                     if (p[3] != "baja") scars.Hit(World(p, 4), p[3], F(p[9]), seed);
                     break;
                 case "v2_impact":
-                    combat.FinishProjectile(int.Parse(p[6]), World(p, 3));
-                    if (!combat.RocketImpact(int.Parse(p[6]), World(p, 3), seed))
-                        combat.FallbackImpact(World(p, 3), p[7] == "true", p[8] == "true", seed);
+                    int projectile = int.Parse(p[6]);
+                    Vector3 hit = World(p, 3);
+                    bool small = p[7] == "true", ground = p[8] == "true";
+                    combat.FinishProjectile(projectile, hit);
+                    if ((!ground || p.Length <= 10 || p[10] != "true" ||
+                        !combat.GroundImpact(hit, combat.GroundImpactScale(projectile, small))) &&
+                        !combat.RocketImpact(projectile, hit, seed))
+                        combat.FallbackImpact(hit, small, ground, seed);
                     if (p[8] == "true") scars.Hit(World(p, 3), p[7] == "true" ? "small" : "", 1f, seed);
                     break;
                 case "v2_hit_unit":
@@ -1635,6 +1708,7 @@ namespace Rts.Ui
                     bool known = int.TryParse(p[7], out int deadId) & units.TryGetValue(deadId, out var dying);
                     // A squad has no vehicle blast: its last troopers just fall (SquadTroopers).
                     if (known && dying.Squad != null) { dying.Squad.Health(0f, 1f); break; }
+                    if (known && dying.Infantry != null) { dying.Infantry.Dying = true; break; }
                     bool energy = known && dying.Definition != null && dying.Definition.Key.EndsWith("_t2_f1");
                     combat.Death(World(p, 3), building ? .55f * F(p[10]) : 3.8f * F(p[6]), building, seed, energy);
                     break;
@@ -1727,6 +1801,11 @@ namespace Rts.Ui
                         foreach (var renderer in renderers) renderer.enabled = true;
                     }
                 }
+                else if (def.InfantryModel.Length > 0)
+                {
+                    unit.Infantry = model.AddComponent<SoloInfantryMotion>();
+                    unit.Infantry.Configure(parts, def.InfantryModel, def.Speed / 8f);
+                }
                 // Every legged robot (no tracks or tires) walks with the shared procedural gait.
                 else if (MobileUnits.Contains(def.Key) && (def.Rig == null || def.Rig.Tracks.Count + def.Rig.Tires.Count == 0))
                 {
@@ -1746,12 +1825,12 @@ namespace Rts.Ui
                 // A squad replacing a robot (Rocket Robot -> Anti-Armour Squad, 2026-12-13) keeps that robot's rig and walk
                 // data in Recoil; its troopers move by SquadTroopers, so the robot rigs never apply (the binding lookup by
                 // unit key threw and dropped the Recoil session).
-                if (def.Rig != null && unit.RobotGait == null && !squad)
+                if (def.Rig != null && unit.RobotGait == null && !squad && unit.Infantry == null)
                 {
                     unit.TrackedMotion = model.AddComponent<TrackedVehicleMotion>();
                     unit.TrackedMotion.Configure(def.Rig, parts, modelBindings[def.Key], unityMotion);
                 }
-                if (def.Gait != null && unit.RobotGait == null && !squad)
+                if (def.Gait != null && unit.RobotGait == null && !squad && unit.Infantry == null)
                 {
                     unit.WalkerMotion = model.AddComponent<WalkerMotion>();
                     unit.WalkerMotion.Configure(def.Gait, modelBindings[def.Key], parts, unityMotion);
@@ -1774,7 +1853,13 @@ namespace Rts.Ui
             unit.Seen = frame;
             unit.Position = position;
             unit.Rotation = rotation;
-            unit.Hp = F(p[8]);
+            float hp = F(p[8]);
+            if (unit.Infantry != null)
+            {
+                unit.Infantry.Aiming = p.Length > 13 && p[13] == "1";
+                if (unit.Build >= 1f && hp < unit.Hp) unit.Infantry.Hit();
+            }
+            unit.Hp = hp;
             unit.MaxHp = F(p[9]);
             unit.Build = F(p[10]);
             if (unit.Squad != null)
@@ -1821,7 +1906,8 @@ namespace Rts.Ui
 
         // A squad's own Unity model is its first trooper type (Recoil's unit is only an aiming dummy).
         private static string ModelKey(Definition def) =>
-            def.Squad > 0 && def.SquadModels.Length > 0 ? def.SquadModels[0].Replace('-', '_') : def.Key;
+            def.Squad > 0 && def.SquadModels.Length > 0 ? def.SquadModels[0].Replace('-', '_') :
+            def.InfantryModel.Length > 0 ? def.InfantryModel : def.Key;
 
         private GameObject LoadModel(string key)
         {

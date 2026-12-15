@@ -25,7 +25,7 @@ namespace Rts.Ui
         }
         [Serializable] private sealed class ClipFile { public ClipData[] clips; }
 
-        private sealed class Clip
+        internal sealed class Clip
         {
             internal string Name;
             internal int Frames;
@@ -36,7 +36,7 @@ namespace Rts.Ui
             internal float Length => (Frames - 1) / Fps;
         }
 
-        private sealed class ClipSet
+        internal sealed class ClipSet
         {
             internal string[] Pieces;
             internal readonly Dictionary<string, Clip> Clips = new();
@@ -363,7 +363,7 @@ namespace Rts.Ui
             for (int i = 0; i < slots.Length; i++) yield return $"{i}:{keys[i]}({slots[i].x:0.0},{slots[i].z:0.0})";
         }
 
-        private static ClipSet Load(string key)
+        internal static ClipSet Load(string key)
         {
             if (Cache.TryGetValue(key, out var cached)) return cached;
             var source = Resources.Load<TextAsset>(Path(key));

@@ -149,7 +149,7 @@ local function catalog()
         local cp = def.customParams or {}
         send(table.concat({"DEF", id, def.name, title, def.speed, def.metalCost, def.energyCost,
             table.concat(options, ","), range, minimum, def.sightDistance or 0, def.radarDistance or 0,
-            def.iconType or "default", tonumber(cp.regu) or 0, cp.regu_jenis or "", cp.regu_model or ""}, "|"))
+            def.iconType or "default", tonumber(cp.regu) or 0, cp.regu_jenis or "", cp.regu_model or "", cp.solo_infantry or ""}, "|"))
         driveRig(id, def)
         send(hudData.Card(def))
         for _, option in ipairs(options) do add(option) end
@@ -507,9 +507,10 @@ local function snapshot(frame)
         local id, x, y, z = sp.GetUnitDefID(unit), sp.GetUnitPosition(unit)
         local hp, maxHp, _, _, build = sp.GetUnitHealth(unit)
         if sight and id and x and hp and hp > 0 and z <= config.playableZ and not sp.GetUnitIsDead(unit) then
-            send(string.format("UNIT|%d|%d|%d|%.3f|%.3f|%.3f|%d|%.1f|%.1f|%.3f|%d|%s",
+            send(string.format("UNIT|%d|%d|%d|%.3f|%.3f|%.3f|%d|%.1f|%.1f|%.3f|%d|%s|%d",
                 unit, id, sp.GetUnitTeam(unit), x, y, z, sp.GetUnitHeading(unit) or 0, math.min(hp,maxHp), maxHp, build or 1,
-                sight, sight == 1 and squadOffsets(unit, id, x, z) or ""))
+                sight, sight == 1 and squadOffsets(unit, id, x, z) or "",
+                sight == 1 and UnitDefs[id].customParams.solo_infantry and (sp.GetUnitRulesParam(unit, "sniper_aim") or 0) or 0))
             if sight == 1 then
                 pieces(unit, id, seen)
                 -- Squad troopers' health, one digit each (Tools/recoil_regu.lua): REGU|unit|digits.

@@ -74,8 +74,9 @@ Shader "RTS/Combat Effects"
             {
                 float2 cell = float2(fmod(tile, _Grid.x), _Grid.y - 1 - floor(tile / _Grid.x));
                 float2 inset = _MainTex_TexelSize.xy * .5;
-                half4 rgba = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex,
-                    cell / _Grid.xy + inset + uv * (1 / _Grid.xy - 2 * inset));
+                float2 local = _Grid.y == 8 ? clamp(uv / _Grid.xy, inset, 1 / _Grid.xy - inset)
+                                           : inset + uv * (1 / _Grid.xy - 2 * inset);
+                half4 rgba = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, cell / _Grid.xy + local);
                 return half4(rgba.rgb * rgba.a, rgba.a);
             }
             half4 Frag(Varyings i) : SV_Target
@@ -96,8 +97,10 @@ Shader "RTS/Combat Effects"
                 if (_Mode > 2.5)
                 {
                     float tile = floor(_Tile);
-                    return lerp(Atlas(tile, i.uv), Atlas(min(tile + 1, _Grid.x * _Grid.y - 1), i.uv), frac(_Tile))
+                    half4 sampled = lerp(Atlas(tile, i.uv), Atlas(min(tile + 1, _Grid.x * _Grid.y - 1), i.uv), frac(_Tile))
                         * i.color.a;
+                    sampled.rgb *= _Glow;
+                    return sampled;
                 }
                 half alpha = i.color.a;
                 half3 rgb = i.color.rgb;

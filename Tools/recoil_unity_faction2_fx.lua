@@ -9,7 +9,47 @@ local previous = false
 local animatedVehicles = {}
 local fireEvents, pendingFire, fireSerial = {}, {}, 0
 local fxSerial, combatEvents, combatDirty = 0, {}, false
+-- Enlarge the main gun tracers of both Tech 2 super-heavy tanks.
+local largeShellWeapons = {
+    "rts_tank_mbt_t2_f1_meriam",
+    "rts_tank_mbt_t2_f2_meriam",
+}
+local projectileProfiles = {}
+local rotaryWeapon, rotaryTank
 local forwarded = {v2_muzzle = true, v2_death = true, v2_impact = true, v2_hit_unit = true, rts_benturan = true}
+
+-- Explosion supplies a position, but no ID for the struck object. Ground-height hits
+-- inside a possible collision volume keep the old effect (e.g. a hit on a building's base).
+local function overlapsCollider(ids, position, volume, radius, owner, x, y, z)
+    for _, id in ipairs(ids) do
+        if id ~= owner then
+            local bx, by, bz, mx, my, mz = position(id, true)
+            mx, my, mz = mx or bx, my or by, mz or bz
+            local sx, sy, sz, ox, oy, oz = volume(id)
+            if mx and sx then
+                local horizontal = math.max(radius(id) or 0, .5 * math.sqrt(sx*sx + sz*sz))
+                    + math.sqrt(ox*ox + oz*oz) + 1
+                local dx, dz = x - mx, z - mz
+                if dx*dx + dz*dz <= horizontal*horizontal and math.abs(y - my - oy) <= sy*.5 + 2 then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local impactX, impactY, impactZ, impactOwner
+local function isTerrainContact(x, y, z)
+    if x == nil then return false end
+    local ground = sp.GetGroundHeight(x, z)
+    if ground < 0 or math.abs(y - ground) > 1.5 then return false end
+    local units = sp.GetUnitsInCylinder(x, z, 128)
+    if overlapsCollider(units, sp.GetUnitPosition, sp.GetUnitCollisionVolumeData, sp.GetUnitRadius,
+        impactOwner, x, y, z) then return false end
+    return not overlapsCollider(sp.GetFeaturesInCylinder(x, z, 128), sp.GetFeaturePosition,
+        sp.GetFeatureCollisionVolumeData, sp.GetFeatureRadius, nil, x, y, z)
+end
 
 function gadget:Initialize()
     GG.ExperimentalCombatEvent = function(action, ...)
@@ -24,8 +64,15 @@ function gadget:Initialize()
         end
         if action == "v2_muzzle" then
             local weapon = select(10, ...)
-            fields[#fields + 1] = WeaponDefs[weapon].customParams.fx_jejak
+            -- fx_unity: a Unity-only look on top of fx_jejak (the v3 effects keep reading fx_jejak).
+            fields[#fields + 1] = WeaponDefs[weapon].customParams.fx_unity or WeaponDefs[weapon].customParams.fx_jejak
             fields[#fields + 1] = GG.ReguShooter ~= nil and tostring(GG.ReguShooter) or "-1"
+            if rotaryWeapon and weapon == rotaryWeapon.id then fields[#fields + 1] = "rotary" end
+        elseif action == "rts_benturan" and (...) ~= "baja" then
+            -- The original ground event snaps y to terrain, so use the original explosion coordinates.
+            fields[#fields + 1] = tostring(isTerrainContact(impactX, impactY, impactZ))
+        elseif action == "v2_impact" and select(6, ...) then
+            fields[#fields + 1] = tostring(isTerrainContact(...))
         end
         combatEvents[#combatEvents + 1] = table.concat(fields, ",")
         if #combatEvents > 192 then table.remove(combatEvents, 1) end
@@ -37,7 +84,17 @@ function gadget:Initialize()
             if UnitDefNames[key] then animatedVehicles[UnitDefNames[key].id] = true end
         end
     end
-    for id in pairs(WeaponDefs) do
+    rotaryWeapon = WeaponDefNames.rts_tank_mbt_t2_f1_meriam
+    rotaryTank = UnitDefNames.tank_mbt_t2_f1
+    local enlarged = {}
+    for _, name in ipairs(largeShellWeapons) do
+        local weapon = WeaponDefNames[name]
+        if weapon then enlarged[weapon.id] = true end
+    end
+    for id, def in pairs(WeaponDefs) do
+        local style = def.customParams.fx_unity or def.customParams.fx_jejak or "meriam"
+        local scale = enlarged[id] and 2 or 1
+        projectileProfiles[id] = string.format("%s,%.2f", style, scale)
         Script.SetWatchProjectile(id, true)
         Script.SetWatchExplosion(id, true)
     end
@@ -48,8 +105,14 @@ function gadget:Shutdown()
 end
 
 function gadget:ProjectileCreated(id, owner, weapon)
-    if weapon and weapon > 0 then live[id] = WeaponDefs[weapon].customParams.fx_jejak or "meriam" end
-    if not owner or not animatedVehicles[sp.GetUnitDefID(owner)] then return end
+    if weapon then live[id] = projectileProfiles[weapon] end
+    if not owner then return end
+    local ownerDef = sp.GetUnitDefID(owner)
+    if rotaryTank and ownerDef == rotaryTank.id then
+        if not rotaryWeapon or weapon ~= rotaryWeapon.id then return end
+    elseif not animatedVehicles[ownerDef] then
+        return
+    end
     local pieces = sp.GetUnitPieceMap(owner)
     local muzzle = pieces and pieces.moncong
     if not muzzle then return end
@@ -78,7 +141,8 @@ function gadget:ProjectileDestroyed(id)
     live[id] = nil
 end
 
-function gadget:Explosion(_, x, y, z)
+function gadget:Explosion(_, x, y, z, owner)
+    impactX, impactY, impactZ, impactOwner = x, y, z, owner
     impacts[#impacts+1] = string.format("%.2f,%.2f,%.2f", x, y, z)
     return false
 end
@@ -103,11 +167,11 @@ function gadget:GameFrame(frame)
     -- third frame (10 Hz) shells visibly jumped on a 60+ fps screen.
     if next(live) or previous then
         local samples = {}
-        for id, style in pairs(live) do
+        for id, profile in pairs(live) do
             local x, y, z = sp.GetProjectilePosition(id)
             local vx, vy, vz = sp.GetProjectileVelocity(id)
             if x and vx then
-                samples[#samples+1] = string.format("%.2f,%.2f,%.2f,%.3f,%.3f,%.3f,%d,%s", x,y,z,vx,vy,vz,id,style)
+                samples[#samples+1] = string.format("%.2f,%.2f,%.2f,%.3f,%.3f,%.3f,%d,%s", x,y,z,vx,vy,vz,id,profile)
             end
         end
         sp.SetGameRulesParam("experimental_shots", table.concat(samples,";"))
