@@ -593,8 +593,23 @@ namespace Rts.Ui
             return gameRate;
         }
 
+        // Recoil frames normally arrive every ~33 ms. A longer gap is a Recoil hitch (user 2026-12-16 "knee slide":
+        // a slow log write stalled Recoil 0.3-0.7 s every 5 s). Stepping through it read the still anchor as
+        // "stopped", decayed every trooper to idle, then slid them in the idle pose while Recoil caught up. Hold
+        // the pose instead until frames flow again.
+        private static int seenFrame = -1;
+        private static float seenFrameAt;
+
+        private static bool RecoilStalled()
+        {
+            int frame = SquadLog.Frame;
+            if (frame != seenFrame) { seenFrame = frame; seenFrameAt = Time.unscaledTime; return false; }
+            return frame > 0 && Time.unscaledTime - seenFrameAt > .1f;
+        }
+
         private void Step()
         {
+            if (anchor != null && RecoilStalled()) return;
             float real = Mathf.Min(.1f, Time.deltaTime);
             float dt = Mathf.Min(1f, real * GameRate());
             if (dt <= 0f) return;

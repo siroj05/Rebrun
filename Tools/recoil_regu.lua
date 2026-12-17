@@ -46,6 +46,12 @@ local COMBAT_ADVANCE_SPEED = 2.0 * 8   -- elmos/s: advance speed while firing on
 local COMBAT_MOVE_HOLD = 18            -- frames after mobile fire before returning to full sprint speed
 local DISENGAGE_PAD = 3 * 8            -- elmos past range before FIGHT disengages a kiting target
 local SWITCH_MARGIN = 5 * 8            -- elmos closer another threat must be before FIGHT switches off engaged target
+-- Per-trooper target selection inside enemy squads (Option B, CoH-style nearest + soft anti-stack spread):
+-- Each trooper picks the living enemy trooper closest to its own position, with a light penalty per squadmate
+-- already aiming at that exact enemy trooper so 5v5 squads spread naturally across front-line targets instead of
+-- converging on the empty squad centre or hive-minding one body.
+local SLOT_SPREAD_PENALTY = 2.8 * 8    -- elmos added to score per squadmate already claiming that enemy trooper
+local SLOT_SWITCH_MARGIN = 3.0 * 8     -- elmos hysteresis before switching off a locked living enemy trooper
 -- Accuracy (user 2026-12-12): each round aims at a point scattered around the target, Gaussian, sideways and up/down.
 -- Spread (metres, one standard deviation) grows linearly with distance: close shots mostly hit, long ones often miss.
 local SPREAD_NEAR, SPREAD_FAR = .05, .32
@@ -187,7 +193,7 @@ function gadget:UnitCreated(unit, def)
     local hp, maxHp = sp.GetUnitHealth(unit)
     hp = hp or 0
     local s = {unit = unit, t = t, hp = {}, shot = {}, salvo = 0, targets = {}, retarget = {}, aliveW = {}, yaw = {}, held = 0,
-        moving = false, stoppedAt = -100, lastMobileFire = -100, throttled = false, members = {}, origins = {}}
+        aim = {}, aimSlot = {}, moving = false, stoppedAt = -100, lastMobileFire = -100, throttled = false, members = {}, origins = {}}
     -- A unit under construction starts near zero health; every trooper starts alive and grows with it.
     for i = 1, n do s.hp[i] = math.max(hp * t.design[i] / t.total, .01) end
     squads[unit] = s
@@ -330,8 +336,58 @@ end
 -- Fire spread ----------------------------------------------------------------------------------------------------
 
 local function aimPoint(unit)
-    local _, _, _, x, y, z = sp.GetUnitPosition(unit, true)
-    return x, y, z
+    local _, _, _, mx, my, mz, ax, ay, az = sp.GetUnitPosition(unit, true, true)
+    return ax or mx, ay or my, az or mz
+end
+
+-- Exact world aim point for a target unit and optional living trooper slot inside an enemy squad.
+local function targetPoint(target, slot)
+    local ts = target and squads[target]
+    if ts and slot and ts.hp[slot] and ts.hp[slot] > 0 then
+        local x, y, z = trooperCentre(target, ts, slot)
+        if x then return x, y, z end
+    end
+    return aimPoint(target)
+end
+
+-- Pick the best living trooper inside enemy squad `target` for a shooter at (sx, sz) (Option B: nearest + soft spread).
+-- For non-squad targets, returns (nil, x, y, z, dist).
+local function pickTargetPoint(target, sx, sz, claimCounts, curSlot)
+    local ts = squads[target]
+    if not ts then
+        local tx, ty, tz = aimPoint(target)
+        if not tx then return end
+        return nil, tx, ty, tz, math.sqrt((tx - sx) ^ 2 + (tz - sz) ^ 2)
+    end
+    local bestSlot, bestScore, bestD, bx, by, bz = nil, math.huge, math.huge, nil, nil, nil
+    local curD, cx, cy, cz = nil, nil, nil, nil
+    for j, hp in ipairs(ts.hp) do
+        if hp > 0 then
+            local x, y, z = trooperCentre(target, ts, j)
+            if x then
+                local d = math.sqrt((x - sx) ^ 2 + (z - sz) ^ 2)
+                local claims = claimCounts and claimCounts[target .. ":" .. j] or 0
+                local score = d + claims * SLOT_SPREAD_PENALTY
+                if j == curSlot then curD, cx, cy, cz = d, x, y, z end
+                if score < bestScore then
+                    bestSlot, bestScore, bestD, bx, by, bz = j, score, d, x, y, z
+                end
+            end
+        end
+    end
+    if not bestSlot then
+        local tx, ty, tz = aimPoint(target)
+        if not tx then return end
+        return nil, tx, ty, tz, math.sqrt((tx - sx) ^ 2 + (tz - sz) ^ 2)
+    end
+    if curSlot and curD and bestSlot ~= curSlot then
+        local curClaims = claimCounts and claimCounts[target .. ":" .. curSlot] or 0
+        local curScore = curD + curClaims * SLOT_SPREAD_PENALTY
+        if curScore <= bestScore + SLOT_SWITCH_MARGIN then
+            return curSlot, cx, cy, cz, curD
+        end
+    end
+    return bestSlot, bx, by, bz, bestD
 end
 
 -- Main target first, then the enemies nearest to it that the squad can see and reach, up to one per living trooper.
@@ -465,22 +521,15 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
     local valid = {}
     for _, t in ipairs(s.targets[w]) do if sp.ValidUnitID(t) and not sp.GetUnitIsDead(t) then valid[#valid + 1] = t end end
     local main, target = valid[1], valid[(k - 1) % math.max(1, #valid) + 1]
-    -- The trooper shoots what it faces (turnTroopers); Recoil's target only sets the original aim line.
+    -- The trooper shoots the exact enemy (and enemy squad trooper slot) it faces in turnTroopers.
     local own = s.aim and s.aim[trooper]
+    local targetSlot = nil
     if own and sp.ValidUnitID(own) and not sp.GetUnitIsDead(own) then
         target = own
+        targetSlot = s.aimSlot and s.aimSlot[trooper]
         main = main or own
     end
-    -- Where Recoil aimed (main target) and where this trooper aims.
-    local ax, ay, az, bx, by, bz
-    if main then
-        ax, ay, az = aimPoint(main)
-        bx, by, bz = aimPoint(target)
-    else
-        ax, ay, az = px + vx * 20, py + vy * 20, pz + vz * 20   -- ground or no target: keep the aimed line
-        bx, by, bz = ax, ay, az
-    end
-    -- This trooper's slot (its hit box, or the wedge turned with the unit), a little ahead toward the target.
+    -- This trooper's slot (its hit box, or the wedge turned with the unit), needed before picking fallback enemy trooper.
     local ux, uy, uz = sp.GetUnitPosition(owner)
     local sx, _, sz = trooperCentre(owner, s, trooper)
     if not sx then
@@ -491,6 +540,25 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
         local slot = slots(#s.hp)[trooper]
         sx = ux + (fz * slot.x + fx * slot.z) * 8   -- matches Recoil kena_* world layout
         sz = uz + (-fx * slot.x + fz * slot.z) * 8
+    end
+    -- Where Recoil aimed (main target) and the exact point (living enemy trooper if squad) this trooper aims at.
+    local ax, ay, az, bx, by, bz
+    if main and target then
+        ax, ay, az = aimPoint(main)
+        local ts = squads[target]
+        if ts then
+            if targetSlot and ts.hp[targetSlot] and ts.hp[targetSlot] > 0 then
+                bx, by, bz = targetPoint(target, targetSlot)
+            else
+                targetSlot, bx, by, bz = pickTargetPoint(target, sx, sz, nil, nil)
+                if s.aimSlot then s.aimSlot[trooper] = targetSlot end
+            end
+        else
+            bx, by, bz = aimPoint(target)
+        end
+    else
+        ax, ay, az = px + vx * 20, py + vy * 20, pz + vz * 20   -- ground or no target: keep the aimed line
+        bx, by, bz = ax, ay, az
     end
     -- Stationary weapons (e.g. Bazooka) must stop and brace in kuda-kuda before firing (never during CMD.MOVE).
     local curCmd = sp.GetUnitCurrentCommand and sp.GetUnitCurrentCommand(owner)
@@ -561,7 +629,7 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
     GG.ReguSuppress[projectile] = true   -- recoil_unity_faction2_fx.lua drops the old round's muzzle event
     sp.DeleteProjectile(projectile)
     -- No homing, even for rockets: a squad round never locks on (user 2026-12-12: "peluru ga auto aim").
-    flying[new] = {squad = owner, trooper = trooper - 1, target = target, shot = shot, frame = frame, w = w,
+    flying[new] = {squad = owner, trooper = trooper - 1, target = target, targetSlot = targetSlot, shot = shot, frame = frame, w = w,
         spread = spread, dist = main and math.sqrt((bx - sx) ^ 2 + (bz - sz) ^ 2) / 8 or 0}
     tally[owner] = tally[owner] or {shots = 0, hits = 0, damage = 0, misses = 0}
     tally[owner].shots = tally[owner].shots + 1
@@ -595,7 +663,7 @@ function gadget:ProjectileDestroyed(projectile)
         local x, y, z = sp.GetProjectilePosition(projectile)
         local miss = "?"
         if x and f.target and sp.ValidUnitID(f.target) then
-            local tx, ty, tz = aimPoint(f.target)
+            local tx, ty, tz = targetPoint(f.target, f.targetSlot)
             miss = string.format("%.1f m from target, ground %.1f m below", math.sqrt((x - tx)^2 + (y - ty)^2 + (z - tz)^2) / 8,
                 (y - sp.GetGroundHeight(x, z)) / 8)
         end
@@ -711,7 +779,13 @@ local function status(unit, s)
     if t and t.per then
         local parts = {}
         for i = 1, #s.hp do parts[#parts + 1] = string.format("%d:%d", i - 1, t.per[i] or 0) end
-        log(1, "squad %d rounds per trooper (last 5 s): %s", unit, table.concat(parts, " "))
+        local aims = {}
+        for i = 1, #s.hp do
+            if s.hp[i] > 0 and s.aim and s.aim[i] then
+                aims[#aims + 1] = string.format("t%d->%d:%s", i - 1, s.aim[i], s.aimSlot and s.aimSlot[i] and ("t" .. (s.aimSlot[i] - 1)) or "unit")
+            end
+        end
+        log(1, "squad %d rounds per trooper (last 5 s): %s | aims: %s", unit, table.concat(parts, " "), table.concat(aims, " "))
         t.per = {}
     end
 end
@@ -781,12 +855,23 @@ local function turnTroopers(unit, s, frame)
     local rest = math.atan2(dx or 0, dz or 1)
     local ux, _, uz = sp.GetUnitPosition(unit)
     s.aim = s.aim or {}
+    s.aimSlot = s.aimSlot or {}
+    -- Respect an explicit player ATTACK order (focus fire on that unit, while still spreading across its troopers).
+    local forcedTarget = nil
+    local cmds1 = sp.GetUnitCommands and sp.GetUnitCommands(unit, 1)
+    local firstCmd = cmds1 and cmds1[1]
+    if firstCmd and firstCmd.id == CMD.ATTACK and firstCmd.params and firstCmd.params[1]
+        and firstCmd.params[1] ~= s.engagedTarget and sp.ValidUnitID(firstCmd.params[1])
+        and not sp.GetUnitIsDead(firstCmd.params[1]) then
+        forcedTarget = firstCmd.params[1]
+    end
     local byWeapon = {}
     for w in ipairs(s.t.weapon) do
         local living = livingOf(s, w)
         byWeapon[w] = {living = living, valid = #living > 0 and candidates(unit, s, w, living, frame) or {},
             range = WeaponDefs[s.t.weapon[w]].range, stationary = s.t.stationary[w]}
     end
+    local claimCounts = {}   -- "targetUnit:slot" -> number of squadmates already aiming at this exact enemy trooper
     local parts = {}
     for i, hp in ipairs(s.hp) do
         local yaw = s.yaw[i] or rest
@@ -794,33 +879,73 @@ local function turnTroopers(unit, s, frame)
             local b = byWeapon[s.t.kind[i]]
             local sx, _, sz = trooperCentre(unit, s, i)
             sx, sz = sx or ux, sz or uz
-            local function bearingTo(t)
+            local function checkPoint(t, tx, tz, dist)
                 if (moving or curCmd == CMD.MOVE) and b.stationary then return end
-                local tx, _, tz = aimPoint(t)
                 if not tx then return end
-                local reach = math.sqrt((tx - sx) ^ 2 + (tz - sz) ^ 2) - (sp.GetUnitRadius(t) or 0)
-                if reach > b.range + 2 * 8 then return end
+                local bodyR = squads[t] and TROOPER_RADIUS or (sp.GetUnitRadius(t) or 0)
+                if dist - bodyR > b.range + 4 * 8 then return end
                 local bearing = math.atan2(tx - sx, tz - sz)
                 if moving and math.abs(angleDiff(bearing, moveYaw)) > MOVE_ARC then return end
                 return bearing
             end
-            local target = s.aim[i]
-            local bearing = target and sp.ValidUnitID(target) and not sp.GetUnitIsDead(target) and bearingTo(target)
+            local curTarget = s.aim[i]
+            local curSlot = s.aimSlot[i]
+            local target, slot, bearing = nil, nil, nil
+            -- 1. Explicit player focus-fire target takes priority if reachable.
+            if forcedTarget then
+                local pickSlot, tx, _, tz, d = pickTargetPoint(forcedTarget, sx, sz, claimCounts,
+                    curTarget == forcedTarget and curSlot or nil)
+                local bb = checkPoint(forcedTarget, tx, tz, d)
+                if bb then target, slot, bearing = forcedTarget, pickSlot, bb end
+            end
+            -- 2. Otherwise evaluate our locked target AND all visible candidates to pick the closest enemy trooper
+            --    with soft anti-stack spread (Option B) + hysteresis to prevent frame-to-frame target jitter.
             if not bearing then
-                target = nil
-                local eligible = {}
-                for _, t in ipairs(b.valid) do
-                    local bb = bearingTo(t)
-                    if bb then eligible[#eligible + 1] = {t, bb} end
+                local bestT, bestS, bestB, bestScore = nil, nil, nil, math.huge
+                local keepT, keepS, keepB, keepScore = nil, nil, nil, nil
+                local seen = {}
+                local pool = {}
+                local ally = sp.GetUnitAllyTeam(unit)
+                if curTarget and sp.ValidUnitID(curTarget) and not sp.GetUnitIsDead(curTarget) then
+                    local los = sp.GetUnitLosState(curTarget, ally)
+                    if los and los.los then
+                        pool[#pool + 1] = curTarget
+                        seen[curTarget] = true
+                    end
                 end
-                if #eligible > 0 then
-                    local k = 1
-                    for n, j in ipairs(b.living) do if j == i then k = n end end
-                    local pick = eligible[(k - 1) % #eligible + 1]
-                    target, bearing = pick[1], pick[2]
+                for _, t in ipairs(b.valid) do
+                    if not seen[t] and sp.ValidUnitID(t) and not sp.GetUnitIsDead(t) then
+                        pool[#pool + 1] = t
+                        seen[t] = true
+                    end
+                end
+                for _, t in ipairs(pool) do
+                    local pickSlot, tx, _, tz, d = pickTargetPoint(t, sx, sz, claimCounts,
+                        t == curTarget and curSlot or nil)
+                    local bb = checkPoint(t, tx, tz, d)
+                    if bb then
+                        local claims = (pickSlot and claimCounts[t .. ":" .. pickSlot]) or 0
+                        local score = d + claims * SLOT_SPREAD_PENALTY
+                        if t == curTarget and (not squads[t] or pickSlot == curSlot) then
+                            keepT, keepS, keepB, keepScore = t, pickSlot, bb, score
+                        end
+                        if score < bestScore then
+                            bestT, bestS, bestB, bestScore = t, pickSlot, bb, score
+                        end
+                    end
+                end
+                if keepT and keepScore <= bestScore + SLOT_SWITCH_MARGIN then
+                    target, slot, bearing = keepT, keepS, keepB
+                elseif bestT then
+                    target, slot, bearing = bestT, bestS, bestB
                 end
             end
             s.aim[i] = target
+            s.aimSlot[i] = slot
+            if target and slot then
+                local key = target .. ":" .. slot
+                claimCounts[key] = (claimCounts[key] or 0) + 1
+            end
             -- Without a target a trooper faces its own walking direction, so on a turn the bodies turn one after
             -- another along the arc instead of all at once with the unit (user 2026-12-13).
             local m = s.members and s.members[i]
@@ -830,6 +955,7 @@ local function turnTroopers(unit, s, frame)
             yaw = yaw + math.max(-TURN, math.min(TURN, d))
         else
             s.aim[i] = nil
+            s.aimSlot[i] = nil
         end
         s.yaw[i] = yaw
         parts[i] = tostring(math.floor(math.deg(yaw) % 360 / 3 + .5) % 120)   -- 3-degree steps

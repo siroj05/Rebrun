@@ -29,7 +29,8 @@ function gadget:AllowWeaponTarget(unit, target, number, weapon, priority)
     priority = priority or 1
     if not nearest[weapon] or not target or target < 0 then return true, priority end
     local x, y, z = sp.GetUnitWeaponVectors(unit, number)
-    local _, _, _, tx, ty, tz = sp.GetUnitPosition(target, true)
+    local _, _, _, mx, my, mz, ax, ay, az = sp.GetUnitPosition(target, true, true)
+    local tx, ty, tz = ax or mx, ay or my, az or mz
     if not x or not tx then return true, priority end
     local dx, dy, dz = tx - x, ty - y, tz - z
     return true, BASE + math.sqrt(dx * dx + dy * dy + dz * dz)

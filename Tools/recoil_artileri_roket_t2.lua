@@ -1,4 +1,4 @@
--- Unit script for the Rocket Artillery T2 F1 (experimental, user 2026-12-15).
+-- Unit script for the Rocket Artillery T2 F1 and F2 (experimental, user 2026-12-15 / 2026-12-16).
 -- Model: blender-assets/fraksi-1/rocket-artillery-f1-t2 (paket_artileri_roket_t2_f1.py makes the pieces).
 -- The launcher box (pod) is fixed to the hull, so the stopped hull turns to the target first. This is the same
 -- rule as unit_fraksi1.lua uses for artillery without a turret. Then the pod rises to its launch angle and the two
@@ -20,10 +20,12 @@ while sp.GetUnitPieceMap(unitID)["moncong_roket_" .. (#tubes + 1)] do
 end
 local tube = 1
 -- Weapon number -> gun piece, muzzle and aim signal. The gun kicks back 7.1 cm per shot (the user's Blender rig).
-local guns = {
-    [2] = {gun = piece("smg_kiri"), muzzle = piece("moncong_smg_kiri"), signal = 4},
-    [3] = {gun = piece("smg_kanan"), muzzle = piece("moncong_smg_kanan"), signal = 8},
-}
+-- Only the F1 battery has the two SMGs; the F2 battery (artileri_roket_t2_f2, same pieces otherwise) has none.
+local guns = {}
+if sp.GetUnitPieceMap(unitID).smg_kiri then
+    guns[2] = {gun = piece("smg_kiri"), muzzle = piece("moncong_smg_kiri"), signal = 4}
+    guns[3] = {gun = piece("smg_kanan"), muzzle = piece("moncong_smg_kanan"), signal = 8}
+end
 local gunTurn, gunKick = math.rad(300), .071
 local raise = math.rad(rig.naik)
 local ramRatio = rig.piston / rig.naik
@@ -66,7 +68,9 @@ local function turnToTarget()
         local heading = sp.GetUnitHeading(unitID)
         local cmd = sp.GetUnitCurrentCommand(unitID)
         if heading == last and not moving() and not sp.GetUnitIsStunned(unitID)
-                and (not cmd or cmd == CMD.ATTACK or cmd == CMD.FIGHT) then
+                and (not cmd or cmd == CMD.ATTACK or cmd == CMD.FIGHT)
+                -- Salvo lock (lintasan_meriam.lua): hold the hull until the salvo in the air is over.
+                and (sp.GetUnitRulesParam(unitID, "kunci_salvo") or -1) < sp.GetGameFrame() then
             local distance, off = bearing()
             if distance and distance <= weapon.range and math.abs(off) > straight then
                 local step = math.max(-turnPerFrame, math.min(turnPerFrame, off))

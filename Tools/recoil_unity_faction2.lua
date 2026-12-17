@@ -238,6 +238,18 @@ local function apply(line)
         end
         return
     end
+    -- Group test hook (sandbox): the skirmish AI moves a group by giving every unit the same FIGHT point, no formation.
+    if verb == "SAMA" then
+        local x, z, raw = rest:match("^([%d.]+) ([%d.]+) ([%d,]+)$")
+        x, z = tonumber(x), tonumber(z)
+        if not x or not z then return end
+        local target = {x, sp.GetGroundHeight(x, z), z}
+        for id in raw:gmatch("%d+") do
+            id = tonumber(id)
+            if owned(id) then sp.GiveOrderToUnit(id, CMD.FIGHT, target, 0) end
+        end
+        return
+    end
     local facing
     if verb == "ORIENT" then
         facing, rest = rest:match("^(%d+) (.+)$")

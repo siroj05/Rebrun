@@ -10,9 +10,15 @@ return function(unit, unitScript)
     local nativeAim, nativeBlock = unitScript.AimWeapon, unitScript.BlockShot
     if not (nativeAim and parts.laras and parts.moncong and unitScript.QueryWeapon) then return end
 
-    local cannons, aimed = {}, {}
+    local cannons, podRockets, aimed = {}, {}, {}
     for slot, weapon in ipairs(def.weapons) do
-        if WeaponDefs[weapon.weaponDef].type == "Cannon" then cannons[slot] = true end
+        local wd = WeaponDefs[weapon.weaponDef]
+        if wd.type == "Cannon" then
+            cannons[slot] = true
+        elseif wd.customParams and wd.customParams.roket_pasif then
+            cannons[slot] = true
+            podRockets[slot] = true
+        end
     end
     if not next(cannons) then return end
 
@@ -40,7 +46,8 @@ return function(unit, unitScript)
         -- Measure the target bearing from the aim point (the piece Recoil aims the turret from), not from the muzzle:
         -- side-by-side barrels sit metres off that line (Main Battle Tank F1 twin cannons, 1.6 m) and would otherwise
         -- see a close target outside the tolerance and never fire.
-        local from = unitScript.AimFromWeapon and unitScript.AimFromWeapon(weapon)
+        local from = podRockets[weapon] and (parts.turret or parts.badan)
+            or (unitScript.AimFromWeapon and unitScript.AimFromWeapon(weapon))
         if from then
             local ax, _, az = sp.GetUnitPiecePosDir(unit, from)
             if ax then x, z = ax, az end

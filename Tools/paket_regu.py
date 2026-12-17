@@ -287,8 +287,8 @@ report["hidup"] = {"file": STEM + ".glb", "segitiga": living.save(STEM), "bagian
 FEET = [n for n in TREE if n.startswith(("kaki_", "telapak_"))] or sorted(
     (n for n, o in objs.items() if o.type == "MESH"),
     key=lambda n: min((objs[n].matrix_world @ Vector(c)).z for c in objs[n].bound_box))[:2]
-# Unity axes as Tools/import_faction2.py + Faction2Match.LoadModel (mobile units mirror x): unity = (-x, z, y).
-M = Matrix(((-1, 0, 0), (0, 0, 1), (0, 1, 0)))
+# Unity axes as Tools/import_faction2.py + Faction2Match.LoadModel (infantry keep +X right, no X mirror): unity = (x, z, y).
+M = Matrix(((1, 0, 0), (0, 0, 1), (0, 1, 0)))
 lengths = {a.name: int(round(a.frame_range[1] - a.frame_range[0])) for a in bpy.data.actions if a.name != "all_clips"}
 markers = {m.name: m.frame for m in scene.timeline_markers}
 clips = []

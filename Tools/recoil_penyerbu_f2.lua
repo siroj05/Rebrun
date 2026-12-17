@@ -49,7 +49,7 @@ local torsoSpeed = math.rad(tonumber(def.customParams.turret_speed) or 70)
 local pitchSpeed = math.rad(90)
 local pitchMin, pitchMax = math.rad(rig.min or -10), math.rad(rig.max or 30)
 local podMax = math.rad(rig.max_roket or 40)
-local sameHeading = math.rad(8)
+local sameHeading = math.rad(6)
 local torsoHeading = 0
 local gunBusyUntil = 0
 
@@ -95,8 +95,14 @@ function script.AimWeapon(weapon, heading, pitch)
         torsoHeading = heading
         Turn(torso, y_axis, heading, torsoSpeed)
         WaitForTurn(torso, y_axis)
-    elseif math.abs(angleDiff(heading, torsoHeading)) > sameHeading then
-        return false
+    else
+        if math.abs(angleDiff(heading, torsoHeading)) > sameHeading then
+            return false
+        end
+        WaitForTurn(torso, y_axis)
+        if math.abs(angleDiff(heading, torsoHeading)) > sameHeading then
+            return false
+        end
     end
     Turn(pod, x_axis, -clamp(pitch, pitchMin, podMax), pitchSpeed)
     WaitForTurn(pod, x_axis)

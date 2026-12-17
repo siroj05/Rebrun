@@ -14,7 +14,8 @@ namespace Rts.Ui
     /// </summary>
     internal static class SquadLog
     {
-        internal static bool Enabled = true;
+        // Editor only (user 2026-12-16): the player build wrote ~50,000 flushed lines per match.
+        internal static bool Enabled = Application.isEditor;
         internal static int Frame;          // latest Recoil FRAME, set by Faction2Match
         private static StreamWriter writer;
         private static string path;

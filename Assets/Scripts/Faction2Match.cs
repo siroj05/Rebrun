@@ -18,6 +18,28 @@ namespace Rts.Ui
         private static readonly HashSet<string> Engineers = new() { "robot_insinyur", "tank_insinyur_f2" };
         // Units that play their Blender demo walk (RobotGait.UseClip) instead of the procedural gait.
         private static readonly HashSet<string> GaitClips = new() { "robot_artileri", "robot_artileri_f2", "robot_raider_f2", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1" };
+        // Robot & tank shoulder/turret rocket pods and roof missile rails using the dedicated pod-rocket launch VFX.
+        // Rocket artillery units (artileri_roket_t2_f1, robot_artileri_f2) are intentionally excluded.
+        private static readonly HashSet<string> PodRocketUnits = new() { "robot_penyerbu_f2", "robot_assault_t2_f2", "tank_mbt_t2_f2", "tank_mbt_t2_f1" };
+
+        // Maps cannon/artillery unit keys to the 4 baked natural cannon firing tiers (T1 Light -> T4 Tech 2 MBT / Siege).
+        private static int CannonTierOf(string key, string style)
+        {
+            if (style != "meriam" && style != "artileri") return 0;
+            return key switch
+            {
+                "tank_ringan" or "tank_ringan_f2"
+                    or "riot_tank" or "riot_tank_f2"
+                    or "menara_pertahanan" or "menara_pertahanan_f2" => 1,
+                "medium_tank" or "medium_tank_f2"
+                    or "robot_penyerbu" or "robot_assault_t2_f1" => 2,
+                "heavy_tank" or "heavy_tank_f2"
+                    or "medium_tank_destroyer" or "medium_tank_destroyer_f2"
+                    or "artileri_ringan" or "artileri_ringan_f2" or "robot_artileri" => 3,
+                "tank_mbt_t2_f2" or "medium_artileri" or "medium_artileri_f2" => 4,
+                _ => style == "artileri" ? 3 : 2,
+            };
+        }
         private static readonly HashSet<string> MobileUnits = new()
         {
             "tank_insinyur_f2", "pengintai_f2", LightTank, "medium_tank_f2", "heavy_tank_f2",
@@ -27,7 +49,7 @@ namespace Rts.Ui
             "robot_insinyur", "pengintai", "tank_ringan", "medium_tank", "heavy_tank",
             "medium_tank_destroyer", "riot_tank", "artileri_ringan", "medium_artileri",
             "robot_infanteri", "robot_roket", "robot_anti_swarm", "robot_skirmisher", "robot_artileri", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "tank_mbt_t2_f2", "tank_mbt_t2_f1",
-            "artileri_roket_t2_f1"
+            "artileri_roket_t2_f1", "artileri_roket_t2_f2"
         };
 
         // Archived pre-configuration Light Tank captures are still replayable in the Editor.
@@ -922,6 +944,18 @@ namespace Rts.Ui
             live.Send(FormattableString.Invariant(
                 $"MOVE {(point.x + terrain.HalfWidth) * 8f:0.000} {(point.z + terrain.HalfDepth) * 8f:0.000} {string.Join(",", ids)}"));
 
+        // Group test (user 2026-12-15): the skirmish AI's way of moving a group, one shared FIGHT point per unit.
+        internal void TestAiMove(Vector3 point, IEnumerable<int> ids) =>
+            live.Send(FormattableString.Invariant(
+                $"SAMA {(point.x + terrain.HalfWidth) * 8f:0.000} {(point.z + terrain.HalfDepth) * 8f:0.000} {string.Join(",", ids)}"));
+        internal bool TestPose(int id, out Vector3 position, out Quaternion rotation)
+        {
+            bool found = units.TryGetValue(id, out var unit);
+            position = found ? unit.Model.position : Vector3.zero;
+            rotation = found ? unit.Model.rotation : Quaternion.identity;
+            return found;
+        }
+
         internal string TestReport()
         {
             var armed = selection.Select(id => units[id]).Where(u => u.Definition.Range > 0f)
@@ -1653,19 +1687,34 @@ namespace Rts.Ui
                         if (squadRounds.Count > 4000) squadRounds.Clear();
                         squadRounds[int.Parse(p[13])] = (shooter.Squad, trooperIndex);
                     }
-                    if (!squadShot) muzzle = source;
+                    if (!squadShot)
+                        muzzle = shooter?.Infantry != null && shooter.Parts.TryGetValue("moncong", out var soloMuzzle)
+                            ? soloMuzzle.position : source;
                     shooter?.Infantry?.Fire();
                     bool rotary = p.Length > 16 && p[16] == "rotary";
                     if (rotary && shooter != null) PlayRotaryBurst(shooter, int.Parse(p[11]), muzzle);
+                    bool roketT2F2 = p[14] == "roket_t2" && shooter?.Definition?.Key == "artileri_roket_t2_f2";
                     if (p[14] == "roket_t2" && shooter != null)
                     {
-                        // One baked launch per salvo (15 rockets, 0.2 s apart); a new salvo comes 20 s later.
+                        // One baked launch per salvo (F1: 15 rockets, F2: 10 rockets, 0.2 s apart); next salvo 20 s later.
                         int salvoFrame = int.Parse(p[11]);
-                        if (salvoFrame - shooter.LastSalvoFrame > 45 && shooter.Visible) combat.RocketLaunch(shooter.Model);
+                        if (salvoFrame - shooter.LastSalvoFrame > 45 && shooter.Visible)
+                            combat.RocketLaunch(shooter.Model, roketT2F2);
                         shooter.LastSalvoFrame = salvoFrame;
                     }
-                    combat.Muzzle(int.Parse(p[13]), muzzle, Vector(p, 6), F(p[9]), p[14], seed,
-                        squadShot ? .12f : rotary ? .25f : 1f);
+                    bool bazooka = squadShot && p[14] == "roket";
+                    bool podRocket = !bazooka && shooter?.Definition != null
+                        && (p[14] == "roket" || p[14] == "roket_kecil")
+                        && PodRocketUnits.Contains(shooter.Definition.Key);
+                    bool artRoketF2 = !bazooka && !podRocket && shooter?.Definition?.Key == "robot_artileri_f2"
+                        && p[14] == "roket_kecil";
+                    string muzzleStyle = roketT2F2 ? "roket_t2_f2" : bazooka ? "bazooka" : podRocket ? "roket_pod" : artRoketF2 ? "artileri_roket_f2" : p[14];
+                    float muzzleScale = podRocket
+                        ? (shooter.Definition.Key == "tank_mbt_t2_f1" ? 1.12f : .88f)
+                        : artRoketF2 ? 1f : F(p[9]);
+                    int cannonTier = CannonTierOf(shooter?.Definition?.Key, muzzleStyle);
+                    combat.Muzzle(int.Parse(p[13]), muzzle, Vector(p, 6), muzzleScale, muzzleStyle, seed,
+                        squadShot ? .12f : rotary ? .25f : 1f, cannonTier);
                     if (squadShot)
                     {
                         // Recoil starts the shot at the trooper's hit box (a few tenths of a metre from the barrel).
@@ -1678,29 +1727,58 @@ namespace Rts.Ui
                     }
                     break;
                 case "rts_benturan":
+                    int surfaceProj = int.Parse(p[7]);
                     Vector3 surfaceHit = World(p, 4);
                     float surfaceScale = F(p[9]);
-                    combat.FinishProjectile(int.Parse(p[7]), surfaceHit);
-                    if (p[3] == "baja" || p.Length <= 12 || p[12] != "true" ||
-                        !combat.GroundImpact(surfaceHit, p[3] == "artileri" ? 1.1f : .85f * surfaceScale))
-                        combat.Impact(p[3], surfaceHit, new Vector3(F(p[10]), 0, F(p[11])), surfaceScale, seed);
-                    // Shells that miss and hit the ground leave a permanent scar; "baja" is a hit on armour.
-                    if (p[3] != "baja") scars.Hit(World(p, 4), p[3], F(p[9]), seed);
+                    combat.FinishProjectile(surfaceProj, surfaceHit);
+                    bool openGround = p[3] != "baja" && p.Length > 12 && p[12] == "true";
+                    if (openGround)
+                    {
+                        if (!combat.GroundImpact(surfaceHit, p[3] == "artileri" ? 1.1f : .85f * surfaceScale))
+                            combat.Impact(p[3], surfaceHit, new Vector3(F(p[10]), 0, F(p[11])), surfaceScale, seed);
+                        scars.Hit(surfaceHit, p[3], surfaceScale, seed);
+                    }
+                    else
+                    {
+                        ClassifyImpactTarget(surfaceHit, out Vector3 surfNorm, out bool isBldg);
+                        var fallbackKind = p[3] == "artileri"
+                            ? CombatEffects.ImpactClass.Artileri
+                            : surfaceScale < .6f ? CombatEffects.ImpactClass.Senapan : CombatEffects.ImpactClass.Meriam;
+                        if (!combat.SurfaceImpact(surfaceProj, surfaceHit, surfNorm, new Vector3(F(p[10]), 0, F(p[11])),
+                            surfaceScale, isBldg, seed, fallbackKind))
+                            combat.Impact(p[3], surfaceHit, new Vector3(F(p[10]), 0, F(p[11])), surfaceScale, seed);
+                    }
                     break;
                 case "v2_impact":
                     int projectile = int.Parse(p[6]);
                     Vector3 hit = World(p, 3);
                     bool small = p[7] == "true", ground = p[8] == "true";
                     combat.FinishProjectile(projectile, hit);
-                    if ((!ground || p.Length <= 10 || p[10] != "true" ||
-                        !combat.GroundImpact(hit, combat.GroundImpactScale(projectile, small))) &&
-                        !combat.RocketImpact(projectile, hit, seed))
-                        combat.FallbackImpact(hit, small, ground, seed);
-                    if (p[8] == "true") scars.Hit(World(p, 3), p[7] == "true" ? "small" : "", 1f, seed);
+                    bool openTerrain = ground && p.Length > 10 && p[10] == "true";
+                    if (openTerrain)
+                    {
+                        if (!combat.GroundImpact(hit, combat.GroundImpactScale(projectile, small)) &&
+                            !combat.RocketImpact(projectile, hit, seed))
+                            combat.FallbackImpact(hit, small, ground, seed);
+                        scars.Hit(hit, small ? "small" : "", 1f, seed);
+                    }
+                    else
+                    {
+                        ClassifyImpactTarget(hit, out Vector3 surfNorm, out bool isBldg);
+                        var fallbackKind = small ? CombatEffects.ImpactClass.Senapan : CombatEffects.ImpactClass.Meriam;
+                        if (!combat.SurfaceImpact(projectile, hit, surfNorm, Vector3.zero, small ? .45f : 1f,
+                            isBldg, seed, fallbackKind) && !combat.RocketImpact(projectile, hit, seed))
+                            combat.FallbackImpact(hit, small, ground, seed);
+                    }
                     break;
                 case "v2_hit_unit":
-                    combat.FinishProjectile(int.Parse(p[12]), World(p, 3));
-                    combat.ArtilleryUnitImpact(World(p, 3), Vector(p, 6), Vector(p, 9), seed);
+                    int artProj = int.Parse(p[12]);
+                    Vector3 artHit = World(p, 3);
+                    combat.FinishProjectile(artProj, artHit);
+                    ClassifyImpactTarget(artHit, out _, out bool artBldg);
+                    if (!combat.SurfaceImpact(artProj, artHit, Vector(p, 6), Vector(p, 9), 1f, artBldg, seed,
+                        CombatEffects.ImpactClass.Artileri))
+                        combat.ArtilleryUnitImpact(artHit, Vector(p, 6), Vector(p, 9), seed);
                     break;
                 case "v2_death":
                     bool building = p[9] == "true";
@@ -1712,6 +1790,41 @@ namespace Rts.Ui
                     bool energy = known && dying.Definition != null && dying.Definition.Key.EndsWith("_t2_f1");
                     combat.Death(World(p, 3), building ? .55f * F(p[10]) : 3.8f * F(p[6]), building, seed, energy);
                     break;
+            }
+        }
+
+        private void ClassifyImpactTarget(Vector3 point, out Vector3 normal, out bool isBuilding)
+        {
+            normal = Vector3.up;
+            isBuilding = false;
+            float bestDist = 4.5f * 4.5f;
+            Unit best = null;
+            foreach (var u in units.Values)
+            {
+                if (u.Hit == null) continue;
+                Bounds b = u.Hit.bounds;
+                Vector3 closest = b.ClosestPoint(point);
+                float d2 = (closest - point).sqrMagnitude;
+                if (d2 < bestDist)
+                {
+                    bestDist = d2;
+                    best = u;
+                    if (d2 < .01f) break;
+                }
+            }
+            if (best == null) return;
+            isBuilding = best.Definition != null && best.Definition.Speed <= 0f;
+            Bounds bounds = best.Hit.bounds;
+            Vector3 fromCenter = point - bounds.center;
+            if (point.y >= bounds.max.y - Mathf.Min(.8f, bounds.size.y * .22f))
+            {
+                Vector3 h = new(fromCenter.x, 0f, fromCenter.z);
+                normal = (Vector3.up + (h.sqrMagnitude > .01f ? h.normalized * .25f : Vector3.zero)).normalized;
+            }
+            else
+            {
+                Vector3 flat = new(fromCenter.x, 0f, fromCenter.z);
+                normal = flat.sqrMagnitude > .01f ? (flat.normalized + Vector3.up * .25f).normalized : Vector3.up;
             }
         }
 
@@ -1980,8 +2093,9 @@ namespace Rts.Ui
         {
             const string wreck = "_bangkai";
             string model = key.EndsWith(wreck, StringComparison.Ordinal) ? key[..^wreck.Length] : key;
-            // Trooper clips are exported in (-X, Z, Y). Their mesh keys differ from the unit key.
-            return DefenseTowers.Contains(model) || Mobile(model) || trooperModels.Contains(model) ? -1f : 1f;
+            // Infantry troopers (squad & solo) keep Blender's (+X right, +Y up, +Z forward) handedness so weapons stay right-handed.
+            if (trooperModels.Contains(model)) return 1f;
+            return DefenseTowers.Contains(model) || Mobile(model) ? -1f : 1f;
         }
 
         private void OnDestroy()

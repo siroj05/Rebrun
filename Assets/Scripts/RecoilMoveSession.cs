@@ -122,7 +122,10 @@ namespace Rts.Ui
 
             string start = File.ReadAllText(Path.Combine(release, map.start));
             string session = $"unity_port={port};unity_token={token};unity_playablez={map.playableZ};" +
-                             $"unity_spectator={(spectator ? 1 : 0)};{(slopeTest ? "ujinanjak=1;" : "")}skenario=";
+                             $"unity_spectator={(spectator ? 1 : 0)};{(slopeTest ? "ujinanjak=1;" : "")}" +
+                             // Squad "[regu]" log off in the player: each Echo is flushed to infolog.txt and the
+                             // 5 s status burst stalled Recoil up to 0.7 s (user 2026-12-16 "knee slide").
+                             "regu_log=0;skenario=";
             start = start.Replace("skenario=", session);
             if (sandbox) start = start.Replace("lawanuji=1;", "lawanuji=0;sandbox=1;");
             if (players == 4)
