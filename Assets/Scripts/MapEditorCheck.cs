@@ -72,7 +72,7 @@ namespace Rts.Ui
         {
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("loading" or "mainmenu" or "hud" or "orders" or "sandbox" or "regu" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "poseinfanteri")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("loading" or "mainmenu" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "poseinfanteri")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             if (request.stage is "diag") yield return Diagnose();
             if (request.stage is "look" or "visual") yield return Looks();
@@ -110,6 +110,8 @@ namespace Rts.Ui
             if (request.stage is "sandbox" && ui != null) yield return SandboxRun(ui);
             if (request.stage is "sniper" && ui != null) yield return SniperRun(ui);
             if (request.stage is "regu" && ui != null) yield return SquadRun(ui);
+            if (request.stage is "antiswarm" && ui != null) yield return SquadRun(ui, "robot_anti_swarm", "antiswarm-");
+            if (request.stage is "reguslot" && ui != null) yield return SlotHoldRun(ui);
             if (request.stage is "regucampur" && ui != null) yield return MixedSquadRun(ui);
             if (request.stage is "riottank" && ui != null) yield return RiotTankRun(ui);
             if (request.stage is "mediumtank" && ui != null) yield return RiotTankRun(ui, "medium_tank", "mg", "medium-f1");
@@ -2330,6 +2332,77 @@ namespace Rts.Ui
             yield return Capture(world.View, "sniper-f2.png");
         }
 
+        // A fallen trooper's spot stays empty while the squad holds; it closes up once the squad walks (user 2026-12-18).
+        private IEnumerator SlotHoldRun(RtsInterface ui)
+        {
+            const string key = "robot_infanteri";
+            ui.TestStartSandbox("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 150 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            if (match == null || !match.Loaded) throw new InvalidOperationException("SLOT load failed: " + match?.LoadError);
+            yield return new WaitForSecondsRealtime(3f);
+            var world = match.GetComponent<GalanganPathTest>();
+            var centre = new Vector2(Screen.width * .5f, Screen.height * .45f);
+            // Well away from the Command Core: its repair zone brings a fallen trooper straight back.
+            Physics.Raycast(world.View.ScreenPointToRay(centre), out var ground, 2000f);
+            Vector3 spawnAt = (ground.collider != null ? ground.point : world.View.transform.position) + new Vector3(-30f, 0f, -28f);
+            var spawnScreen = world.View.WorldToScreenPoint(spawnAt);
+            match.ArmSpawn(match.SandboxCatalog().First(c => c.Key == key).Id, 0, 1);
+            match.Click(new Vector2(spawnScreen.x, spawnScreen.y), false, false);
+            match.Click(centre, true, false);
+            yield return new WaitForSecondsRealtime(6f);
+            int id = match.TestIds(key).Single();
+            var squad = match.GetComponentsInChildren<SquadTroopers>().Single();
+            static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
+            IEnumerator Close(string name)
+            {
+                world.Suspended = true;
+                Pose(world.View, world.SurfaceHeight, match.TestPosition(id), 7f, 55f, 30f);
+                yield return new WaitForSecondsRealtime(.4f);
+                yield return Capture(world.View, name);
+                world.Suspended = false;
+            }
+            yield return Close("slot-sebelum.png");
+            IEnumerator Watch(float[] result)
+            {
+                var start = squad.TestPositions();
+                for (int step = 0; step < 15; step++)
+                {
+                    yield return new WaitForSecondsRealtime(.2f);
+                    var now = squad.TestPositions();
+                    for (int i = 0; i < now.Length; i++)
+                        if (!float.IsNaN(now[i].x) && !float.IsNaN(start[i].x))
+                            result[0] = Mathf.Max(result[0], Vector3.Distance(Flat(now[i]), Flat(start[i])));
+                }
+            }
+            var calm = new float[1];
+            yield return Watch(calm);
+            Note($"SLOT holding, nobody hurt: troopers moved at most {calm[0]:0.00} m in 3 s (idle wander)");
+            match.TestKillTrooper(id, 1);
+            var hit = new float[1];
+            yield return Watch(hit);
+            Note($"SLOT after a death while holding: survivors moved at most {hit[0]:0.00} m in 3 s ({match.TestSquadInfo()})");
+            yield return Close("slot-sesudah.png");
+            if (hit[0] > calm[0] + .8f) Note($"ERROR SLOT survivors slid {hit[0]:0.00} m into the gap (idle {calm[0]:0.00} m)");
+            var goal = match.TestPosition(id) + new Vector3(-20f, 0f, -6f);
+            match.TestSelectIds(id);
+            var screen = world.View.WorldToScreenPoint(goal);
+            match.Click(new Vector2(screen.x, screen.y), true, false);
+            yield return new WaitForSecondsRealtime(9f);
+            var after = squad.TestPositions();
+            var unit = match.TestPosition(id);
+            float far = 0f;
+            foreach (var p in after) if (!float.IsNaN(p.x)) far = Mathf.Max(far, Vector3.Distance(Flat(p), Flat(unit)));
+            Note($"SLOT after walking: farthest trooper {far:0.0} m from the centre ({match.TestSquadInfo()})");
+            yield return Close("slot-jalan.png");
+        }
+
         private IEnumerator MixedSquadRun(RtsInterface ui)
         {
             ui.TestStartSandbox("puncakedit");
@@ -2414,7 +2487,7 @@ namespace Rts.Ui
         }
 
         // Heavy Infantry Squad F1 in the sandbox: spawn, walk, then fight enemy Infantry Robots; close shots of each.
-        private IEnumerator SquadRun(RtsInterface ui)
+        private IEnumerator SquadRun(RtsInterface ui, string own = "robot_infanteri", string tag = "")
         {
             ui.TestStartSandbox("puncakedit");
             var watch = Stopwatch.StartNew();
@@ -2431,7 +2504,7 @@ namespace Rts.Ui
             var world = match.GetComponent<GalanganPathTest>();
             var catalog = match.SandboxCatalog().ToList();
             int Def(string key) => catalog.FirstOrDefault(c => c.Key == key).Id;
-            Note($"REGU in catalog: {Def("robot_infanteri") != 0}");
+            Note($"REGU in catalog: {Def(own) != 0}");
             foreach (int n in new[] { 1, 3, 4, 6, 8, 10 })
                 Note($"REGU wedge {n}: {string.Join(" ", SquadTroopers.Slots(n).Select(v => $"({v.x:0.0},{v.z:0.0})"))} " +
                      $"area {SquadTroopers.Footprint(n).size}");
@@ -2446,11 +2519,11 @@ namespace Rts.Ui
             Physics.Raycast(world.View.ScreenPointToRay(centre), out var ground, 2000f);
             Vector3 origin = ground.collider != null ? ground.point : hq;
             Vector3 spawnAt = origin + new Vector3(-30f, 0f, -28f);
-            match.ArmSpawn(Def("robot_infanteri"), 0, 1);
+            match.ArmSpawn(Def(own), 0, 1);
             match.Click(ScreenOf(spawnAt), false, false);
             match.Click(centre, true, false);
             yield return new WaitForSecondsRealtime(4f);
-            int[] ids = match.TestIds("robot_infanteri");
+            int[] ids = match.TestIds(own);
             Note($"REGU spawned {ids.Length}: {match.TestSquadInfo()}");
             if (ids.Length == 0) yield break;
 
@@ -2462,19 +2535,19 @@ namespace Rts.Ui
                 yield return Capture(world.View, name);
                 world.Suspended = false;
             }
-            yield return Close("regu-diam.png");
-            match.TestSelect("robot_infanteri");
+            yield return Close(tag + "regu-diam.png");
+            match.TestSelect(own);
             var marchGoal = match.TestPosition(ids[0]) + new Vector3(-22f, 0f, -6f);
             if (!match.MoveFacing(ScreenOf(marchGoal), ScreenOf(marchGoal + Vector3.right * 4f)))
                 throw new InvalidOperationException("REGU failed to issue a facing order");
             yield return new WaitForSecondsRealtime(2.5f);
             Note($"REGU walking: {match.TestSquadInfo()}");
-            yield return Close("regu-jalan.png", 11f);
+            yield return Close(tag + "regu-jalan.png", 11f);
             yield return new WaitForSecondsRealtime(1.2f);
-            yield return Close("regu-jalan-2.png", 6f, 80f);
+            yield return Close(tag + "regu-jalan-2.png", 6f, 80f);
             yield return new WaitForSecondsRealtime(6f);
             // Enemies a little ahead of where the squad stopped.
-            match.ArmSpawn(Def("robot_infanteri_f2"), 1, 4);
+            match.ArmSpawn(Def("robot_infanteri_f2"), 1, own == "robot_infanteri" ? 4 : 1);
             var squadAt = match.TestPosition(ids[0]);
             Vector3 enemyAt = squadAt + new Vector3(-17f, 0f, -8f);
             Vector3 screen = world.View.WorldToScreenPoint(enemyAt);
@@ -2484,17 +2557,17 @@ namespace Rts.Ui
             float fightStart = Time.realtimeSinceStartup;
             yield return new WaitForSecondsRealtime(3.5f);
             Note($"REGU fighting: {match.TestSquadInfo()}");
-            yield return Close("regu-tembak.png", 12f);
+            yield return Close(tag + "regu-tembak.png", 12f);
             yield return new WaitForSecondsRealtime(.25f);
-            yield return Close("regu-tembak-dekat.png", 5f, 60f);
+            yield return Close(tag + "regu-tembak-dekat.png", 5f, 60f);
             while (Time.realtimeSinceStartup - fightStart < 25f && match.TestIdsAnyTeam("robot_infanteri_f2") > 0)
                 yield return new WaitForSecondsRealtime(.5f);
             Note($"REGU after fight ({Time.realtimeSinceStartup - fightStart:0} s): enemies {match.TestIdsAnyTeam("robot_infanteri_f2")}, " +
-                 $"squads {match.TestIds("robot_infanteri").Length}: {match.TestSquadInfo()}");
-            if (match.TestIds("robot_infanteri").Length > 0) yield return Close("regu-sesudah.png", 10f);
+                 $"squads {match.TestIds(own).Length}: {match.TestSquadInfo()}");
+            if (match.TestIds(own).Length > 0) yield return Close(tag + "regu-sesudah.png", 10f);
             // Second, bigger wave: troopers must fall one by one (per-trooper health, Tools/recoil_regu.lua).
-            if (match.TestIds("robot_infanteri").Length == 0) yield break;
-            match.ArmSpawn(Def("robot_infanteri_f2"), 1, 12);
+            if (match.TestIds(own).Length == 0) yield break;
+            match.ArmSpawn(Def("robot_infanteri_f2"), 1, own == "robot_infanteri" ? 12 : 2);
             squadAt = match.TestPosition(ids[0]);
             screen = world.View.WorldToScreenPoint(squadAt + new Vector3(-17f, 0f, -8f));
             match.Click(new Vector2(screen.x, screen.y), false, false);
@@ -2503,16 +2576,16 @@ namespace Rts.Ui
             Note($"REGU wave 2 spawned: enemies {match.TestIdsAnyTeam("robot_infanteri_f2")}");
             fightStart = Time.realtimeSinceStartup;
             bool shot = false;
-            while (Time.realtimeSinceStartup - fightStart < 40f && match.TestIds("robot_infanteri").Length > 0
+            while (Time.realtimeSinceStartup - fightStart < 40f && match.TestIds(own).Length > 0
                    && match.TestIdsAnyTeam("robot_infanteri_f2") > 0)
             {
                 yield return new WaitForSecondsRealtime(2f);
-                if (match.TestIds("robot_infanteri").Length == 0) break;
+                if (match.TestIds(own).Length == 0) break;
                 Note($"REGU wave 2 ({Time.realtimeSinceStartup - fightStart:0} s): enemies {match.TestIdsAnyTeam("robot_infanteri_f2")}: " +
                      match.TestSquadInfo());
-                if (!shot && match.TestSquadInfo().Contains("dead")) { shot = true; yield return Close("regu-gugur.png", 8f, 60f); }
+                if (!shot && match.TestSquadInfo().Contains("dead")) { shot = true; yield return Close(tag + "regu-gugur.png", 8f, 60f); }
             }
-            Note($"REGU wave 2 end: enemies {match.TestIdsAnyTeam("robot_infanteri_f2")}, squads {match.TestIds("robot_infanteri").Length}");
+            Note($"REGU wave 2 end: enemies {match.TestIdsAnyTeam("robot_infanteri_f2")}, squads {match.TestIds(own).Length}");
         }
 
         private IEnumerator SandboxRun(RtsInterface ui)

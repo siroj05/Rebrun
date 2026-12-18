@@ -438,6 +438,14 @@ ESCORT_RIFLE = dict(base="rts_robot_infanteri", name="Rifle", damage=10, reload=
 # 6.4 s, so the team still lands one round per 3.2 s like the robot did (34 DPS).
 # Faction 2 submachine gun: more damage up close than the F1 Rifle/HMG, shorter reach (20 m against 26 m).
 SMG = dict(base="rts_robot_infanteri", name="Submachine Gun", damage=5, reload=.2, range=20)
+# Anti-Swarm F1 (GPT model, 2026-12-18): a machine gun in each hand, both firing a steady stream. Built on the Anti-Swarm
+# Robot's Twin Repeater (4.6 m blast, edge .55). 10 rounds/s per trooper (5 per gun, the two barrels take turns in
+# SquadTroopers). Same damage split as the robot (infantry x4.27 of light vehicles, heavy x.5, buildings x.4). Weakness
+# (user 2026-12-18: "aimnya agak menyebar nyebar"): wide spread. First try 3.2 per round and x6 spread lost 1v1 to an
+# F2 SMG squad in 4.5 s; user 2026-12-18 "spread dikurangi, damage naik": 4.0 per round on infantry = 40 DPS per
+# trooper on a centre hit, spread x3.5 of the other squads (about .2 m close up to 1.1 m at 23 m).
+TWIN_MG = dict(base="rts_robot_anti_swarm", name="Twin Machine Guns", damage=.94, reload=.1, range=23, spread=3.5,
+               vs=dict(anti_swarm_infanteri=4.27, berat=.5, bangunan=.4))
 SNIPER = dict(base="rts_robot_skirmisher", name="Sniper Rifle", damage=110, reload=6.4, range=48,
               vs=dict(berat=.8, bangunan=.6))
 SQUADS = [
@@ -469,6 +477,15 @@ SQUADS = [
     dict(key="robot_skirmisher", replace=True, name="Sniper Team",
          description="Two long-range snipers", armour="ringan", iron=90, energy=300, seconds=9,
          speed=4.5, members=[dict(model="infanteri-sniper-f1", count=2, hp=85, weapon=SNIPER)]),
+    # Anti-Swarm Squad F1 (GPT model infanteri-anti-swarm-f1, 2026-12-18) replaces the Anti-Swarm Robot F1. User: "squad
+    # anti swarm jumlah personel 2 prajurit", then 2026-12-18 "tambah jadi 3 orang, hp naik biaya naik" (2 x 240 HP at
+    # 160 iron lost 1v1 to an F2 SMG squad): 3 x 320 HP = 960, 260 iron / 850 energy / 20 s (proposal); speed = the
+    # model's Blender run, 3.36 m/s (heavy armour, 1:1 with the clip). It is
+    # infantry now, so it moves from the light-vehicle armour class to anti_swarm_infanteri (anti-infantry weapons).
+    dict(key="robot_anti_swarm", replace=True, name="Anti-Swarm Squad",
+         description="Three heavy troopers with twin machine guns", armour="ringan", iron=260, energy=850, seconds=20,
+         speed=3.36, move_armour=("ringan", "anti_swarm_infanteri"),
+         members=[dict(model="infanteri-anti-swarm-f1", count=3, hp=320, weapon=TWIN_MG)]),
     # Infantry Squad F2 (Gemini model, 2026-12-13) replaces the Infantry Robot F2. User: "isinya submachine gun semua
     # isi 5 orang dalam 1 squad". Stats approved by the user 2026-12-13, matched to the F1 Infantry Squad (810 HP,
     # ~108 DPS at 26 m, 240 iron): 5 x 150 HP = 750 HP, 5 x 25 DPS = 125 DPS but only 20 m, same cost and build time.
@@ -619,13 +636,22 @@ def prepare_squads(game, defs_code):
     -- One shot per living trooper of this type per reload, spread over it (Tools/recoil_regu.lua keeps it in step).
     weapon.burst, weapon.burstrate = {m["count"]}, {round(w["reload"] * .9 / m["count"], 4)}
     weapon.tracks = false   -- squad rounds never home (user 2026-12-12)
-    weapon.damage = {{default = {w["damage"]}{"".join(f", {c} = {round(w['damage'] * f, 2)}" for c, f in w.get("vs", {}).items())}}}
+{"" if "spread" not in w else f"""    weapon.customparams = weapon.customparams or {{}}
+    weapon.customparams.regu_sebar = "{w['spread']}"
+"""}    weapon.damage = {{default = {w["damage"]}{"".join(f", {c} = {round(w['damage'] * f, 2)}" for c, f in w.get("vs", {}).items())}}}
     weapons.{name} = weapon""")
         start = f"kecil(units.{key})" if squad.get("replace") else f'kecil(salin(units.{squad["base"]}))'
         place = "" if squad.get("replace") or squad.get("test") else f"""
     table.insert(units.{squad.get("factory", "pabrik_robot")}.buildOptions, "{key}")"""
         armour = "" if squad.get("replace") else f"""
     table.insert(fraksi.armor.{squad["armour"]}, "{key}")"""
+        if squad.get("move_armour"):
+            old_class, new_class = squad["move_armour"]
+            armour = f"""
+    for i = #fraksi.armor.{old_class}, 1, -1 do
+        if fraksi.armor.{old_class}[i] == "{key}" then table.remove(fraksi.armor.{old_class}, i) end
+    end
+    table.insert(fraksi.armor.{new_class}, "{key}")"""
         lua.append(f"""
 -- Experimental squad: {squad["name"]} ({", ".join(f'{m["count"]} {m["weapon"]["name"]}' for m in members)}).
 do
@@ -1187,7 +1213,7 @@ end
 """, 1)
 
 
-INK_UNITS = ("medium_artileri_f1", "medium_tank_destroyer_f1")
+INK_UNITS = ("medium_artileri_f1", "medium_tank_destroyer_f1", "ink_f1")   # ink_f1: Tools/ink_semua_f1.py
 
 
 def prepare_ink_lines(game):

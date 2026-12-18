@@ -64,6 +64,30 @@ def textures(paket, stem, picture):
     return {"piksel_tim": int((tex1[..., 3] > 128).sum()), "piksel_emisi": int((tex2[..., 0] > 128).sum())}
 
 
+# Clips cut down to the part the squad needs: {stem: {clip: (first frame, frame count)}}, 0-based on the exported clip.
+# Anti-Swarm F1 (GPT model, 2026-12-18): its fire clip is a whole demo burst (raise 15 frames, kicks every 3 frames,
+# lower). SquadTroopers restarts the fire clip on every round, so keep one kick period of both guns: frames 15-18
+# (frame 18 = frame 15, a seamless loop).
+TRIM = {"infanteri-anti-swarm-f1": {"fire": (15, 4)}}
+
+
+def trim_clips(path, stem):
+    cuts = TRIM.get(stem)
+    if not cuts:
+        return
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for clip in data["clips"]:
+        if clip["name"] not in cuts:
+            continue
+        first, count = cuts[clip["name"]]
+        assert first + count <= clip["frames"], f"{stem} {clip['name']}: cut past the clip"
+        for piece in clip["pieces"]:
+            for track in ("pos", "fwd", "up"):
+                piece[track] = piece[track][first * 3:(first + count) * 3]
+        clip["frames"], clip["loop"] = count, True
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
 def main():
     blend, key = Path(sys.argv[1]).resolve(), sys.argv[2]
     stem = key.replace("_", "-")
@@ -73,7 +97,10 @@ def main():
     line = next((l for l in run.stdout.splitlines() if l.startswith("PAKET ")), None)
     if line is None:
         sys.exit("Blender step failed:\n" + "\n".join(run.stdout.splitlines()[-25:]) + run.stderr[-2000:])
-    picture = next(iter(sorted(blend.parent.glob("still*3q*.png"))), None)
+    trim_clips(paket / "klip.json", stem)
+    # Optional third argument: the build picture (otherwise a still*3q*.png next to the .blend).
+    picture = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else \
+        next(iter(sorted(blend.parent.glob("still*3q*.png"))), None)
     info = textures(paket, stem, picture)
     unit = PROJECT / "Tools/recoil_units" / key
     for folder in ("objects3d", "unittextures", "unitpics"):

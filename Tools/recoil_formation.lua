@@ -145,15 +145,25 @@ local function destination(unit, s, frame, x, z, fx, fz)
     return s.arrivalYaw, stopped
 end
 
-function formation.update(unit, s, shape, frame, x, z, fx, fz, blocked)
+-- slots(n) gives the wedge for n members. Returns the wedge in use (its rank order is s.order).
+function formation.update(unit, s, slots, frame, x, z, fx, fz, blocked)
     s.frame = frame
-    local changed = not s.order or #s.order ~= s.alive
-    if not changed then
-        for _, i in ipairs(s.order) do if s.hp[i] <= 0 then changed = true; break end end
-    end
-    if changed then assign(s,shape) end
     local vx,_,vz = sp.GetUnitVelocity(unit)
     s.speed = math.sqrt(vx*vx + vz*vz)
+    -- A fallen member leaves its spot empty while the squad holds (user 2026-12-18: survivors slid into a dead
+    -- comrade's slot mid-fight, "gak natural"). The wedge closes up once the squad walks (over .5 m/s), so the move
+    -- is part of the march. A member that joins (reinforced at a Command Core) still gets a slot at once.
+    local joined, fallen = not s.order, false
+    if s.order then
+        local inOrder = {}
+        for _, i in ipairs(s.order) do
+            inOrder[i] = true
+            if s.hp[i] <= 0 then fallen = true end
+        end
+        for i, hp in ipairs(s.hp) do if hp > 0 and not inOrder[i] then joined = true end end
+    end
+    if joined or (fallen and s.speed > .5*8/30) then assign(s,slots(s.alive)) end
+    local shape = slots(#s.order)
     local old, oldYaw = s.settled, s.finalYaw
     s.finalYaw, s.settled = destination(unit,s,frame,x,z,fx,fz)
     if old and (not s.settled or oldYaw ~= s.finalYaw) then
@@ -187,6 +197,7 @@ function formation.update(unit, s, shape, frame, x, z, fx, fz, blocked)
     end
     s.virtualX = (s.virtualX or 0)*.86 + ax*.14
     s.virtualZ = (s.virtualZ or 0)*.86 + az*.14
+    return shape
 end
 
 function formation.offset(s, slot, rank)

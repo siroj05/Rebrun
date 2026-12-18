@@ -6,7 +6,9 @@ drawn in UV space as a dark line about 2.8 texels wide (WIDTH) at 2x the texture
 Tank's (4096 for a 2048 atlas) so the lines stay thin. Team colour (alpha) and emissive (tex2 red) texels are left
 alone; wheels and tracks get no lines.
 
-    python Tools/tambah_ink_lines.py <unit.glb> <tex1.png> <tex2.png> <out tex1.png>
+    python Tools/tambah_ink_lines.py <unit.glb> <tex1.png> <tex2.png> <out tex1.png> [--ukuran-asli]
+
+--ukuran-asli keeps tex1's size (lines drawn at 2x and averaged down); used for the batch in Tools/ink_semua_f1.py.
 """
 import json
 import struct
@@ -77,21 +79,31 @@ def panel_distance(path, size):
     return distance
 
 
-def ink(glb, tex1, tex2):
+def ink(glb, tex1, tex2, keep_size=False):
+    """keep_size: draw the lines at 2x, then average them down to tex1's own size (soft edges, no bigger file)."""
     t1 = Image.open(tex1).convert("RGBA")
+    assert t1.size[0] == t1.size[1], "square tex1 only"
     size = t1.size[0] * 2
     glow = Image.open(tex2).convert("RGBA").getchannel("R").resize(t1.size, Image.NEAREST)   # tex2 may be smaller
     keep = (np.asarray(t1)[..., 3] > 127) | (np.asarray(glow) > 127)
-    keep = np.asarray(Image.fromarray(keep.astype(np.uint8) * 255).resize((size, size), Image.NEAREST)) > 127
-    rgb = np.asarray(t1.convert("RGB").resize((size, size), Image.BICUBIC)).astype(np.float32) / 255
-    alpha = np.asarray(t1.getchannel("A").resize((size, size), Image.NEAREST))
-    amount = (1 - smooth(WIDTH[0], WIDTH[1], panel_distance(glb, size))) * .94 * ~keep
+    amount = (1 - smooth(WIDTH[0], WIDTH[1], panel_distance(glb, size))) * .94
+    if keep_size:
+        half = t1.size[0]
+        amount = amount.reshape(half, 2, half, 2).mean(axis=(1, 3)) * ~keep
+        rgb = np.asarray(t1.convert("RGB")).astype(np.float32) / 255
+        alpha = np.asarray(t1.getchannel("A"))
+    else:
+        keep = np.asarray(Image.fromarray(keep.astype(np.uint8) * 255).resize((size, size), Image.NEAREST)) > 127
+        amount = amount * ~keep
+        rgb = np.asarray(t1.convert("RGB").resize((size, size), Image.BICUBIC)).astype(np.float32) / 255
+        alpha = np.asarray(t1.getchannel("A").resize((size, size), Image.NEAREST))
     rgb += (PIGMENT - rgb) * amount[..., None]
     out = np.dstack([np.rint(np.clip(rgb * 255, 0, 255)).astype(np.uint8), alpha])
     return Image.fromarray(out, "RGBA"), float((amount > .3).mean())
 
 
 if __name__ == "__main__":
-    image, cover = ink(*sys.argv[1:4])
-    image.save(sys.argv[4])
+    args = [a for a in sys.argv[1:] if a != "--ukuran-asli"]
+    image, cover = ink(*args[:3], keep_size="--ukuran-asli" in sys.argv)
+    image.save(args[3])
     print(f"ink lines on {cover * 100:.1f}% of texels, {image.size[0]}px")

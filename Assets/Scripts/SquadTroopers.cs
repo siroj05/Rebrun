@@ -54,6 +54,10 @@ namespace Rts.Ui
         {
             internal Kit K;
             internal Transform Root, Muzzle;
+            // Second gun (moncong_2, e.g. Anti-Swarm F1 with a machine gun in each hand): rounds take the two barrels in
+            // turn, so both guns keep a stream going (user 2026-12-18: both fire continuously, no left-right volley).
+            internal Transform Muzzle2;
+            internal int Barrel;
             internal Transform[] Parts;
             internal Vector3 Slot, Position, Velocity, PreviousOffset, Offset;
             internal Vector2 Drift, DriftGoal;
@@ -154,6 +158,10 @@ namespace Rts.Ui
         /// <summary>Set while the unit is still being built (the troopers appear when it is done).</summary>
         internal bool Hidden { get; set; }
 
+        /// <summary>Test hook: every trooper's drawn position, NaN for the fallen.</summary>
+        internal Vector3[] TestPositions() =>
+            troopers.ConvertAll(t => t.Alive ? t.Position : new Vector3(float.NaN, 0f, float.NaN)).ToArray();
+
         /// <summary>Test hook: a living trooper stands inside a building's box.</summary>
         internal bool AnyInside()
         {
@@ -214,7 +222,7 @@ namespace Rts.Ui
                 var trooper = new Trooper
                 {
                     K = kit, Root = body.transform, Slot = slots[i], Parts = new Transform[kit.Set.Pieces.Length],
-                    Muzzle = body.transform.Find("moncong"),
+                    Muzzle = body.transform.Find("moncong"), Muzzle2 = body.transform.Find("moncong_2"),
                     Drift = Jitter(.22f), NextDrift = (float)random.NextDouble() * 3f
                 };
                 for (int part = 0; part < kit.Set.Pieces.Length; part++) trooper.Parts[part] = body.transform.Find(kit.Set.Pieces[part]);
@@ -547,7 +555,9 @@ namespace Rts.Ui
                 if (shooter.Current == shooter.K.Fire) { shooter.Time = 0f; shooter.Kicks++; }   // restart: the next kick
             }
             trooperIndex = troopers.IndexOf(shooter);
-            muzzle = shooter.Muzzle != null ? shooter.Muzzle.position : shooter.Root.position + Vector3.up * 1.4f;
+            var barrel = shooter.Muzzle;
+            if (shooter.Muzzle2 != null && (shooter.Barrel++ & 1) == 1) barrel = shooter.Muzzle2;
+            muzzle = barrel != null ? barrel.position : shooter.Root.position + Vector3.up * 1.4f;
             Log($"shot stream={salvo} trooper={trooperIndex}({(explicitSlot >= 0 ? "exact" : "near")}) yaw={yaw:0} recoilStart=({source.x:0.0},{source.z:0.0}) " +
                 $"trooperOff={Mathf.Sqrt(best):0.00}m muzzle=({muzzle.x:0.0},{muzzle.y:0.0},{muzzle.z:0.0}) clip={shooter.Current?.Name}" +
                 (shooter.Muzzle == null ? " NO-MUZZLE" : "") + (Mathf.Sqrt(best) > 1.5f ? " FAR-FROM-SLOT" : ""));

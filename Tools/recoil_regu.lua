@@ -590,6 +590,10 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
     if main then
         local dist = math.sqrt((bx - sx) ^ 2 + (by - sy) ^ 2 + (bz - sz) ^ 2)
         spread = SPREAD_NEAR + (SPREAD_FAR - SPREAD_NEAR) * math.min(1, dist / WeaponDefs[weapon].range)
+        -- Per-weapon scatter (weapon customParams.regu_sebar, Tools/prepare_recoil_live.py SQUADS spread): the Anti-Swarm
+        -- F1's two hand-held machine guns spray wide (user 2026-12-18: "aimnya agak menyebar nyebar").
+        local wcp = WeaponDefs[weapon].customParams
+        spread = spread * (tonumber(wcp and wcp.regu_sebar) or 1)
         local fx, fz = (bx - sx) / math.max(dist, 1e-6), (bz - sz) / math.max(dist, 1e-6)
         local fl = math.sqrt(fx * fx + fz * fz)
         local side, up = gauss() * spread * 8, gauss() * spread * 8
@@ -1339,8 +1343,7 @@ local function moveMembers(unit, s, frame)
         end
     end
     recordTrail(s, x, z)
-    local shape = slots(s.alive)
-    formation.update(unit,s,shape,frame,x,z,fx,fz,blocked)
+    local shape = formation.update(unit,s,slots,frame,x,z,fx,fz,blocked)
     -- Pause log (user 2026-12-13: "setiap beberapa langkah regu berhenti sejenak"): the Recoil unit itself slowing
     -- to a near stop while it still has a travel order, with what might have caused it.
     do
@@ -1366,6 +1369,8 @@ local function moveMembers(unit, s, frame)
         if hp <= 0 then s.members[i] = nil end
     end
     for rank, i in ipairs(s.order) do
+      -- s.order keeps a fallen member's rank (its spot stays empty) until the squad walks; skip it.
+      if s.hp[i] > 0 then
         local side, forward = formation.offset(s,shape[rank],rank)
         local m = s.members[i]
         local fresh = not m
@@ -1463,6 +1468,7 @@ local function moveMembers(unit, s, frame)
             sp.UnitScript.CallAsUnit(unit, env.SetKenaOffset, i-1, mx, mz)
             m.mx, m.mz = mx, mz
         end
+      end
     end
     -- Unity draws the troopers at THESE world positions (recoil_unity_faction2.lua squadOffsets). The kena pieces sit
     -- in the unit's frame and the unit still turns after this callin, so reading the pieces afterwards swung the whole
