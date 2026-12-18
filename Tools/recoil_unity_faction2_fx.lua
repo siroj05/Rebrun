@@ -16,6 +16,7 @@ local largeShellWeapons = {
 }
 local projectileProfiles = {}
 local rotaryWeapon, rotaryTank
+local mediumTank, mediumCannon
 local forwarded = {v2_muzzle = true, v2_death = true, v2_impact = true, v2_hit_unit = true, rts_benturan = true}
 
 -- Explosion supplies a position, but no ID for the struck object. Ground-height hits
@@ -86,6 +87,8 @@ function gadget:Initialize()
     end
     rotaryWeapon = WeaponDefNames.rts_tank_mbt_t2_f1_meriam
     rotaryTank = UnitDefNames.tank_mbt_t2_f1
+    mediumTank = UnitDefNames.medium_tank
+    if mediumTank then mediumCannon = mediumTank.weapons[1].weaponDef end
     local enlarged = {}
     for _, name in ipairs(largeShellWeapons) do
         local weapon = WeaponDefNames[name]
@@ -108,6 +111,8 @@ function gadget:ProjectileCreated(id, owner, weapon)
     if weapon then live[id] = projectileProfiles[weapon] end
     if not owner then return end
     local ownerDef = sp.GetUnitDefID(owner)
+    -- FIRE drives the main barrel's recoil. The two MG projectiles and their muzzle FX travel separately.
+    if mediumTank and ownerDef == mediumTank.id and weapon ~= mediumCannon then return end
     if rotaryTank and ownerDef == rotaryTank.id then
         if not rotaryWeapon or weapon ~= rotaryWeapon.id then return end
     elseif not animatedVehicles[ownerDef] then

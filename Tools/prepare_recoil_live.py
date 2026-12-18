@@ -1187,6 +1187,50 @@ end
 """, 1)
 
 
+def prepare_medium_tank_f1(game, defs_code):
+    """Medium Tank F1 with the user's new model (user 2026-12-17, blender-assets/fraksi-1/medium-tank-f1-t1), replacing
+    the old one. Same file names (medium-tank.glb, medium-tank-bangkai.glb, medium-tank.png), so v3's copies are
+    overwritten; Medium Tank F2 keeps its own model and script. The rig (Tools/recoil_units/medium_tank_f1/
+    medium_tank-rig.lua) is found before v3's flat medium_tank_rig.lua: tracks and wheels are driven by Unity. Script
+    scripts/medium_tank_f1.lua: main gun on the turret plus the cupola machine gun (a rifleman in the open cupola,
+    user: "infantry yang memegang senapan mesin tanknya") as weapon 2 and the hull gun as weapon 3.
+    Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/medium_tank_f1"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "medium_tank-rig.lua", game / "gamedata/medium_tank-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_medium_tank_f1.lua", game / "scripts/medium_tank_f1.lua")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Medium Tank F1, user's model (2026-12-17). Runs after fraksi2.lua, so Medium Tank F2 (a deep copy) keeps
+-- its own script and weapons. Both machine guns share stats, with independent aim and reload.
+do
+    local def = units.medium_tank
+    def.script = "medium_tank_f1.lua"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "39 28 56", "0 14 -4"
+    def.weapons[2] = {name = "rts_medium_tank_mg", onlytargetcategory = "DARAT"}
+    def.weapons[3] = {name = "rts_medium_tank_smg", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 120}
+    local function machineGun(name)
+        local mg = {}
+        for k, v in pairs(assert(weapons.rts_pengintai, "rts_pengintai missing")) do mg[k] = v end
+        mg.customparams = {}
+        for k, v in pairs(weapons.rts_pengintai.customparams or {}) do mg.customparams[k] = v end
+        -- Proposal (user 2026-12-18: "lemah, aimnya jelek, pelurunya nyebar, angle terbatas"): 6 every 0.15 s
+        -- (40 DPS vs infantry), 30 m like the Rocket Artillery SMGs, full target lead, no spread.
+        mg.name, mg.range, mg.reloadtime = name, 30 * 8, .15
+        mg.burst, mg.burstrate = 1, .1
+        mg.predictboost, mg.accuracy, mg.sprayangle = 1, 0, 0
+        mg.damage = {default = 6, ringan = 6, berat = 1.5, bangunan = 1.2, anti_swarm_infanteri = 7}
+        return mg
+    end
+    weapons.rts_medium_tank_mg = machineGun("Cupola Machine Gun")
+    weapons.rts_medium_tank_smg = machineGun("Hull Machine Gun")
+end
+""", 1)
+
+
 def prepare_rocket_artillery_t2_f2(game, defs_code):
     """Rocket Artillery T2 F2, only in experimental (user 2026-12-16). Model: blender-assets/fraksi-2/rocket-artillery-
     f2-t2 (detail model rigged and packaged by rig_peluncur_f2_t2.py, buat_mesh_game_f2_t2.py and
@@ -1910,6 +1954,7 @@ end
     defs_code = prepare_rocket_artillery_t2(game, defs_code)
     defs_code = prepare_rocket_artillery_t2_f2(game, defs_code)
     defs_code = prepare_riot_tank_f1(game, defs_code)
+    defs_code = prepare_medium_tank_f1(game, defs_code)
     defs.write_text("local source = (function()\n" + defs_code + """
 end)()
 -- Artillery damage (user 2026-12-10: "setuju ubah stats nya", Claude's proposal from the BAR comparison). BAR T1

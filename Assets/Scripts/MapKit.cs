@@ -332,6 +332,8 @@ namespace Rts.Ui
             var data = Resources.Load<TextAsset>(MapKit.Folder + "FloraKit");
             if (data == null) return;
             var lit = Shader.Find("Universal Render Pipeline/Lit");
+            var wind = Resources.Load<Shader>(MapKit.Folder + "FloraWind");
+            if (wind != null && !wind.isSupported) wind = null;
             var cache = new Dictionary<string, Texture2D>();
             using var reader = new BinaryReader(new MemoryStream(data.bytes));
             if (Encoding.ASCII.GetString(reader.ReadBytes(4)) != "FKT1") throw new InvalidDataException("FloraKit.bytes");
@@ -372,10 +374,18 @@ namespace Rts.Ui
                     mesh.SetTriangles(indices, 0);
                     mesh.RecalculateBounds();
                     owned.Add(mesh);
-                    var material = new Material(lit) { name = name, enableInstancing = true };
+                    bool sways = wind != null && kit[slot].kind != "rock";
+                    var material = new Material(sways ? wind : lit) { name = name, enableInstancing = true };
                     // Blender colours are linear; Unity converts colour properties from sRGB.
                     material.SetColor("_BaseColor", color.gamma);
                     material.SetFloat("_Smoothness", Mathf.Clamp01(smoothness));
+                    if (sways)
+                    {
+                        bool canopy = (flags & 2) != 0;
+                        bool crown = i > 0;
+                        material.SetFloat("_WindAmp", kit[slot].kind == "bush" ? .16f : .30f);
+                        material.SetFloat("_FlutterAmp", canopy ? .055f : crown ? .030f : 0f);
+                    }
                     if (texture.Length > 0)
                     {
                         if (!cache.TryGetValue(texture, out var map))

@@ -89,6 +89,7 @@ namespace Rts.Ui
             if (request.stage is "efekbenturan" && ui != null) yield return ImpactFxRun(ui);
             if (request.stage is "efekmeriam" && ui != null) yield return CannonFxRun(ui);
             if (request.stage is "poseinfanteri" && ui != null) yield return InfantryPoseRun(ui);
+            if (request.stage is "anginpohon") yield return TreeWindRun();
             if (request.stage is "kamuflase" && ui != null) yield return CamoRun(ui);
             if (request.stage is "rombongan" && ui != null) yield return GroupRun(ui);
             if (request.stage is "ledakan") yield return BlastRun();
@@ -111,6 +112,7 @@ namespace Rts.Ui
             if (request.stage is "regu" && ui != null) yield return SquadRun(ui);
             if (request.stage is "regucampur" && ui != null) yield return MixedSquadRun(ui);
             if (request.stage is "riottank" && ui != null) yield return RiotTankRun(ui);
+            if (request.stage is "mediumtank" && ui != null) yield return RiotTankRun(ui, "medium_tank", "mg", "medium-f1");
             if (request.stage is "regubelok" && ui != null) yield return TurnSquadRun(ui);
             if (request.stage is "regupalung" && ui != null) yield return TrenchSquadRun(ui);
             if (request.stage is "regu4" && ui != null) yield return FourSquadsRun(ui);
@@ -733,9 +735,11 @@ namespace Rts.Ui
 
         // Riot Tank F1 with the user's tracked model (2026-12-17): drives toward an enemy F2 infantry squad, the turret
         // and the hull machine gun (weapon 2, front arc) must turn and the squad must lose troopers. Shots: driving,
-        // firing.
-        private IEnumerator RiotTankRun(RtsInterface ui)
+        // firing. Also run for the Medium Tank F1 (user model 2026-12-17): second part "mg" is the cupola gun on the
+        // turret, so its turn is measured in world space (it also turns with the turret).
+        private IEnumerator RiotTankRun(RtsInterface ui, string key = "riot_tank", string second = "smg", string tag = "riot-f1")
         {
+            bool onTurret = second == "mg";
             // Created directly (not through the menu's UI scheduler, which did not tick in this editor session).
             Faction2Match match;
             try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
@@ -762,25 +766,25 @@ namespace Rts.Ui
             }
             Pose(world.View, world.SurfaceHeight, (tankAt + enemyAt) * .5f, 40f, 50f, 0f);
             yield return new WaitForSecondsRealtime(.7f);
-            Spawn("riot_tank", 0, tankAt);
+            Spawn(key, 0, tankAt);
             yield return new WaitForSecondsRealtime(1.5f);
-            int tank = match.TestIds("riot_tank").Single();
+            int tank = match.TestIds(key).Single();
             Note($"RIOT drive rigs: {match.TestDriveRigs()}");
             Transform Part(string name) => match.TestPose(tank, out _, out _)
                 ? match.GetComponentsInChildren<Transform>(true).Where(t => t.name == name)
                     .OrderBy(t => Vector3.Distance(t.position, match.TestPosition(tank))).FirstOrDefault()
                 : null;
             var turret = Part("turret");
-            var smg = Part("smg");
-            if (turret == null || smg == null) throw new InvalidOperationException("Riot tank model lacks turret/smg parts");
+            var smg = Part(second);
+            if (turret == null || smg == null) throw new InvalidOperationException($"{key} model lacks turret/{second} parts");
             var turretRest = turret.localRotation;
-            var smgRest = smg.localRotation;
+            var smgRest = onTurret ? smg.rotation : smg.localRotation;
             Vector3 start = match.TestPosition(tank);
             match.TestMove(tankAt + Vector3.right * 14f, new[] { tank });
             yield return new WaitForSecondsRealtime(3f);
             Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), 12f, 40f, 200f);
             yield return new WaitForSecondsRealtime(.3f);
-            yield return Capture(world.View, "riot-f1-jalan.png");
+            yield return Capture(world.View, tag + "-jalan.png");
             Note($"RIOT drove {Vector3.Distance(start, match.TestPosition(tank)):0.0} m in 3 s");
             Spawn("robot_infanteri_f2", 1, enemyAt);
             int enemies0 = 0;
@@ -791,7 +795,7 @@ namespace Rts.Ui
             {
                 enemies0 = Math.Max(enemies0, match.TestIdsAnyTeam("robot_infanteri_f2"));
                 turretMax = Mathf.Max(turretMax, Quaternion.Angle(turretRest, turret.localRotation));
-                smgMax = Mathf.Max(smgMax, Quaternion.Angle(smgRest, smg.localRotation));
+                smgMax = Mathf.Max(smgMax, Quaternion.Angle(smgRest, onTurret ? smg.rotation : smg.localRotation));
                 if (!shot && smgMax > 5f && turretMax > 5f && Time.realtimeSinceStartup > fightEnd - 20f)
                 {
                     shot = true;
@@ -799,14 +803,25 @@ namespace Rts.Ui
                     var at = match.TestPosition(tank);
                     Pose(world.View, world.SurfaceHeight, Vector3.Lerp(at, enemyAt, .3f), 16f, 45f, 180f);
                     yield return new WaitForSecondsRealtime(.4f);
-                    yield return Capture(world.View, "riot-f1-tembak.png");
+                    yield return Capture(world.View, tag + "-tembak.png");
+                    if (onTurret)
+                    {
+                        var toEnemy = enemyAt - at;
+                        float Bearing(Vector3 v) => Mathf.Atan2(v.x, v.z) * Mathf.Rad2Deg;
+                        Note($"MG yaw vs turret {Mathf.DeltaAngle(Bearing(turret.forward), Bearing(smg.forward)):0} deg, " +
+                             $"turret vs target {Mathf.DeltaAngle(Bearing(toEnemy), Bearing(turret.forward)):0} deg, " +
+                             $"mg vs target {Mathf.DeltaAngle(Bearing(toEnemy), Bearing(smg.forward)):0} deg");
+                        Pose(world.View, world.SurfaceHeight, at, 7f, 40f, 150f);
+                        yield return new WaitForSecondsRealtime(.4f);
+                        yield return Capture(world.View, tag + "-dekat.png");
+                    }
                     match.SetPaused(false);
                 }
                 yield return new WaitForSecondsRealtime(.1f);
             }
             Note($"RIOT turret turned up to {turretMax:0} deg, hull gun up to {smgMax:0} deg; squad {match.TestSquadInfo()}");
             if (turretMax < 5f) throw new InvalidOperationException("Riot tank turret never turned");
-            if (smgMax < 3f) throw new InvalidOperationException("Riot tank hull machine gun never turned");
+            if (smgMax < 3f) throw new InvalidOperationException($"{key} {second} never turned");
         }
 
         // Fire test (10 Light Tanks shooting): are tracers moving every rendered frame, or in steps?
@@ -2907,6 +2922,106 @@ namespace Rts.Ui
             match.gameObject.SetActive(false);
             Destroy(match.gameObject);
             yield return new WaitForSecondsRealtime(1f);
+        }
+
+        // Live Play Mode check for gentle GPU-instanced tree wind sway on both FloraRenderer (puncakedit) and PuncakFlora (puncak).
+        private IEnumerator TreeWindRun()
+        {
+            var shader = Resources.Load<Shader>(MapKit.Folder + "FloraWind");
+            Note($"WIND shader loaded={shader != null} supported={shader != null && shader.isSupported} name={(shader != null ? shader.name : "null")}");
+            if (shader == null || !shader.isSupported)
+            {
+                errors.Add("FloraWind shader missing or unsupported");
+                yield break;
+            }
+            var maps = new[] { ("puncakedit", "Green Peak"), ("puncak", "Puncak Hijau") };
+            foreach (var (key, title) in maps)
+            {
+                GalanganPathTest map = null;
+                try { map = GalanganPathTest.Create(key, title, terrainOnly: true); }
+                catch (Exception exception) { Note($"FAIL {key} create: {exception.Message}"); continue; }
+                map.Suspended = true;
+                yield return null;
+                yield return null;
+                var camera = map.View;
+                foreach (var (tag, focus, size, pitch, yaw) in new[]
+                {
+                    ("close", new Vector3(-272f, 0f, 88f), 26f, 36f, 15f),
+                    ("mid", new Vector3(-300f, 0f, 40f), 85f, 52f, 0f),
+                })
+                {
+                    Pose(camera, map.SurfaceHeight, focus, size, pitch, yaw);
+                    yield return null;
+                    yield return null;
+                    Color32[] frameA = null, frameB = null;
+                    float tA = Time.time;
+                    yield return CaptureWithPixels(camera, $"angin-{key}-{tag}-a.png", p => frameA = p);
+                    yield return new WaitForSeconds(2.2f);
+                    float tB = Time.time;
+                    yield return CaptureWithPixels(camera, $"angin-{key}-{tag}-b.png", p => frameB = p);
+                    if (frameA != null && frameB != null && frameA.Length == frameB.Length)
+                    {
+                        int changed = 0, maxDelta = 0;
+                        var diff = new Color32[frameA.Length];
+                        for (int i = 0; i < frameA.Length; i++)
+                        {
+                            int dr = Mathf.Abs(frameA[i].r - frameB[i].r);
+                            int dg = Mathf.Abs(frameA[i].g - frameB[i].g);
+                            int db = Mathf.Abs(frameA[i].b - frameB[i].b);
+                            int d = Mathf.Max(dr, Mathf.Max(dg, db));
+                            if (d > maxDelta) maxDelta = d;
+                            if (d >= 12) changed++;
+                            byte bgR = (byte)(frameA[i].r * 4 / 10);
+                            byte bgG = (byte)(frameA[i].g * 4 / 10);
+                            byte bgB = (byte)(frameA[i].b * 4 / 10);
+                            byte glow = (byte)Mathf.Min(255, d * 5);
+                            diff[i] = d >= 10
+                                ? new Color32((byte)Mathf.Min(255, bgR + glow / 3), (byte)Mathf.Min(255, bgG + glow), (byte)Mathf.Min(255, bgB + glow), 255)
+                                : new Color32(bgR, bgG, bgB, 255);
+                        }
+                        float pct = 100f * changed / frameA.Length;
+                        Note($"WIND {key}/{tag} dt={tB - tA:0.00}s changed={changed} ({pct:0.00}%) maxDelta={maxDelta}");
+                        var diffTex = new Texture2D(ShotWidth, ShotHeight, TextureFormat.RGB24, false);
+                        diffTex.SetPixels32(diff);
+                        diffTex.Apply();
+                        File.WriteAllBytes(Path.Combine(Folder, $"angin-{key}-{tag}-diff.png"), diffTex.EncodeToPNG());
+                        Destroy(diffTex);
+                    }
+                }
+                if (key == "puncakedit")
+                {
+                    Pose(camera, map.SurfaceHeight, new Vector3(-300f, 0f, 40f), 120f, 50f, 0f);
+                    yield return Benchmark(camera, fps => Note($"FPS {key} wind mid 1080p {fps:0.0}"));
+                }
+                map.gameObject.SetActive(false);
+                Destroy(map.gameObject);
+                yield return null;
+            }
+        }
+
+        private IEnumerator CaptureWithPixels(Camera camera, string name, Action<Color32[]> onPixels)
+        {
+            var previous = camera.targetTexture;
+            float aspect = camera.aspect;
+            var target = new RenderTexture(ShotWidth, ShotHeight, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
+            target.Create();
+            camera.targetTexture = target;
+            camera.aspect = ShotWidth / (float)ShotHeight;
+            yield return null;
+            if (!Application.isBatchMode) yield return new WaitForEndOfFrame();
+            var active = RenderTexture.active;
+            RenderTexture.active = target;
+            var image = new Texture2D(ShotWidth, ShotHeight, TextureFormat.RGB24, false);
+            image.ReadPixels(new Rect(0, 0, ShotWidth, ShotHeight), 0, 0);
+            RenderTexture.active = active;
+            onPixels?.Invoke(image.GetPixels32());
+            File.WriteAllBytes(Path.Combine(Folder, name), image.EncodeToPNG());
+            Note($"SHOT {name}");
+            Destroy(image);
+            camera.targetTexture = previous;
+            camera.aspect = aspect;
+            target.Release();
+            Destroy(target);
         }
 
         private IEnumerator GameViews()

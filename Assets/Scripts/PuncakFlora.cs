@@ -43,6 +43,8 @@ namespace Rts.Ui
         private void Read(byte[] data, string textures)
         {
             var lit = Shader.Find("Universal Render Pipeline/Lit");
+            var wind = Resources.Load<Shader>(MapKit.Folder + "FloraWind");
+            if (wind != null && !wind.isSupported) wind = null;
             var cache = new Dictionary<string, Texture2D>();
             using var reader = new BinaryReader(new MemoryStream(data));
             if (Encoding.ASCII.GetString(reader.ReadBytes(4)) != "FLR1") throw new InvalidDataException("Flora.bytes");
@@ -51,6 +53,9 @@ namespace Rts.Ui
             for (int p = 0; p < prototypes; p++)
             {
                 string name = Text(reader);
+                bool sways = wind != null && !name.StartsWith("Batu", System.StringComparison.OrdinalIgnoreCase);
+                bool isTajuk = name.IndexOf("Tajuk", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isKanopi = name.IndexOf("Kanopi", System.StringComparison.OrdinalIgnoreCase) >= 0;
                 int partCount = reader.ReadInt32();
                 var made = new List<Part>();
                 for (int i = 0; i < partCount; i++)
@@ -81,10 +86,16 @@ namespace Rts.Ui
                     mesh.RecalculateBounds();
                     owned.Add(mesh);
 
-                    var material = new Material(lit) { name = name, enableInstancing = true };
+                    var material = new Material(sways ? wind : lit) { name = name, enableInstancing = true };
                     // Blender colours are linear; Unity converts colour properties from sRGB.
                     material.SetColor("_BaseColor", color.gamma);
                     material.SetFloat("_Smoothness", Mathf.Clamp01(smoothness));
+                    if (sways)
+                    {
+                        bool canopy = (flags & 2) != 0 || isKanopi;
+                        material.SetFloat("_WindAmp", .30f);
+                        material.SetFloat("_FlutterAmp", canopy ? .055f : isTajuk ? .030f : 0f);
+                    }
                     if (texture.Length > 0)
                     {
                         if (!cache.TryGetValue(texture, out var map)) cache[texture] = map = Resources.Load<Texture2D>(textures + texture);

@@ -67,8 +67,11 @@ def model(source, texture_dir=GAME / "unittextures"):
             faces.tofile(out)
     for i, texture in enumerate(textures, start=1):
         shutil.copyfile(texture_dir / texture, OUTPUT / f"{source.stem}-t{i}.png")
-    # Faction 1 vehicles and robots wear the grey camo in experimental (sources stay untouched).
-    if source.stem.removesuffix("-bangkai") in kamuflase_abu_f1.STEMS:
+    # The experimental medium tank bakes grey paint before its rust and panel lines.
+    # Recolouring that finished atlas would misidentify oxide as brown camouflage.
+    stem = source.stem.removesuffix("-bangkai")
+    baked_grey = stem == "medium-tank" and texture_dir != GAME / "unittextures"
+    if stem in kamuflase_abu_f1.STEMS and not baked_grey:
         t1, t2 = (np.asarray(Image.open(texture_dir / t).convert("RGBA")) for t in textures)
         Image.fromarray(kamuflase_abu_f1.recolor(t1, t2)[0]).save(OUTPUT / f"{source.stem}-t1.png")
 
