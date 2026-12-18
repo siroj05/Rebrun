@@ -1187,6 +1187,20 @@ end
 """, 1)
 
 
+INK_UNITS = ("medium_artileri_f1", "medium_tank_destroyer_f1")
+
+
+def prepare_ink_lines(game):
+    """F1 units with ink panel lines (user 2026-12-18: "medium artillery tambahin ink lines juga", "tank medium
+    destroyer kasih ink lines"): v3's model with tex1 redrawn by Tools/tambah_ink_lines.py (4096, like the Medium Tank
+    F1) into Tools/recoil_units/<unit>. Same file names, so v3's copies are overwritten; the F2 versions keep theirs."""
+    for unit in INK_UNITS:
+        source = PROJECT / "Tools/recoil_units" / unit
+        for folder in ("objects3d", "unittextures"):
+            for file in (source / folder).iterdir():
+                shutil.copy2(file, game / folder / file.name)
+
+
 def prepare_medium_tank_f1(game, defs_code):
     """Medium Tank F1 with the user's new model (user 2026-12-17, blender-assets/fraksi-1/medium-tank-f1-t1), replacing
     the old one. Same file names (medium-tank.glb, medium-tank-bangkai.glb, medium-tank.png), so v3's copies are
@@ -1955,6 +1969,7 @@ end
     defs_code = prepare_rocket_artillery_t2_f2(game, defs_code)
     defs_code = prepare_riot_tank_f1(game, defs_code)
     defs_code = prepare_medium_tank_f1(game, defs_code)
+    prepare_ink_lines(game)
     defs.write_text("local source = (function()\n" + defs_code + """
 end)()
 -- Artillery damage (user 2026-12-10: "setuju ubah stats nya", Claude's proposal from the BAR comparison). BAR T1
