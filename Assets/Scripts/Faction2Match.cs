@@ -1478,7 +1478,7 @@ namespace Rts.Ui
                 case "COMBATFX": ReceiveCombatEffect(p); break;
                 case "FIRE":
                     if (units.TryGetValue(int.Parse(p[3]), out var shooter))
-                        shooter.TrackedMotion?.Fire(int.Parse(p[2]));
+                        shooter.TrackedMotion?.Fire(int.Parse(p[2]), p.Length > 7 ? int.Parse(p[7]) : 0);
                     break;
                 case "PIECE":
                     if (units.TryGetValue(int.Parse(p[1]), out var owner) && owner.Parts.TryGetValue(p[2], out var part)

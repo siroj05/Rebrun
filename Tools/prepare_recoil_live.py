@@ -1271,6 +1271,60 @@ end
 """, 1)
 
 
+def prepare_heavy_tank_f1(game, defs_code):
+    """Heavy Tank F1 T1 with the user's new model (user 2026-12-18, blender-assets/fraksi-1/heavy-tank-f1: twin main gun,
+    roof and bow machine guns, F1 grey camo and rust baked in), replacing the old one. Same file names (heavy-tank.glb,
+    heavy-tank-bangkai.glb, heavy-tank.png), so v3's copies and the ink_f1 version are overwritten: call after
+    prepare_ink_lines. Rig Tools/recoil_units/heavy_tank_f1/heavy_tank-rig.lua (tracks and wheels driven by Unity),
+    script scripts/heavy_tank_f1.lua (Tools/recoil_heavy_tank_f1.lua, laid out like the Medium Tank F1). Heavy Tank F2
+    keeps its own model and script. Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/heavy_tank_f1"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "heavy_tank-rig.lua", game / "gamedata/heavy_tank-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_heavy_tank_f1.lua", game / "scripts/heavy_tank_f1.lua")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Heavy Tank F1, user's model (2026-12-18). Runs after fraksi2.lua, so Heavy Tank F2 (a deep copy) keeps
+-- its own script and weapons. Weapon 1: heavy twin cannon, no burst (user 2026-12-18: "bukan senapan mesin burst lagi,
+-- tapi canon berat, nembaknya kiri kanan"): one 105 shell every 1.75 s, left and right barrel in turn (same DPS as the
+-- old 2 x 105 burst per 3.5 s). Machine guns (user 2026-12-18: "mg bawah dua larasnya, kiri kanan secara cepat, mg atas
+-- lebih lambat"; "aim buat mg dibuat jelek, dmg kecil aja sering nyebar"), proposal, both 20 DPS vs infantry (half the
+-- Medium Tank F1's), 30 m, wide spray: bow gun 2 every 0.1 s (barrels in turn), roof gun 6 every 0.3 s.
+do
+    local def = units.heavy_tank
+    local cannon = {}
+    for k, v in pairs(weapons.rts_meriam_berat) do cannon[k] = v end
+    cannon.customparams = {}
+    for k, v in pairs(weapons.rts_meriam_berat.customparams or {}) do cannon.customparams[k] = v end
+    cannon.burst, cannon.burstrate, cannon.reloadtime = 1, nil, 1.75
+    weapons.rts_heavy_tank_f1_cannon = cannon
+    def.weapons[1] = {name = "rts_heavy_tank_f1_cannon", onlytargetcategory = "DARAT"}
+    def.script = "heavy_tank_f1.lua"
+    def.customparams.ganti_moncong = nil
+    def.collisionvolumescales, def.collisionvolumeoffsets = "35 31 70", "0 15 4"
+    def.weapons[2] = {name = "rts_heavy_tank_mg", onlytargetcategory = "DARAT"}
+    def.weapons[3] = {name = "rts_heavy_tank_smg", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 120}
+    local function machineGun(name, reload, scale)
+        local mg = {}
+        for k, v in pairs(assert(weapons.rts_pengintai, "rts_pengintai missing")) do mg[k] = v end
+        mg.customparams = {}
+        for k, v in pairs(weapons.rts_pengintai.customparams or {}) do mg.customparams[k] = v end
+        mg.name, mg.range, mg.reloadtime = name, 30 * 8, reload
+        mg.burst, mg.burstrate = 1, .1
+        mg.predictboost, mg.accuracy, mg.sprayangle = .5, .06, .1
+        mg.damage = {default = 6 * scale, ringan = 6 * scale, berat = 1.5 * scale, bangunan = 1.2 * scale,
+                     anti_swarm_infanteri = 7 * scale}
+        return mg
+    end
+    weapons.rts_heavy_tank_mg = machineGun("Roof Machine Gun", .3, 1)
+    weapons.rts_heavy_tank_smg = machineGun("Bow Machine Gun", .1, 1 / 3)
+end
+""", 1)
+
+
 def prepare_rocket_artillery_t2_f2(game, defs_code):
     """Rocket Artillery T2 F2, only in experimental (user 2026-12-16). Model: blender-assets/fraksi-2/rocket-artillery-
     f2-t2 (detail model rigged and packaged by rig_peluncur_f2_t2.py, buat_mesh_game_f2_t2.py and
@@ -1996,6 +2050,7 @@ end
     defs_code = prepare_riot_tank_f1(game, defs_code)
     defs_code = prepare_medium_tank_f1(game, defs_code)
     prepare_ink_lines(game)
+    defs_code = prepare_heavy_tank_f1(game, defs_code)
     defs.write_text("local source = (function()\n" + defs_code + """
 end)()
 -- Artillery damage (user 2026-12-10: "setuju ubah stats nya", Claude's proposal from the BAR comparison). BAR T1

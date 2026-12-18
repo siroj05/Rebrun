@@ -17,6 +17,8 @@ local largeShellWeapons = {
 local projectileProfiles = {}
 local rotaryWeapon, rotaryTank
 local mediumTank, mediumCannon
+-- Tanks whose extra weapons (machine guns) must not kick the main barrel: unitDefID -> main weapon def.
+local mainGunOnly = {}
 local forwarded = {v2_muzzle = true, v2_death = true, v2_impact = true, v2_hit_unit = true, rts_benturan = true}
 
 -- Explosion supplies a position, but no ID for the struck object. Ground-height hits
@@ -89,6 +91,11 @@ function gadget:Initialize()
     rotaryTank = UnitDefNames.tank_mbt_t2_f1
     mediumTank = UnitDefNames.medium_tank
     if mediumTank then mediumCannon = mediumTank.weapons[1].weaponDef end
+    -- Heavy Tank F1 (user 2026-12-18: "ketika mg nembak main cannon geter"): roof and bow MGs.
+    for _, name in ipairs({"medium_tank", "heavy_tank"}) do
+        local def = UnitDefNames[name]
+        if def and def.weapons[1] then mainGunOnly[def.id] = def.weapons[1].weaponDef end
+    end
     local enlarged = {}
     for _, name in ipairs(largeShellWeapons) do
         local weapon = WeaponDefNames[name]
@@ -112,7 +119,7 @@ function gadget:ProjectileCreated(id, owner, weapon)
     if not owner then return end
     local ownerDef = sp.GetUnitDefID(owner)
     -- FIRE drives the main barrel's recoil. The two MG projectiles and their muzzle FX travel separately.
-    if mediumTank and ownerDef == mediumTank.id and weapon ~= mediumCannon then return end
+    if mainGunOnly[ownerDef] and weapon ~= mainGunOnly[ownerDef] then return end
     if rotaryTank and ownerDef == rotaryTank.id then
         if not rotaryWeapon or weapon ~= rotaryWeapon.id then return end
     elseif not animatedVehicles[ownerDef] then
@@ -123,6 +130,7 @@ function gadget:ProjectileCreated(id, owner, weapon)
     if not muzzle then return end
     local x, y, z = sp.GetUnitPiecePosDir(owner, muzzle)
     if not x then return end
+    local fired = 1                      -- muzzle number (moncong = 1, moncong_2 = 2, ...): Unity kicks that barrel
     if pieces.moncong_2 then
         local px, py, pz = sp.GetProjectilePosition(id)
         if px then
@@ -132,15 +140,15 @@ function gadget:ProjectileCreated(id, owner, weapon)
                 local sx, sy, sz = sp.GetUnitPiecePosDir(owner, pieces["moncong_" .. index])
                 if sx then
                     local distance = (sx-px)^2 + (sy-py)^2 + (sz-pz)^2
-                    if distance < nearest then x, y, z, nearest = sx, sy, sz, distance end
+                    if distance < nearest then x, y, z, nearest, fired = sx, sy, sz, distance, index end
                 end
                 index = index + 1
             end
         end
     end
     fireSerial = fireSerial + 1
-    pendingFire[#pendingFire + 1] = string.format("%d,%d,%d,%.3f,%.3f,%.3f",
-        fireSerial, sp.GetGameFrame(), owner, x, y, z)
+    pendingFire[#pendingFire + 1] = string.format("%d,%d,%d,%.3f,%.3f,%.3f,%d",
+        fireSerial, sp.GetGameFrame(), owner, x, y, z, fired)
 end
 function gadget:ProjectileDestroyed(id)
     live[id] = nil

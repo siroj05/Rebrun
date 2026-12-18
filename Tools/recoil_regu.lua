@@ -55,6 +55,14 @@ local SLOT_SWITCH_MARGIN = 3.0 * 8     -- elmos hysteresis before switching off 
 -- Accuracy (user 2026-12-12): each round aims at a point scattered around the target, Gaussian, sideways and up/down.
 -- Spread (metres, one standard deviation) grows linearly with distance: close shots mostly hit, long ones often miss.
 local SPREAD_NEAR, SPREAD_FAR = .05, .32
+-- Tank cannons vs squads (user 2026-12-18: "semua canon tank di nerf klo nembak squad sering miss"): a shell fired at a
+-- squad leaves with a Gaussian error of TANK_SPREAD_SIDE sideways and TANK_SPREAD_RANGE along the line (metres, one
+-- standard deviation, any distance), so it often lands beside the troopers. Every gun of a tracked/wheeled vehicle
+-- (found by its track/wheel rig), not the artillery arc weapons that already scatter. Machine guns too (user: "semua mg
+-- di tank di nerf hal yang sama"), with a tighter error since a bullet has no blast: MG_SPREAD_*.
+local TANK_SPREAD_SIDE, TANK_SPREAD_RANGE = 2.5 * 8, 3.5 * 8
+local MG_SPREAD_SIDE, MG_SPREAD_RANGE = 1.3 * 8, 1.3 * 8
+local tankCannon = {}   -- weaponDefID -> {side, range} error in elmos
 local function gauss()   -- Box-Muller, synced math.random
     local u = math.max(math.random(), 1e-9)
     return math.sqrt(-2 * math.log(u)) * math.cos(2 * math.pi * math.random())
@@ -478,10 +486,28 @@ local function ballisticVel(sx, sy, sz, bx, by, bz, speed, gravity, komp)
     return svx / speed, svy / speed, svz / speed, svx, spawnVy, svz
 end
 
+local function scatterTankShell(projectile, spread)
+    local kind, target = sp.GetProjectileTarget(projectile)
+    if kind ~= string.byte("u") or not squads[target] then return end
+    local x, _, z = sp.GetProjectilePosition(projectile)
+    local vx, vy, vz = sp.GetProjectileVelocity(projectile)
+    local _, _, _, _, _, _, tx, _, tz = sp.GetUnitPosition(target, true, true)
+    if not (x and vx and tx) then return end
+    local d = math.sqrt((tx - x)^2 + (tz - z)^2)
+    if d < 16 then return end
+    local a = gauss() * spread[1] / d
+    local k = math.max(.5, math.min(1.6, 1 + gauss() * spread[2] / d))
+    local c, sn = math.cos(a), math.sin(a)
+    sp.SetProjectileVelocity(projectile, (vx * c - vz * sn) * k, vy, (vx * sn + vz * c) * k)
+end
+
 function gadget:ProjectileCreated(projectile, owner, weapon)
     if spawning then return end
     local s = owner and squads[owner]
-    if not s then return end
+    if not s then
+        if tankCannon[weapon] and owner then scatterTankShell(projectile, tankCannon[weapon]) end
+        return
+    end
     local w = s.t.number[weapon]
     if not w then return end
     local frame = sp.GetGameFrame()
@@ -1619,5 +1645,29 @@ function gadget:Initialize()
         end
         log(1, "squad type %s: %d troopers, %.0f hp, %s", UnitDefs[id].name, t.n, t.total, table.concat(list, "; "))
     end
+    local cannons = {}
+    local rigsF1, rigsF2 = VFS.Include("gamedata/rig_fraksi1.lua"), VFS.Include("gamedata/rig_fraksi2.lua")
+    local function vehicle(ud)
+        if ud.speed <= 0 or types[ud.id] or ud.name:find("^robot_") then return false end   -- tanks only, not robots
+        local rig = rigsF1[ud.name] or rigsF2[ud.name]
+        if not rig and VFS.FileExists("gamedata/" .. ud.name .. "-rig.lua") then rig = VFS.Include("gamedata/" .. ud.name .. "-rig.lua") end
+        if rig then return (rig.track or rig.roda or rig.ban) ~= nil end
+        return VFS.FileExists("gamedata/" .. ud.name .. "_rig.lua")
+    end
+    for _, ud in pairs(UnitDefs) do
+        if vehicle(ud) then
+            for _, slot in ipairs(ud.weapons) do
+                local wd = WeaponDefs[slot.weaponDef]
+                if wd.type == "Cannon" and wd.customParams.lintasan_artileri ~= "1" and not tankCannon[wd.id] then
+                    local shell = wd.damageAreaOfEffect >= 10
+                    tankCannon[wd.id] = shell and {TANK_SPREAD_SIDE, TANK_SPREAD_RANGE} or {MG_SPREAD_SIDE, MG_SPREAD_RANGE}
+                    cannons[#cannons + 1] = ud.name .. ":" .. wd.name .. (shell and "" or " (mg)")
+                    Script.SetWatchProjectile(wd.id, true)
+                end
+            end
+        end
+    end
+    log(1, "vehicle guns scattered vs squads (shells %.1f/%.1f m, mg %.1f/%.1f m side/range): %s", TANK_SPREAD_SIDE / 8,
+        TANK_SPREAD_RANGE / 8, MG_SPREAD_SIDE / 8, MG_SPREAD_RANGE / 8, table.concat(cannons, ", "))
     for _, unit in ipairs(sp.GetAllUnits()) do gadget:UnitCreated(unit, sp.GetUnitDefID(unit)) end
 end

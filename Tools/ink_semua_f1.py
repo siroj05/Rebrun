@@ -22,7 +22,8 @@ PROJECT = Path(__file__).resolve().parents[1]
 UNITS = PROJECT / "Tools/recoil_units"
 V3 = PROJECT.parent / "rts-pc-v3/game/RTSPC.sdd"
 OUT = UNITS / "ink_f1"
-STEMS = ("artileri-ringan", "artileri-roket-t2-f1", "ekstraktor-besi", "gardu", "gudang", "heavy-tank",
+# heavy-tank left out (user 2026-12-18): the new Heavy Tank F1 (Tools/recoil_units/heavy_tank_f1) bakes its own ink lines.
+STEMS = ("artileri-ringan", "artileri-roket-t2-f1", "ekstraktor-besi", "gardu", "gudang",
          "infanteri-anti-swarm-f1", "infanteri-bazooka-f1", "infanteri-berat-f1", "infanteri-rifle-f1", "infanteri-sniper-f1", "inti-komando",
          "konverter-besi", "menara-pertahanan", "pabrik-kendaraan", "pabrik-robot", "pabrik-t2-kendaraan",
          "pabrik-t2-robot", "pengintai", "pompa-minyak", "radar", "robot-anti-swarm", "robot-artileri",

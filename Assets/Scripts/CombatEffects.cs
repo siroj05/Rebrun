@@ -2408,7 +2408,8 @@ namespace Rts.Ui
                             }
                         }
                         if (c.Spin.sqrMagnitude > .01f)
-                            c.Rotation = Quaternion.Euler(c.Spin * (dt * Mathf.Rad2Deg)) * c.Rotation;
+                            // Normalized: repeated products drift below unit length and TRS asserts (heavytank test 2026-12-18).
+                            c.Rotation = Quaternion.Normalize(Quaternion.Euler(c.Spin * (dt * Mathf.Rad2Deg)) * c.Rotation);
                     }
                 }
                 float fade = Mathf.Clamp01((c.Life - age) / .25f);

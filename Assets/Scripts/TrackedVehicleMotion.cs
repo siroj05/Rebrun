@@ -18,7 +18,7 @@ namespace Rts.Ui
             internal readonly List<Track> Tracks = new();
             internal readonly List<Tire> Tires = new();
             internal string[] ChassisParts;
-            internal string Barrel;
+            internal string Barrel;    // one piece, or several "a,b" kicked one at a time by the firing muzzle
             internal float RecoilDistance, RecoilAttack, RecoilReturn;
         }
 
@@ -143,8 +143,12 @@ namespace Rts.Ui
         private readonly List<Side> tracks = new();
         private readonly List<SteeredWheel> tires = new();
         private readonly HashSet<Transform> driveParts = new();
-        private Transform chassis, barrel, barrelParent;
-        private Vector3 barrelRest, previousPosition;
+        private Transform chassis;
+        private Vector3 previousPosition;
+        // Barrels that kick back: one per muzzle (moncong, moncong_2, ...) when the rig names several (Heavy Tank F1
+        // twin gun, user 2026-12-18: "hentakan larasnya sesuai laras yang nembak"), else one for every shot.
+        private sealed class Kick { internal Transform Part, Parent; internal Vector3 Rest; internal int LastShot = -1; }
+        private readonly List<Kick> kicks = new();
         private float previousYaw, speed, pitch, roll;
         private float attack, recover, recoilDistance;
         private int lastShot = -1;
@@ -179,18 +183,18 @@ namespace Rts.Ui
                 if (tire.Steering.Length > 0) driveParts.Add(parts[tire.Steering]);
             }
             if (rig.Barrel != null)
-            {
-                barrel = parts[rig.Barrel];
-                var binding = bind[rig.Barrel];
-                barrelRest = binding.RestOffset;
-                barrelParent = binding.Parent == null ? null : parts[binding.Parent];
-            }
+                foreach (string name in rig.Barrel.Split(','))
+                {
+                    var binding = bind[name];
+                    kicks.Add(new Kick { Part = parts[name], Rest = binding.RestOffset,
+                                         Parent = binding.Parent == null ? null : parts[binding.Parent] });
+                }
             (attack, recover, recoilDistance) = (rig.RecoilAttack, rig.RecoilReturn, rig.RecoilDistance);
             SetMode(useUnity);
         }
 
         internal IEnumerable<Transform> DriveParts => driveParts;
-        internal Transform RecoilPart => barrel;
+        internal Transform RecoilPart => kicks.Count > 0 ? kicks[0].Part : null;
 
         internal void SetMode(bool useUnity)
         {
@@ -199,15 +203,21 @@ namespace Rts.Ui
             previousYaw = transform.eulerAngles.y;
             speed = pitch = roll = 0f;
             lastShot = -1;
+            foreach (var kick in kicks) kick.LastShot = -1;
             chassis.localRotation = Quaternion.identity;
             if (!useUnity) return;
             foreach (var track in tracks) track.Reset();
             foreach (var tire in tires) tire.Reset();
         }
 
-        internal void Fire(int frame)
+        // muzzle: 1 = moncong, 2 = moncong_2, ... (0 = unknown: every barrel).
+        internal void Fire(int frame, int muzzle = 0)
         {
-            if (localMotion) lastShot = Mathf.Max(lastShot, frame);
+            if (!localMotion) return;
+            lastShot = Mathf.Max(lastShot, frame);
+            for (int i = 0; i < kicks.Count; i++)
+                if (kicks.Count == 1 || muzzle <= 0 || muzzle == i + 1)
+                    kicks[i].LastShot = Mathf.Max(kicks[i].LastShot, frame);
         }
 
         internal void Present(float deltaTime, float renderFrame)
@@ -234,20 +244,23 @@ namespace Rts.Ui
                 pitch = Mathf.Lerp(pitch, targetPitch, follow);
                 roll = Mathf.Lerp(roll, targetRoll, follow);
             }
-            float recoil = RecoilAt(renderFrame);
+            float recoil = RecoilAt(renderFrame, lastShot);
             chassis.localRotation = Quaternion.Euler(pitch - ShotPitch * recoil, 0f, roll);
-            if (barrel == null) return;
-            // The rest socket still follows the native turret and elevation. Use the
-            // model-space bind of its carrier to avoid applying its native kick twice.
-            Vector3 socket = barrelParent == null ? barrelRest
-                : barrelParent.localPosition + barrelParent.localRotation * barrelRest;
-            barrel.localPosition = socket - barrel.localRotation * Vector3.forward * (recoilDistance * recoil);
+            foreach (var kick in kicks)
+            {
+                // The rest socket still follows the native turret and elevation. Use the
+                // model-space bind of its carrier to avoid applying its native kick twice.
+                Vector3 socket = kick.Parent == null ? kick.Rest
+                    : kick.Parent.localPosition + kick.Parent.localRotation * kick.Rest;
+                kick.Part.localPosition = socket - kick.Part.localRotation * Vector3.forward
+                    * (recoilDistance * RecoilAt(renderFrame, kick.LastShot));
+            }
         }
 
-        private float RecoilAt(float renderFrame)
+        private float RecoilAt(float renderFrame, int shot)
         {
-            if (lastShot < 0) return 0;
-            float elapsed = (renderFrame - lastShot) / SampleRate;
+            if (shot < 0) return 0;
+            float elapsed = (renderFrame - shot) / SampleRate;
             if (elapsed < 0) return 0;
             return elapsed < attack
                 ? Mathf.SmoothStep(0f, 1f, elapsed / attack)

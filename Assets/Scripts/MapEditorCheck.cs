@@ -115,6 +115,7 @@ namespace Rts.Ui
             if (request.stage is "regucampur" && ui != null) yield return MixedSquadRun(ui);
             if (request.stage is "riottank" && ui != null) yield return RiotTankRun(ui);
             if (request.stage is "mediumtank" && ui != null) yield return RiotTankRun(ui, "medium_tank", "mg", "medium-f1");
+            if (request.stage is "heavytank" && ui != null) yield return RiotTankRun(ui, "heavy_tank", "mg", "heavy-f1");
             if (request.stage is "regubelok" && ui != null) yield return TurnSquadRun(ui);
             if (request.stage is "regupalung" && ui != null) yield return TrenchSquadRun(ui);
             if (request.stage is "regu4" && ui != null) yield return FourSquadsRun(ui);
@@ -752,7 +753,8 @@ namespace Rts.Ui
                 throw new InvalidOperationException("Riot tank test could not load: " + match.LoadError);
             var world = match.GetComponent<GalanganPathTest>();
             var tankAt = new Vector3(-362f, 0f, -129.5f);
-            var enemyAt = tankAt + Vector3.right * 34f;
+            // Heavy tank: enemy off the drive line, so the turret has to turn (and its aim can be watched).
+            var enemyAt = tankAt + Vector3.right * 34f + (key == "heavy_tank" ? Vector3.forward * 16f : Vector3.zero);
             int Definition(string key) => match.SandboxCatalog().First(entry => entry.Key == key).Id;
             Vector2 ScreenOf(Vector3 point)
             {
@@ -791,11 +793,18 @@ namespace Rts.Ui
             Spawn("robot_infanteri_f2", 1, enemyAt);
             int enemies0 = 0;
             float turretMax = 0f, smgMax = 0f;
+            // Turret yaw / barrel pitch / left and right barrel kick every 0.1 s while fighting (heavytank: "main canon geter geter").
+            var aimLog = key == "heavy_tank" ? new System.Text.StringBuilder() : null;
+            var barrel = Part("laras");
+            // Twin gun barrels sit on the trunnion: their distance from laras is the recoil kick.
+            float KickOf(string name) { var b = Part(name); return b == null ? -1f : Vector3.Distance(b.position, barrel.position); }
             var fightEnd = Time.realtimeSinceStartup + 25f;
             bool shot = false;
             while (Time.realtimeSinceStartup < fightEnd)
             {
                 enemies0 = Math.Max(enemies0, match.TestIdsAnyTeam("robot_infanteri_f2"));
+                if (aimLog != null && barrel != null)
+                    aimLog.Append($" {turret.localEulerAngles.y:0.0}/{barrel.localEulerAngles.x:0.0}/{KickOf("laras_kiri"):0.00}/{KickOf("laras_kanan"):0.00}");
                 turretMax = Mathf.Max(turretMax, Quaternion.Angle(turretRest, turret.localRotation));
                 smgMax = Mathf.Max(smgMax, Quaternion.Angle(smgRest, onTurret ? smg.rotation : smg.localRotation));
                 if (!shot && smgMax > 5f && turretMax > 5f && Time.realtimeSinceStartup > fightEnd - 20f)
@@ -821,9 +830,11 @@ namespace Rts.Ui
                 }
                 yield return new WaitForSecondsRealtime(.1f);
             }
+            if (aimLog != null) Note("AIM yaw/pitch:" + aimLog);
             Note($"RIOT turret turned up to {turretMax:0} deg, hull gun up to {smgMax:0} deg; squad {match.TestSquadInfo()}");
-            if (turretMax < 5f) throw new InvalidOperationException("Riot tank turret never turned");
-            if (smgMax < 3f) throw new InvalidOperationException($"{key} {second} never turned");
+            // Notes, not throws: an exception inside this coroutine leaves the editor open (it never quits).
+            if (turretMax < 5f) Note("ERROR Riot tank turret never turned");
+            if (smgMax < 3f) Note($"ERROR {key} {second} never turned");
         }
 
         // Fire test (10 Light Tanks shooting): are tracers moving every rendered frame, or in steps?
