@@ -214,13 +214,13 @@ namespace Rts.Ui
             else if (pause == null && factionMatch?.Spectator == false)
             {
                 // Recoil's default order keys (v3): M move, A attack, F attack move, P patrol, G guard, R repair,
-                // E reclaim, S stop, W wait. The camera pans with the arrow keys.
+                // S stop, W wait (no reclaim, user 2026-12-19). The camera pans with the arrow keys.
                 var keys = new (UnityEngine.InputSystem.Controls.KeyControl Key, int Cmd)[]
                 {
                     (keyboard.mKey, Faction2Match.CmdMove), (keyboard.aKey, Faction2Match.CmdAttack),
                     (keyboard.fKey, Faction2Match.CmdFight), (keyboard.pKey, Faction2Match.CmdPatrol),
                     (keyboard.gKey, Faction2Match.CmdGuard), (keyboard.rKey, Faction2Match.CmdRepair),
-                    (keyboard.eKey, Faction2Match.CmdReclaim), (keyboard.sKey, Faction2Match.CmdStop),
+                    (keyboard.sKey, Faction2Match.CmdStop),
                     (keyboard.wKey, Faction2Match.CmdWait),
                 };
                 foreach (var (key, cmd) in keys)
@@ -304,7 +304,18 @@ namespace Rts.Ui
 
             var columns = Element(board, "menu-content row");
             var chart = Element(columns, "chart");
-            var right = Element(columns, "menu-right");
+            // The map preview fills whatever room the window leaves next to the setup column.
+            chart.RegisterCallback<GeometryChangedEvent>(_ => FitPlot(chart));
+            var side = Element(columns, "menu-right");
+            // Map and player setup scrolls if the window is too short; the start buttons stay at the bottom.
+            var right = new ScrollView(ScrollViewMode.Vertical)
+            {
+                horizontalScrollerVisibility = ScrollerVisibility.Hidden,
+                verticalScrollerVisibility = ScrollerVisibility.Auto,
+            };
+            right.AddToClassList("menu-setup");
+            side.Add(right);
+            var actions = Element(side, "menu-actions");
             var names = new List<string>();
             foreach (Map map in maps) names.Add(map.title);
             var picker = Dropdown(right, names, mapIndex, "Map");
@@ -341,27 +352,27 @@ namespace Rts.Ui
             {
                 // Maps made in the map editor play like Puncak Hijau: 2v2 when they have four starts.
                 if (CurrentMap.starts.Length >= 4)
-                    Button(right, "SKIRMISH 2 VS 2   →", () => ShowFactionMatch(false, players: 4), "deploy heading");
-                Button(right, "SKIRMISH 1 VS 1   →", () => ShowFactionMatch(false),
+                    Button(actions, "SKIRMISH 2 VS 2   →", () => ShowFactionMatch(false, players: 4), "deploy heading");
+                Button(actions, "SKIRMISH 1 VS 1   →", () => ShowFactionMatch(false),
                     CurrentMap.starts.Length >= 4 ? "heading galangan-mode" : "deploy heading");
                 if (CurrentMap.starts.Length >= 4)
-                    Button(right, "WATCH AI 2 VS 2   →", () => ShowFactionMatch(false, spectator: true, players: 4), "heading galangan-mode");
-                Button(right, "WATCH AI 1 VS 1   →", () => ShowFactionMatch(false, spectator: true), "heading galangan-mode");
+                    Button(actions, "WATCH AI 2 VS 2   →", () => ShowFactionMatch(false, spectator: true, players: 4), "heading galangan-mode");
+                Button(actions, "WATCH AI 1 VS 1   →", () => ShowFactionMatch(false, spectator: true), "heading galangan-mode");
                 // Slope test (user 2026-12-09): a 1 vs 1 skirmish plus two Rocket Artillery Robots F2 walking up and
                 // down the biggest climb on the map; the camera starts on them.
-                Button(right, "SLOPE TEST   →", () => ShowFactionMatch(false, slopeTest: true), "heading galangan-mode");
+                Button(actions, "SLOPE TEST   →", () => ShowFactionMatch(false, slopeTest: true), "heading galangan-mode");
                 // Sandbox (user 2026-12-09): spawn any unit or building for either side, free resources, no AI.
-                Button(right, "SANDBOX   →", () => ShowFactionMatch(false, sandbox: true), "heading galangan-mode");
+                Button(actions, "SANDBOX   →", () => ShowFactionMatch(false, sandbox: true), "heading galangan-mode");
             }
             else
             {
-                Button(right, IsPathTest ? "OPEN PATH TEST   →" : "START MATCH   →", ShowHud, "deploy heading");
+                Button(actions, IsPathTest ? "OPEN PATH TEST   →" : "START MATCH   →", ShowHud, "deploy heading");
                 if (CurrentMap.key == "galangan")
                 {
-                    Button(right, "SKIRMISH   →", () => ShowFactionMatch(false), "heading galangan-mode");
-                    Button(right, "FACTION II PRODUCTION TEST   →", () => ShowFactionMatch(true), "heading galangan-mode");
-                    Button(right, "LIGHT TANK FIRE TEST   →", () => ShowFactionMatch(false, true), "heading galangan-mode");
-                    Button(right, "WATCH AI VS AI   →", () => ShowFactionMatch(false, spectator: true), "heading galangan-mode");
+                    Button(actions, "SKIRMISH   →", () => ShowFactionMatch(false), "heading galangan-mode");
+                    Button(actions, "FACTION II PRODUCTION TEST   →", () => ShowFactionMatch(true), "heading galangan-mode");
+                    Button(actions, "LIGHT TANK FIRE TEST   →", () => ShowFactionMatch(false, true), "heading galangan-mode");
+                    Button(actions, "WATCH AI VS AI   →", () => ShowFactionMatch(false, spectator: true), "heading galangan-mode");
                 }
             }
             var footer = Element(board, "menu-footer row");
@@ -429,6 +440,7 @@ namespace Rts.Ui
             var image = Element(chart, "map-plot");
             image.style.width = Mathf.Min(680f, 460f * map.aspect);
             image.style.height = Mathf.Min(460f, 680f / map.aspect);
+            FitPlot(chart);
             Texture(image, "Maps/" + map.key);
             for (int i = 1; i < 8; i++)
             {
@@ -450,6 +462,18 @@ namespace Rts.Ui
             var legend = Element(chart, "chart-legend row");
             Text(legend, $"{map.widthMeters / 4} m", "scale-label");
             if (map.iron.Length > 0) Text(legend, "◆  Iron", "iron-label");
+        }
+
+        // Largest map preview that fits the chart, leaving room for the north label and the scale legend.
+        private void FitPlot(VisualElement chart)
+        {
+            var image = chart.Q(className: "map-plot");
+            Rect area = chart.contentRect;
+            if (image == null || float.IsNaN(area.width) || area.width <= 0f) return;
+            float aspect = CurrentMap.aspect;
+            float width = Mathf.Max(50f, Mathf.Min(area.width - 50f, (area.height - 70f) * aspect));
+            image.style.width = width;
+            image.style.height = width / aspect;
         }
 
         private static VisualElement Point(VisualElement parent, Vector2 position, string css)
@@ -582,6 +606,30 @@ namespace Rts.Ui
         }
         internal Faction2Match TestMatch => factionMatch;
         internal string TestHudLayout() => matchHud?.TestLayout() ?? "no hud";
+        // Check hook: lay the UI out as a window of width x height would (0 = back to normal) and return the screen
+        // rectangle it occupies in the current Game view, top-left origin.
+        internal RectInt TestEmulateWindow(int width, int height)
+        {
+            if (width <= 0)
+            {
+                panel.scaleMode = PanelScaleMode.ScaleWithScreenSize;
+                root.style.position = StyleKeyword.Null; root.style.width = StyleKeyword.Null; root.style.height = StyleKeyword.Null;
+                return new RectInt(0, 0, Screen.width, Screen.height);
+            }
+            float shrink = Mathf.Min(width / (float)panel.referenceResolution.x, height / (float)panel.referenceResolution.y);
+            float logicalW = width / shrink, logicalH = height / shrink;
+            float scale = Mathf.Min(Screen.width / logicalW, Screen.height / logicalH);
+            panel.scaleMode = PanelScaleMode.ConstantPixelSize;
+            panel.scale = scale;
+            root.style.position = Position.Absolute;
+            root.style.width = logicalW; root.style.height = logicalH;
+            return new RectInt(0, 0, Mathf.FloorToInt(logicalW * scale), Mathf.FloorToInt(logicalH * scale));
+        }
+        internal void TestSelectMap(string key)
+        {
+            int index = Array.FindIndex(maps, map => map.key == key);
+            if (index >= 0) mapIndex = index;
+        }
         internal void TestPage(string page)
         {
             if (page == "settings") ShowMainSettings();

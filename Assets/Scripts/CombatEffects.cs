@@ -7,7 +7,7 @@ using Random = System.Random;
 
 namespace Rts.Ui
 {
-    internal sealed class CombatEffects : MonoBehaviour
+    internal sealed partial class CombatEffects : MonoBehaviour
     {
         private const string Assets = "CombatFx/";
         private const int SandCapacity = 13080;
@@ -69,7 +69,7 @@ namespace Rts.Ui
             internal Vector2 Slope;
             internal float Born, Life, HalfSize, Height, Bias;
             internal int Frames;
-            internal bool Artillery, GroundAnchored;
+            internal bool Artillery, GroundAnchored, Scout;
         }
 
         // Explosion baked from blender-assets/efek/paket-5-ledakan (Tools/bake_paket5_ledakan.py). Numbers come from
@@ -547,6 +547,7 @@ namespace Rts.Ui
                 6400, null, 0, 2.4f);
             fire = Emitter("Volumetric fire", Glowing(MaterialOf(2), 2.4f), 260, sphere, -.03f, 1.35f, cooling: true);
             sparks = Emitter("Burning sparks", Glowing(MaterialOf(0), 2.6f), 22000, shard, .85f, .62f);
+            InitializeScoutFx();
             debris = Emitter("Debris", MaterialOf(0), 24000, shard, 1f, .82f);
             sandEmitter = Emitter("Baked artillery sand", MaterialOf(0), SandCapacity, shard, 0, 1);
             sandEmitter.Pause();
@@ -1221,6 +1222,9 @@ namespace Rts.Ui
         }
 
         // Billboard pushed toward the camera by most of its size so the lower half is not cut by the terrain.
+        // Teal energy-core flash on top of the unit death (Faction 1 Tech 2 machines).
+        private void EnergyFlash(Vector3 point, float scale) => Blast(energyBlast, point, Mathf.Clamp(scale, .6f, 2.2f));
+
         private bool Blast(Baked fx, Vector3 point, float scale)
         {
             if (fx == null || !fx.Ready) return false;
@@ -1282,6 +1286,7 @@ namespace Rts.Ui
         internal void Pause(bool value)
         {
             paused = value;
+            PauseScoutAudio(value);
             foreach (var particles in new[] { cloud, trailSmoke, fire, sparks, debris })
             {
                 if (value) particles.Pause();
@@ -2837,9 +2842,10 @@ namespace Rts.Ui
         }
 
         internal bool SurfaceImpact(int projectileId, Vector3 point, Vector3 normal, Vector3 incomingHint,
-            float scaleHint, bool isBuilding, int seed, ImpactClass fallback)
+            float scaleHint, bool isBuilding, int seed, ImpactClass fallback, Dictionary<string, Transform> scout = null)
         {
-            if (impactData == null || impactData.classes == null || impactData.classes.Length < 4) return false;
+            bool ready = impactData?.classes != null && impactData.classes.Length >= 4;
+            if (!ready && scout == null) return false;
             Flight flight = default;
             bool hasFlight = projectileId >= 0 && flights.TryGetValue(projectileId, out flight);
             ImpactClass kind = fallback;
@@ -2890,6 +2896,13 @@ namespace Rts.Ui
             testImpactCounts[kindIdx]++;
             if (isBuilding) testImpactBuildingHits++; else testImpactUnitHits++;
 
+            if (scout != null && !isBuilding)
+            {
+                ScoutHit(scout, ref point, incoming, surfNorm, scale, r);
+                if (ready && kind is ImpactClass.Roket or ImpactClass.Artileri)
+                    SpawnImpactFx(kindIdx, point, scale, false, (seed & 1) == 0 ? 1f : -1f);
+                return true;
+            }
             SpawnImpactFx(kindIdx, point, scale, isBuilding, (seed & 1) == 0 ? 1f : -1f);
             Color debrisMain = isBuilding ? ConcreteDebris : Steel;
 
@@ -3211,7 +3224,8 @@ namespace Rts.Ui
                 atlases.Add(burst);
             }
             burst.Origin = point;
-            burst.Born = groundAnchored ? ImpactStart : clock;
+            burst.Scout = material == scoutBlast;
+            burst.Born = groundAnchored || burst.Scout ? ImpactStart : clock;
             burst.Life = life;
             burst.HalfSize = halfSize;
             burst.Height = height;
@@ -3261,6 +3275,7 @@ namespace Rts.Ui
                 Shader.SetGlobalFloatArray(FlashPowers, flashPowers);
             }
             var camera = terrain.View;
+            UpdateScoutFx(camera);
             UpdateRifleFx(camera);
             UpdateBazookaFx(camera);
             UpdatePodRocketFx(camera);
@@ -3284,7 +3299,14 @@ namespace Rts.Ui
                         burst.Renderer.sharedMaterial = groundPages[page];
                     tile -= page * GroundPageOffset;
                 }
-                tileValues.SetFloat("_Glow", burst.GroundAnchored ? 1f + 3f * ImpactPower(age * 30f) : 1f);
+                float glow = burst.GroundAnchored ? 1f + 3f * ImpactPower(age * 30f) : 1f;
+                if (burst.Scout)
+                {
+                    float frame = age * 24f;
+                    tile = Mathf.Min(frame, 32f) + Mathf.Max(0f, frame - 32f) * .5f;
+                    glow = 1f + 1.35f * Mathf.Clamp01(1f - age / .85f);
+                }
+                tileValues.SetFloat("_Glow", glow);
                 tileValues.SetFloat("_Tile", tile);
                 burst.Renderer.SetPropertyBlock(tileValues);
                 if (burst.Artillery && sand != null) SampleSand(burst, age);
@@ -3308,7 +3330,7 @@ namespace Rts.Ui
             Transform view = camera.transform;
             Vector3 centre = burst.Origin - view.forward * burst.Bias;
             float perspectiveScale = 1f;
-            if (burst.GroundAnchored)
+            if (burst.GroundAnchored || burst.Scout)
             {
                 if (!camera.orthographic)
                 {
@@ -3317,7 +3339,7 @@ namespace Rts.Ui
                     Vector3 ray = burst.Origin - view.position;
                     float depth = Vector3.Dot(view.forward, ray);
                     if (depth > camera.nearClipPlane * 2f)
-                        perspectiveScale = 1f - Mathf.Min(.25f, burst.Bias / depth);
+                        perspectiveScale = 1f - Mathf.Min(burst.Scout ? .49f : .25f, burst.Bias / depth);
                     centre = view.position + ray * perspectiveScale;
                 }
                 // Offset in the billboard plane. World up changes the projected pivot as the camera tilts.

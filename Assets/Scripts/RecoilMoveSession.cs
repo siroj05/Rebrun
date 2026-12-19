@@ -146,8 +146,10 @@ namespace Rts.Ui
                     "[AI1]{Name=Blue AI;ShortName=NullAI;Version=0.1;Team=0;Host=0;}\n    [MODOPTIONS]");
             }
             File.WriteAllText(Path.Combine(sessionFolder, "start.txt"), start, Encoding.ASCII);
+            // TextureMemPoolSize 0 = no fixed pool. A full 2 GB pool left wreck models half-loaded, and the
+            // first wreck of such a model deadlocked the sim (CModelLoader::LoadModel waits forever).
             File.WriteAllText(Path.Combine(sessionFolder, "bridge.cfg"),
-                $"TextureMemPoolSize = 2048\nLuaSocketEnabled = 1\nTCPAllowConnect = 127.0.0.1:{port}\n" +
+                $"TextureMemPoolSize = 0\nLuaSocketEnabled = 1\nTCPAllowConnect = 127.0.0.1:{port}\n" +
                 "TCPAllowListen = \nUDPAllowConnect = \nUDPAllowListen = \n", Encoding.ASCII);
             preparationStage = "engine";
             launchPending = true;

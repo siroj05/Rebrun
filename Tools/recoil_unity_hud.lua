@@ -47,7 +47,6 @@ local order = {
     {CMD.PATROL, "Patrol", "Choose a patrol point."},
     {CMD.GUARD, "Guard", "Choose a unit to guard."},
     {CMD.REPAIR, "Repair", "Choose a damaged unit."},
-    {CMD.RECLAIM, "Reclaim", "Choose an object to reclaim."},
     {CMD.STOP, "Stop", "Clear current orders."},
     {CMD.WAIT, "Wait", "Pause or resume orders."},
     {CMD.ONOFF, "Power", "Turn the building on or off.", {"Off", "On"}},

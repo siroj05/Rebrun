@@ -914,30 +914,33 @@ end
 """, 1)
 
 
-MBT_T2_F1_RIG = """-- Rig Tech 2 Main Battle Tank F1 (experimental). Model: blender-assets/fraksi-1/tank-mbt-t2-f1 (Gemini, 2026-12-10),
--- numbers from paket_mbt_t2_f1.py (paket/geometri.json). Tracks and wheels are driven by Unity (TRACKRIG).
--- Script: scripts/robot_penyerbu_f2.lua with putar = "turret" (twin rotary cannons + four roof missiles).
+MBT_T2_F1_RIG = """-- Rig Tech 2 Super Heavy Tank F1 (experimental). Model: blender-assets/fraksi-1/super-heavy-f1-t2 (user's model,
+-- 2026-12-19), numbers from paket_super_heavy_f1.py (Tools/recoil_units/tank_mbt_t2_f1/geometri.json). Tracks and wheels
+-- are driven by Unity (TRACKRIG). Script: scripts/super_heavy_f1.lua (Tools/recoil_super_heavy_f1.lua).
 return {
-    track = {kiri = {fase = {"track_kiri", "track_kiri_1", "track_kiri_2", "track_kiri_3"}, pitch = 1.61107, jarak = 17.9200},
-             kanan = {fase = {"track_kanan", "track_kanan_1", "track_kanan_2", "track_kanan_3"}, pitch = 1.61107, jarak = 17.9200}},
-    roda = {kiri = {{"roda_kiri_0", 3.8400}, {"roda_kiri_1", 3.5200}, {"roda_kiri_2", 3.5200}, {"roda_kiri_3", 3.5200}, {"roda_kiri_4", 3.5200}, {"roda_kiri_5", 3.5200}, {"roda_kiri_6", 3.5200}, {"roda_kiri_7", 4.8534}},
-            kanan = {{"roda_0", 3.8400}, {"roda_1", 3.5200}, {"roda_2", 3.5200}, {"roda_3", 3.5200}, {"roda_4", 3.5200}, {"roda_5", 3.5200}, {"roda_6", 3.5200}, {"roda_7", 4.8534}}},
-    putar = "turret", min = -8, max = 20, max_roket = 25, hentak_laras = .8, hentak_roket = .5,
-    recoil = {piece = "laras", jarak = .88, pulih = 13},
+    track = {kiri = {fase = {"track_kiri", "track_kiri_1", "track_kiri_2", "track_kiri_3"}, pitch = 2.75574, jarak = 20.4360},
+             kanan = {fase = {"track_kanan", "track_kanan_1", "track_kanan_2", "track_kanan_3"}, pitch = 2.75574, jarak = 20.4360}},
+    roda = {kiri = {{"roda_kiri_0", 4.9280}, {"roda_kiri_1", 4.6720}, {"roda_kiri_2", 4.6720}, {"roda_kiri_3", 4.6720}, {"roda_kiri_4", 4.6720}, {"roda_kiri_5", 4.6720}, {"roda_kiri_6", 4.6720}, {"roda_kiri_7", 4.6720}, {"roda_kiri_8", 4.6720}, {"roda_kiri_9", 3.5600}},
+            kanan = {{"roda_0", 4.9280}, {"roda_1", 4.6720}, {"roda_2", 4.6720}, {"roda_3", 4.6720}, {"roda_4", 4.6720}, {"roda_5", 4.6720}, {"roda_6", 4.6720}, {"roda_7", 4.6720}, {"roda_8", 4.6720}, {"roda_9", 3.5600}}},
+    putar = "turret", min = -8, max = 15,
+    recoil = {piece = "laras_kiri,laras_kanan", jarak = 3.5, pulih = 5},
 }
 """
 
 
 def prepare_mbt_t2_f1(game, defs_code):
-    """Tech 2 Main Battle Tank F1, only in experimental (user 2026-12-10, Gemini model from the user's reference). Built
-    in the Tech 2 Vehicle Factory F1. Twin rotary cannons plus four roof missiles (hidden at launch). Faction II
-    counterpart: tank_mbt_t2_f2. Leaves a wreck. Must be called before prepare_mbt_t2_f2: each step inserts right after
-    the same anchor, so this code runs after the F2 tank exists (it copies it). Returns defs.lua with the unit added."""
+    """Tech 2 tank F1, only in experimental. Since 2026-12-19 the user's Super Heavy model (blender-assets/fraksi-1/
+    super-heavy-f1-t2: twin main gun, two twin MG stations on the glacis, rear gun; F1 grey camo and rust baked in)
+    replaces the Gemini "Siege Tank" model (twin rotary cannons + roof missiles); the unit key stays tank_mbt_t2_f1.
+    Built in the Tech 2 Vehicle Factory F1. Faction II counterpart: tank_mbt_t2_f2. Leaves a wreck. Must be called
+    before prepare_mbt_t2_f2: each step inserts right after the same anchor, so this code runs after the F2 tank exists
+    (it copies it). Returns defs.lua with the unit added."""
     source = PROJECT / "Tools/recoil_units/tank_mbt_t2_f1"
     for folder in ("objects3d", "unittextures", "unitpics"):
         for file in (source / folder).iterdir():
             shutil.copy2(file, game / folder / file.name)
     (game / "gamedata/tank_mbt_t2_f1-rig.lua").write_text(MBT_T2_F1_RIG, encoding="utf-8")
+    shutil.copy2(PROJECT / "Tools/recoil_super_heavy_f1.lua", game / "scripts/super_heavy_f1.lua")
     file = game / "gamedata/ikon_unit.lua"
     code = file.read_text(encoding="utf-8-sig")
     old = '    robot_skirmisher = "robot",\n'
@@ -946,8 +949,10 @@ def prepare_mbt_t2_f1(game, defs_code):
     anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
     assert anchor in defs_code, "defs.lua changed in v3"
     return defs_code.replace(anchor, anchor + """
--- Experimental: Tech 2 Main Battle Tank F1 "Siege Tank". Stats and name approved by the user ("setuju", 2026-12-10): same body and cost as the F2
--- Main Battle Tank; twin rotary cannons 72 DPS at 40 m, four roof missiles 4 x 70 every 8 s (35 DPS) at 46 m.
+-- Experimental: Tech 2 tank F1 "Siege Tank" (name, cost, health and speed approved by the user, "setuju", 2026-12-10).
+-- Weapons follow the user's Super Heavy model (2026-12-19), Claude's proposal at about the old total DPS (107): twin
+-- main gun 200 every 2.5 s, barrels in turn (80 DPS) at 44 m; rear gun 90 every 3 s (30 DPS) at 36 m, rear arc; two
+-- twin MG stations (+-32 degrees) 3 every 0.1 s each vs infantry, 30 m, wide spray (tank MGs nerfed, user 2026-12-18).
 do
     local function salin(t)
         if type(t) ~= "table" then return t end
@@ -957,32 +962,40 @@ do
     end
     local elmo, fps = 8, 30
     local def = salin(units.tank_mbt_t2_f2)
-    def.name, def.description = "Siege Tank", "Tech 2 battle tank. Twin rotary cannons and roof missiles"
-    def.objectname, def.buildPic = "tank-mbt-t2-f1.glb", "tank-mbt-t2-f1.png"
+    def.name, def.description = "Siege Tank", "Tech 2 super heavy tank. Twin main gun, two machine gun stations and a rear gun"
+    def.objectname, def.buildPic, def.script = "tank-mbt-t2-f1.glb", "tank-mbt-t2-f1.png", "super_heavy_f1.lua"
     def.speed = 2.5 * elmo
-    def.movementclass = "tank_mbt_t2_f1"
-    def.collisionvolumescales, def.collisionvolumeoffsets = "48 34 76", "0 17 0"
+    def.movementclass = "tank_mbt_t2_f1"   -- footprint 4 x 4 like before: Recoil paths on a square
+    -- 6.5 x 12.8 m hull, turret roof 5.6 m (model 15 m long with the guns)
+    def.collisionvolumescales, def.collisionvolumeoffsets = "50 44 100", "0 22 0"
     def.customparams = {duduki = "1", turret_speed = "60", tier = "2"}
     def.weapons = {
-        {name = "rts_tank_mbt_t2_f1_meriam", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
-        {name = "rts_tank_mbt_t2_f1_rudal", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
+        {name = "rts_tank_mbt_t2_f1_meriam_kembar", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
+        {name = "rts_tank_mbt_t2_f1_mg", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 64},
+        {name = "rts_tank_mbt_t2_f1_mg", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 64},
+        {name = "rts_tank_mbt_t2_f1_belakang", onlytargetcategory = "DARAT", mainDir = "0 0 -1", maxAngleDif = 270},
     }
     units.tank_mbt_t2_f1 = def
-    local gun = salin(weapons.rts_pengintai)
-    -- One round per tick for a sustained rotary burst. Keep average damage near 72 per second.
-    gun.name, gun.range, gun.reloadtime = "Twin Rotary Cannons", 40 * elmo, 46 / fps
-    gun.burst, gun.burstrate, gun.sprayAngle = 25, 1 / fps, 180
-    gun.damage = {default = 4.4}
-    weapons.rts_tank_mbt_t2_f1_meriam = gun
-    local rudal = salin(weapons.rts_robot_roket)
-    rudal.name, rudal.range, rudal.reloadtime = "Roof Missiles", 46 * elmo, 8
-    rudal.burst, rudal.burstrate = 4, .3
-    rudal.damage = {default = 70}
-    -- Passive homing rocket (user 2026-12-11: "roketnya pelan dan mengincar"). Proposal: 22 m/s instead of 45-56,
-    -- steady speed, 4 s of fuel; Tools/recoil_roket_pasif.lua bursts it when its target dies.
-    rudal.customparams.roket_pasif = "1"
-    rudal.weaponVelocity, rudal.startvelocity, rudal.weaponacceleration, rudal.flighttime = 22 * elmo, 22 * elmo, 0, 4
-    weapons.rts_tank_mbt_t2_f1_rudal = rudal
+    local gun = salin(weapons.rts_meriam_berat)
+    gun.name, gun.range, gun.reloadtime = "Twin Main Gun", 44 * elmo, 2.5
+    gun.weaponvelocity = 100 * elmo
+    gun.burst, gun.burstrate = 1, nil
+    gun.damage = {default = 200}
+    weapons.rts_tank_mbt_t2_f1_meriam_kembar = gun
+    local back = salin(weapons.rts_meriam_berat)
+    back.name, back.range, back.reloadtime = "Rear Gun", 36 * elmo, 3
+    back.weaponvelocity = 90 * elmo
+    back.burst, back.burstrate = 1, nil
+    back.damage = {default = 90}
+    back.customparams = back.customparams or {}
+    back.customparams.gerbang_bidik = "mati"
+    weapons.rts_tank_mbt_t2_f1_belakang = back
+    local mg = salin(assert(weapons.rts_pengintai, "rts_pengintai missing"))
+    mg.name, mg.range, mg.reloadtime = "Machine Gun Station", 30 * elmo, .1
+    mg.burst, mg.burstrate = 1, .1
+    mg.predictboost, mg.accuracy, mg.sprayangle = .5, .06, .1
+    mg.damage = {default = 3, ringan = 3, berat = .75, bangunan = .6, anti_swarm_infanteri = 3.5}
+    weapons.rts_tank_mbt_t2_f1_mg = mg
     movement[#movement + 1] = {name = "tank_mbt_t2_f1", footprintx = 4, footprintz = 4, speedmodclass = 0,
         maxslope = 28, maxwaterdepth = 0}
     table.insert(units.pabrik_t2_kendaraan.buildOptions, "tank_mbt_t2_f1")
@@ -1267,6 +1280,46 @@ do
     end
     weapons.rts_medium_tank_mg = machineGun("Cupola Machine Gun")
     weapons.rts_medium_tank_smg = machineGun("Hull Machine Gun")
+end
+""", 1)
+
+
+def prepare_scout_f1(game, defs_code):
+    """Scout F1 with the user's new tracked model (user 2026-12-19, blender-assets/fraksi-1/scout-f1: 360 degree turret
+    gun plus a hull gun, F1 grey camo baked in, the painted number "7" kept), replacing the Scout Halftrack. Same file
+    names (pengintai.glb, pengintai.png), so v3's copies are overwritten; Scout F2 keeps its own model. v3's
+    rig_fraksi1.lua entry is renamed so gamedata/pengintai-rig.lua (tracks and wheels driven by Unity) is used.
+    Script scripts/scout_f1.lua (Tools/recoil_scout_f1.lua). No wreck (small unit). Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/pengintai_f1"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "pengintai-rig.lua", game / "gamedata/pengintai-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_scout_f1.lua", game / "scripts/scout_f1.lua")
+    file = game / "gamedata/rig_fraksi1.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    assert code.count("    pengintai = {") == 1, "rig_fraksi1.lua changed in v3 (pengintai)"
+    file.write_text(code.replace("    pengintai = {", "    pengintai_halftrack = {", 1), encoding="utf-8")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Scout F1, user's tracked model (2026-12-19). Runs after fraksi2.lua, so Scout F2 (a deep copy) keeps
+-- its own script. Weapon 1 (Scout Autocannon) moves to the 360 degree turret, unchanged. Weapon 2, hull gun: Claude's
+-- proposal, 3 damage every 0.3 s (10 DPS) at 16 m, +-20 degrees of the hull front.
+do
+    local def = units.pengintai
+    def.script = "scout_f1.lua"
+    def.name = "Scout Tank"
+    -- model 4.3 x 5.9 m, 3.0 m tall (the old halftrack was 2.1 x 4.3 m); the footprint stays 1 x 2
+    def.collisionvolumescales, def.collisionvolumeoffsets = "34 24 47", "0 12 0"
+    def.weapons[2] = {name = "rts_pengintai_smg", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 40}
+    local mg = {}
+    for k, v in pairs(assert(weapons.rts_pengintai, "rts_pengintai missing")) do mg[k] = v end
+    mg.customparams = {}
+    for k, v in pairs(weapons.rts_pengintai.customparams or {}) do mg.customparams[k] = v end
+    mg.name, mg.range, mg.reloadtime = "Hull Gun", 16 * 8, .3
+    mg.damage = {default = 3, ringan = 3, berat = .9, bangunan = .75, anti_swarm_infanteri = 3.5}
+    weapons.rts_pengintai_smg = mg
 end
 """, 1)
 
@@ -2051,6 +2104,7 @@ end
     defs_code = prepare_medium_tank_f1(game, defs_code)
     prepare_ink_lines(game)
     defs_code = prepare_heavy_tank_f1(game, defs_code)
+    defs_code = prepare_scout_f1(game, defs_code)
     defs.write_text("local source = (function()\n" + defs_code + """
 end)()
 -- Artillery damage (user 2026-12-10: "setuju ubah stats nya", Claude's proposal from the BAR comparison). BAR T1
@@ -2066,6 +2120,14 @@ for name, factor in pairs({
 end
 -- Rocket Salvo F2 scatters a little less (2 m -> 1.5 m): it did about 10 damage per rocket against moving tanks.
 source.weapondefs.rts_robot_artileri_f2.customparams.sebaran = tostring(1.5 * 8)
+-- No reclaim and no wrecks (user 2026-12-19: "hapus sistem reclaim, kalau unit hancur tanpa bangkai"): every unit
+-- blows apart and leaves nothing, no unit can reclaim, and no remaining feature can be reclaimed.
+for _, unit in pairs(source.unitdefs) do
+    if unit.corpse then source.featuredefs[unit.corpse] = nil end
+    unit.corpse = nil
+    unit.canreclaim = false
+end
+for _, feature in pairs(source.featuredefs) do feature.reclaimable = false end
 for key, unit in pairs(source.unitdefs) do
     -- Squads are skipped: their body never turns to the target, so out-of-arc control dropped every rifle/SMG round
     -- (F2 squads fired nothing, 2026-12-13). The squad gadget fires each round from the trooper's own hitbox.
@@ -2228,7 +2290,7 @@ end
         start = start.replace("lawanuji=1;", "lawanuji=0;sandbox=1;", 1)
     (scratch / "start.txt").write_text(start, encoding="ascii")
     (scratch / "bridge.cfg").write_text(
-        f"TextureMemPoolSize = 2048\nLuaSocketEnabled = 1\nTCPAllowConnect = 127.0.0.1:{port}\n"
+        f"TextureMemPoolSize = 0\nLuaSocketEnabled = 1\nTCPAllowConnect = 127.0.0.1:{port}\n"
         "TCPAllowListen = \nUDPAllowConnect = \nUDPAllowListen = \n", encoding="ascii")
 
 
@@ -2336,6 +2398,12 @@ function gadget:RecvLuaMsg(message, player)
         for id in rest:gmatch("%d+") do
             id = tonumber(id)
             if sp.ValidUnitID(id) then sp.DestroyUnit(id, false, true) end
+        end
+    elseif verb == "KILL" then
+        -- A real death (explosion, death effect), for effect checks.
+        for id in rest:gmatch("%d+") do
+            id = tonumber(id)
+            if sp.ValidUnitID(id) then sp.DestroyUnit(id, false, false) end
         end
     elseif verb == "CLEAR" then
         -- Every unit of that team except its Command Core (the match ends when a team has none).

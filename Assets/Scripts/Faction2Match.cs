@@ -140,6 +140,8 @@ namespace Rts.Ui
         private readonly Dictionary<string, GameObject> prefabs = new();
         private readonly Dictionary<string, Dictionary<string, WalkerMotion.Binding>> modelBindings = new();
         private readonly Dictionary<int, (GameObject model, int frame)> wrecks = new();
+        // A final Recoil FX batch can follow the snapshot that removed the unit.
+        private readonly Dictionary<int, (CombatEffects.ScoutPose pose, int frame)> departingScouts = new();
         private readonly List<string> snapshot = new();
         private readonly HashSet<int> selection = new();
         private readonly List<UnityEngine.Object> assets = new();
@@ -213,6 +215,11 @@ namespace Rts.Ui
             live.Send("REMOVE " + string.Join(",", selection));
             selection.Clear();
             RefreshSelection();
+        }
+
+        internal void SandboxKill(params int[] ids)
+        {
+            if (Sandbox && ids.Length > 0) live.Send("KILL " + string.Join(",", ids));
         }
 
         internal void SandboxClear(int team)
@@ -1025,10 +1032,6 @@ namespace Rts.Ui
                         var ally = HitUnit(screen, own: true);
                         if (ally != null && ally.Hp < ally.MaxHp && !selection.Contains(ally.Id))
                             context = $"REPAIR {ally.Id} {ids}";
-                        else
-                        {
-                            if (NearestWreck(point, 5f) is int wreck) context = $"RECLAIM {wreck} {ids}";
-                        }
                     }
                     Order(context ?? FormattableString.Invariant($"{(fight ? "FIGHT" : "MOVE")} {x:0.000} {z:0.000} {ids}"));
                     bool attackOrder = fight || enemy != null;
@@ -1510,6 +1513,10 @@ namespace Rts.Ui
                     }
                     wrecks[wreckId] = (wreck.model, frame);
                     break;
+                case "WRECKGONE":
+                    // Recoil sends a wreck once and this line when it is gone (snapshot optimisation 2026-12-19).
+                    if (wrecks.Remove(int.Parse(p[1]), out var gone) && gone.model != null) Destroy(gone.model);
+                    break;
                 case "SHOT":
                     if (p.Length > 7 && squadRounds.Count > 0 && squadRounds.Remove(int.Parse(p[7]), out var round) && round.squad != null)
                         round.squad.TracerSeen(round.trooper);
@@ -1534,11 +1541,16 @@ namespace Rts.Ui
                 case "HUD": Hud = HudState.Parse(p); break;
                 case "END":
                     snapshots++;
+                    if (departingScouts.Count != 0)
+                        foreach (int expiredScout in departingScouts.Where(x => frame - x.Value.frame > 12).Select(x => x.Key).ToArray())
+                            departingScouts.Remove(expiredScout);
                     if (firstUnitsAt < 0f && units.Count > 0) firstUnitsAt = Time.unscaledTime;
                     bool changed = false;
                     foreach (int unitId in units.Where(entry => entry.Value.Seen != frame).Select(entry => entry.Key).ToArray())
                     {
                         var removed = units[unitId];
+                        if (VehicleFx(removed))
+                            departingScouts[unitId] = (ScoutPose(removed), frame);
                         if (removed.Infantry != null && removed.Infantry.Dying && removed.Visible)
                         {
                             removed.Hit.enabled = false;
@@ -1550,11 +1562,6 @@ namespace Rts.Ui
                         units.Remove(unitId);
                         changed |= selection.Remove(unitId);
                         if (unitId == builder) building = 0;
-                    }
-                    foreach (int wreckKey in wrecks.Where(entry => entry.Value.frame != frame).Select(entry => entry.Key).ToArray())
-                    {
-                        Destroy(wrecks[wreckKey].model);
-                        wrecks.Remove(wreckKey);
                     }
                     combat.EndSnapshot();
                     UpdateBeams();
@@ -1668,6 +1675,17 @@ namespace Rts.Ui
             shooter.RotaryAudio.PlayOneShot(rotaryBurstClip);
         }
 
+        // Vehicles and robots share the Scout F1 hit and death effect (user 2026-12-19); squads, infantry and
+        // buildings keep their own.
+        private static bool VehicleFx(Unit unit) =>
+            unit != null && unit.Visible && unit.Squad == null && unit.Infantry == null && unit.Definition != null
+            && unit.Definition.Speed > 0f && unit.Parts != null;
+
+        private CombatEffects.ScoutPose ScoutPose(Unit unit) =>
+            // The scout's baked breakup (hull plates) is no longer used: every unit throws its own charred parts.
+            new(unit.Model, unit.Parts, TeamColor(unit.Team), false,
+                unit.Definition.Key.EndsWith("_t2_f1"));
+
         private void ReceiveCombatEffect(string[] p)
         {
             int seed = int.Parse(p[1]);
@@ -1740,12 +1758,12 @@ namespace Rts.Ui
                     }
                     else
                     {
-                        ClassifyImpactTarget(surfaceHit, out Vector3 surfNorm, out bool isBldg);
+                        var scout = ClassifyImpactTarget(surfaceHit, out Vector3 surfNorm, out bool isBldg);
                         var fallbackKind = p[3] == "artileri"
                             ? CombatEffects.ImpactClass.Artileri
                             : surfaceScale < .6f ? CombatEffects.ImpactClass.Senapan : CombatEffects.ImpactClass.Meriam;
                         if (!combat.SurfaceImpact(surfaceProj, surfaceHit, surfNorm, new Vector3(F(p[10]), 0, F(p[11])),
-                            surfaceScale, isBldg, seed, fallbackKind))
+                            surfaceScale, isBldg, seed, fallbackKind, scout))
                             combat.Impact(p[3], surfaceHit, new Vector3(F(p[10]), 0, F(p[11])), surfaceScale, seed);
                     }
                     break;
@@ -1764,10 +1782,10 @@ namespace Rts.Ui
                     }
                     else
                     {
-                        ClassifyImpactTarget(hit, out Vector3 surfNorm, out bool isBldg);
+                        var scout = ClassifyImpactTarget(hit, out Vector3 surfNorm, out bool isBldg);
                         var fallbackKind = small ? CombatEffects.ImpactClass.Senapan : CombatEffects.ImpactClass.Meriam;
                         if (!combat.SurfaceImpact(projectile, hit, surfNorm, Vector3.zero, small ? .45f : 1f,
-                            isBldg, seed, fallbackKind) && !combat.RocketImpact(projectile, hit, seed))
+                            isBldg, seed, fallbackKind, scout) && !combat.RocketImpact(projectile, hit, seed))
                             combat.FallbackImpact(hit, small, ground, seed);
                     }
                     break;
@@ -1775,9 +1793,9 @@ namespace Rts.Ui
                     int artProj = int.Parse(p[12]);
                     Vector3 artHit = World(p, 3);
                     combat.FinishProjectile(artProj, artHit);
-                    ClassifyImpactTarget(artHit, out _, out bool artBldg);
+                    var artScout = ClassifyImpactTarget(artHit, out _, out bool artBldg);
                     if (!combat.SurfaceImpact(artProj, artHit, Vector(p, 6), Vector(p, 9), 1f, artBldg, seed,
-                        CombatEffects.ImpactClass.Artileri))
+                        CombatEffects.ImpactClass.Artileri, artScout))
                         combat.ArtilleryUnitImpact(artHit, Vector(p, 6), Vector(p, 9), seed);
                     break;
                 case "v2_death":
@@ -1787,13 +1805,24 @@ namespace Rts.Ui
                     // A squad has no vehicle blast: its last troopers just fall (SquadTroopers).
                     if (known && dying.Squad != null) { dying.Squad.Health(0f, 1f); break; }
                     if (known && dying.Infantry != null) { dying.Infantry.Dying = true; break; }
+                    if (!building)
+                    {
+                        CombatEffects.ScoutPose pose = default;
+                        if (known && VehicleFx(dying)) pose = ScoutPose(dying);
+                        else if (!known && departingScouts.Remove(deadId, out var previous)) pose = previous.pose;
+                        if (combat.ScoutDeath(pose, seed))
+                        {
+                            scars.Hit(pose.Position, "scout", pose.Baked ? 1f : pose.Size, seed);
+                            break;
+                        }
+                    }
                     bool energy = known && dying.Definition != null && dying.Definition.Key.EndsWith("_t2_f1");
                     combat.Death(World(p, 3), building ? .55f * F(p[10]) : 3.8f * F(p[6]), building, seed, energy);
                     break;
             }
         }
 
-        private void ClassifyImpactTarget(Vector3 point, out Vector3 normal, out bool isBuilding)
+        private Dictionary<string, Transform> ClassifyImpactTarget(Vector3 point, out Vector3 normal, out bool isBuilding)
         {
             normal = Vector3.up;
             isBuilding = false;
@@ -1812,7 +1841,7 @@ namespace Rts.Ui
                     if (d2 < .01f) break;
                 }
             }
-            if (best == null) return;
+            if (best == null) return null;
             isBuilding = best.Definition != null && best.Definition.Speed <= 0f;
             Bounds bounds = best.Hit.bounds;
             Vector3 fromCenter = point - bounds.center;
@@ -1826,6 +1855,10 @@ namespace Rts.Ui
                 Vector3 flat = new(fromCenter.x, 0f, fromCenter.z);
                 normal = flat.sqrMagnitude > .01f ? (flat.normalized + Vector3.up * .25f).normalized : Vector3.up;
             }
+            // The broad 4.5 m fallback above only estimates a normal. A nearby miss must never
+            // snap onto a Scout. Test against its oriented selection box, including on slopes.
+            return VehicleFx(best) && best.Hit.enabled
+                && (best.Hit.ClosestPoint(point) - point).sqrMagnitude < .64f ? best.Parts : null;
         }
 
         private void ReceiveUnit(string[] p)

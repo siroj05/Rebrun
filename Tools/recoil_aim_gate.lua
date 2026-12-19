@@ -13,7 +13,11 @@ return function(unit, unitScript)
     local cannons, podRockets, aimed = {}, {}, {}
     for slot, weapon in ipairs(def.weapons) do
         local wd = WeaponDefs[weapon.weaponDef]
-        if wd.type == "Cannon" then
+        -- gerbang_bidik = "mati": the script's own WaitForTurn is the gate (Super Heavy F1 rear gun: its barrel points
+        -- along the piece's -Z, so the muzzle heading below would always look wrong).
+        if wd.customParams and wd.customParams.gerbang_bidik == "mati" then
+            -- no gate
+        elseif wd.type == "Cannon" then
             cannons[slot] = true
         elseif wd.customParams and wd.customParams.roket_pasif then
             cannons[slot] = true

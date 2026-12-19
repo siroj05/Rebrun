@@ -72,7 +72,7 @@ namespace Rts.Ui
         {
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("loading" or "mainmenu" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "poseinfanteri")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "poseinfanteri")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             if (request.stage is "diag") yield return Diagnose();
             if (request.stage is "look" or "visual") yield return Looks();
@@ -93,6 +93,8 @@ namespace Rts.Ui
             if (request.stage is "kamuflase" && ui != null) yield return CamoRun(ui);
             if (request.stage is "rombongan" && ui != null) yield return GroupRun(ui);
             if (request.stage is "ledakan") yield return BlastRun();
+            if (request.stage is "scoutfx") yield return ScoutImpactRun();
+            if (request.stage is "unitfx") yield return UnitFxRun();
             if (request.stage is "zoom") yield return ZoomRun();
             if (request.stage is "loading") yield return LoadingRun(ui);
             if (request.stage is "rocks") yield return RocksRun();
@@ -116,6 +118,12 @@ namespace Rts.Ui
             if (request.stage is "riottank" && ui != null) yield return RiotTankRun(ui);
             if (request.stage is "mediumtank" && ui != null) yield return RiotTankRun(ui, "medium_tank", "mg", "medium-f1");
             if (request.stage is "heavytank" && ui != null) yield return RiotTankRun(ui, "heavy_tank", "mg", "heavy-f1");
+            // Tech 2 tank F1 with the user's Super Heavy model (2026-12-19): second part = front right MG station.
+            if (request.stage is "superheavy" && ui != null) yield return RiotTankRun(ui, "tank_mbt_t2_f1", "mg_kanan", "superheavy-f1");
+            // Rear gun (user 2026-12-19: "uji ulang, gua mau liat tracer nya"): enemy behind, a burst of captures.
+            if (request.stage is "superheavyrear" && ui != null) yield return RiotTankRun(ui, "tank_mbt_t2_f1", "belakang", "superheavy-rear");
+            // Scout F1 with the user's tracked model (2026-12-19): turret gun plus the hull gun (piece smg).
+            if (request.stage is "scout" && ui != null) yield return RiotTankRun(ui, "pengintai", "smg", "scout-f1");
             if (request.stage is "regubelok" && ui != null) yield return TurnSquadRun(ui);
             if (request.stage is "regupalung" && ui != null) yield return TrenchSquadRun(ui);
             if (request.stage is "regu4" && ui != null) yield return FourSquadsRun(ui);
@@ -129,6 +137,30 @@ namespace Rts.Ui
                     yield return new WaitForSecondsRealtime(.6f);
                     yield return ScreenShot($"menu-{page}.png");
                 }
+            // Menu at common desktop sizes (user 2026-12-19: "responsive di segala ukuran desktop").
+            if (request.stage is "menusizes" && ui != null)
+            {
+                var sizes = new[] { (1280, 720), (1366, 768), (1920, 1080), (1920, 1200), (1280, 1024), (1024, 768), (2560, 1080), (3440, 1440), (3840, 2160) };
+                ui.TestSelectMap(string.IsNullOrEmpty(request.map) ? "puncakedit" : request.map);
+                foreach (var (w, h) in sizes)
+                    foreach (var page in new[] { "skirmish", "main", "settings", "credits" })
+                    {
+                        var area = ui.TestEmulateWindow(w, h);
+                        ui.TestPage(page);
+                        yield return new WaitForSecondsRealtime(.4f);
+                        yield return new WaitForEndOfFrame();
+                        var screen = ScreenCapture.CaptureScreenshotAsTexture();
+                        // Screen capture rows start at the bottom; the UI rectangle is anchored top-left.
+                        var shot = new Texture2D(area.width, area.height, TextureFormat.RGBA32, false);
+                        shot.SetPixels(screen.GetPixels(area.x, screen.height - area.height, area.width, area.height));
+                        shot.Apply();
+                        var scaled = Downscale(shot, Mathf.Min(ShotWidth, area.width));
+                        File.WriteAllBytes(Path.Combine(Folder, $"size-{w}x{h}-{page}.png"), scaled.EncodeToPNG());
+                        Note($"SHOT size-{w}x{h}-{page} (game view {screen.width}x{screen.height}, ui {area.width}x{area.height})");
+                        ui.TestEmulateWindow(0, 0);
+                        Destroy(screen); Destroy(shot); Destroy(scaled);
+                    }
+            }
             foreach (string error in errors) Note("ERROR " + error);
             Note(errors.Count == 0 ? "DONE no errors" : $"DONE {errors.Count} errors");
             Destroy(gameObject);
@@ -754,7 +786,9 @@ namespace Rts.Ui
             var world = match.GetComponent<GalanganPathTest>();
             var tankAt = new Vector3(-362f, 0f, -129.5f);
             // Heavy tank: enemy off the drive line, so the turret has to turn (and its aim can be watched).
-            var enemyAt = tankAt + Vector3.right * 34f + (key == "heavy_tank" ? Vector3.forward * 16f : Vector3.zero);
+            var enemyAt = tankAt + Vector3.right * 34f + (key == "heavy_tank" ? Vector3.forward * 16f
+                : key == "tank_mbt_t2_f1" ? Vector3.forward * 8f : Vector3.zero);
+            if (second == "belakang") enemyAt = tankAt + Vector3.left * 16f + Vector3.forward * 7f;
             int Definition(string key) => match.SandboxCatalog().First(entry => entry.Key == key).Id;
             Vector2 ScreenOf(Vector3 point)
             {
@@ -794,7 +828,7 @@ namespace Rts.Ui
             int enemies0 = 0;
             float turretMax = 0f, smgMax = 0f;
             // Turret yaw / barrel pitch / left and right barrel kick every 0.1 s while fighting (heavytank: "main canon geter geter").
-            var aimLog = key == "heavy_tank" ? new System.Text.StringBuilder() : null;
+            var aimLog = key is "heavy_tank" or "tank_mbt_t2_f1" ? new System.Text.StringBuilder() : null;
             var barrel = Part("laras");
             // Twin gun barrels sit on the trunnion: their distance from laras is the recoil kick.
             float KickOf(string name) { var b = Part(name); return b == null ? -1f : Vector3.Distance(b.position, barrel.position); }
@@ -815,7 +849,7 @@ namespace Rts.Ui
                     Pose(world.View, world.SurfaceHeight, Vector3.Lerp(at, enemyAt, .3f), 16f, 45f, 180f);
                     yield return new WaitForSecondsRealtime(.4f);
                     yield return Capture(world.View, tag + "-tembak.png");
-                    if (onTurret)
+                    if (onTurret || key == "tank_mbt_t2_f1")
                     {
                         var toEnemy = enemyAt - at;
                         float Bearing(Vector3 v) => Mathf.Atan2(v.x, v.z) * Mathf.Rad2Deg;
@@ -827,6 +861,16 @@ namespace Rts.Ui
                         yield return Capture(world.View, tag + "-dekat.png");
                     }
                     match.SetPaused(false);
+                    if (second == "belakang")
+                    {
+                        // Rear gun reloads in 3 s and a tracer lives about 0.3 s: 16 frames 0.2 s apart catch a shot.
+                        Pose(world.View, world.SurfaceHeight, Vector3.Lerp(at, enemyAt, .45f), 22f, 50f, 180f);
+                        for (int frame = 0; frame < 16; frame++)
+                        {
+                            yield return Capture(world.View, $"{tag}-tracer-{frame:00}.png");
+                            yield return new WaitForSecondsRealtime(.2f);
+                        }
+                    }
                 }
                 yield return new WaitForSecondsRealtime(.1f);
             }
@@ -958,6 +1002,14 @@ namespace Rts.Ui
             yield return Capture(world.View, "kamuflase-semua.png");
             Pose(world.View, world.SurfaceHeight, origin + new Vector3(28f, 0f, -4f), 18f, 50f, 20f);
             yield return Capture(world.View, "kamuflase-kendaraan.png");
+            // Close-ups (user 2026-12-19: Scout F1 looks worse in game than in Blender): scout and the Heavy Tank F1.
+            foreach (var (closeKey, closeName) in new[] { ("pengintai", "kamuflase-dekat-pengintai.png"), ("heavy_tank", "kamuflase-dekat-heavy.png") })
+            {
+                int closeAt = keys.IndexOf(closeKey);
+                if (closeAt < 0) continue;
+                Pose(world.View, world.SurfaceHeight, Slot(closeAt), 9f, 45f, 200f);
+                yield return Capture(world.View, closeName);
+            }
             Pose(world.View, world.SurfaceHeight, origin + new Vector3(28f, 0f, -32f), 18f, 50f, 20f);
             yield return Capture(world.View, "kamuflase-robot.png");
             match.SetPaused(false);
@@ -1336,6 +1388,156 @@ namespace Rts.Ui
         }
 
         // V5 terrain impacts at two scales plus the tank, building and F1 energy effects.
+        // Live Recoil, no synthetic FX: keep the camera on the F1 scout as the other faction fires.
+        private IEnumerator ScoutImpactRun()
+        {
+            var match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true);
+            var watch = Stopwatch.StartNew();
+            while (!match.Loaded && match.LoadError == null && watch.Elapsed.TotalSeconds < 160) yield return null;
+            if (!match.Loaded) { errors.Add("Sandbox failed to start " + match.LoadError); yield break; }
+            var world = match.GetComponent<GalanganPathTest>();
+            var combat = match.GetComponent<CombatEffects>();
+            var catalog = match.SandboxCatalog().ToList();
+            Note($"Scout FX sandbox ready, {catalog.Count} definitions, {catalog.Count(u => u.Mobile)} mobile");
+            void Spawn(string key, int team, Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                match.ArmSpawn(catalog.First(u => u.Key == key).Id, team, 1);
+                match.TestClick(point);
+                match.TestClick(point, true);
+            }
+            var pos = new Vector3(-362, 0, -129.5f);
+            match.HoldCamera(true);
+            Pose(world.View, world.SurfaceHeight, pos + Vector3.right * 14f, 34, 50, 0);
+            yield return new WaitForSecondsRealtime(.6f);
+            Spawn("pengintai", 0, pos);
+            yield return new WaitForSecondsRealtime(1.4f);
+            int id = match.TestIds("pengintai").DefaultIfEmpty(-1).First();
+            if (id < 0) { errors.Add("Scout did not spawn"); yield break; }
+            pos = match.TestPosition(id);
+            Spawn("pengintai_f2", 1, pos + Vector3.right * 24);
+            yield return new WaitForSecondsRealtime(.2f);
+            Spawn("robot_infanteri_f2", 1, pos + Vector3.right * 19 + Vector3.forward * 9);
+            int hits = 0;
+            watch.Restart();
+            while (combat.ScoutDeaths == 0 && watch.Elapsed.TotalSeconds < 48)
+            {
+                if (watch.Elapsed.TotalSeconds > 4 && match.TestIdsAnyTeam("medium_tank_f2") == 0)
+                {
+                    Pose(world.View, world.SurfaceHeight, pos + Vector3.right * 14f, 34, 50, 0);
+                    Spawn("medium_tank_f2", 1, pos + Vector3.right * 32 + Vector3.forward * 10);
+                    yield return new WaitForSecondsRealtime(.18f);
+                }
+                var current = match.TestPosition(id);
+                if (current != Vector3.zero) pos = current;
+                Pose(world.View, world.SurfaceHeight, pos, 5.8f, 36, 235);
+                if (combat.ScoutHits > hits && hits < 3)
+                {
+                    hits = combat.ScoutHits;
+                    Note($"Scout hit {hits} at {combat.ScoutContact} model {pos}");
+                    yield return new WaitForSecondsRealtime(.045f);
+                    yield return Capture(world.View, $"scout-hit-{hits}.png");
+                }
+                yield return null;
+            }
+            Note($"Scout hits {combat.ScoutHits}, deaths {combat.ScoutDeaths}, alive {match.TestIds("pengintai").Length}");
+            if (combat.ScoutHits == 0) errors.Add("No Scout strikes");
+            if (combat.ScoutDeaths != 1) { errors.Add("Expected one Scout death"); yield break; }
+            Pose(world.View, world.SurfaceHeight, pos, 8.6f, 46, 215);
+            yield return Capture(world.View, "scout-flash.png");
+            foreach (float age in new[] { .37f, .62f, 1.39f, 2.2f, 4.1f })
+            {
+                while (combat.ScoutAge < age && combat.ScoutAge < 3.91f && watch.Elapsed.TotalSeconds < 60) yield return null;
+                Note($"Scout age {combat.ScoutAge:0.00}, fragments {combat.ScoutDrawn}");
+                if (age < 1f && combat.ScoutDrawn < 20) errors.Add("Scout breakup missing");
+                if (age > 4f && combat.ScoutDrawn != 0) errors.Add("Fragments left behind");
+                yield return Capture(world.View, $"scout-death-{age:0.00}.png");
+            }
+        }
+
+        // Scout F1 hit + death on every vehicle and robot (user 2026-12-19). Each unit is spawned alone, hit by an
+        // enemy tank for a moment (contact sparks), then killed through the sandbox (a real Recoil death).
+        private IEnumerator UnitFxRun()
+        {
+            var match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true);
+            var watch = Stopwatch.StartNew();
+            while (!match.Loaded && match.LoadError == null && watch.Elapsed.TotalSeconds < 160) yield return null;
+            if (!match.Loaded) { errors.Add("Sandbox failed to start " + match.LoadError); yield break; }
+            var world = match.GetComponent<GalanganPathTest>();
+            var combat = match.GetComponent<CombatEffects>();
+            var catalog = match.SandboxCatalog().ToList();
+            void Spawn(string key, int team, Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                match.ArmSpawn(catalog.First(u => u.Key == key).Id, team, 1);
+                match.TestClick(point);
+                match.TestClick(point, true);
+            }
+            var home = new Vector3(-362, 0, -129.5f);
+            match.HoldCamera(true);
+            string[] keys = request.unit.Length > 0 ? request.unit.Split(',')
+                : new[] { "pengintai", "heavy_tank", "tank_mbt_t2_f1", "robot_penyerbu", "medium_tank_f2" };
+            for (int n = 0; n < keys.Length; n++)
+            {
+                string key = keys[n];
+                var pos = home + Vector3.forward * (n * 40f);
+                Pose(world.View, world.SurfaceHeight, pos, 14f, 50, 215);
+                yield return new WaitForSecondsRealtime(.6f);
+                Spawn(key, 0, pos);
+                watch.Restart();
+                int id = -1;
+                while (id < 0 && watch.Elapsed.TotalSeconds < 6)
+                {
+                    id = match.TestIds(key).DefaultIfEmpty(-1).First();
+                    yield return null;
+                }
+                if (id < 0) { errors.Add(key + " did not spawn"); continue; }
+                yield return new WaitForSecondsRealtime(1f);
+                pos = match.TestPosition(id);
+                if (n == 1)
+                {
+                    // Contact sparks on a big hull: an enemy medium tank shoots for a few seconds.
+                    Spawn("medium_tank_f2", 1, pos + Vector3.right * 26f);
+                    int hits = combat.ScoutHits;
+                    watch.Restart();
+                    while (combat.ScoutHits == hits && watch.Elapsed.TotalSeconds < 25)
+                    {
+                        Pose(world.View, world.SurfaceHeight, match.TestPosition(id), 10f, 40, 235);
+                        yield return null;
+                    }
+                    yield return new WaitForSecondsRealtime(.045f);
+                    yield return Capture(world.View, $"unitfx-hit-{key}.png");
+                    Note($"UNITFX {key} hits {combat.ScoutHits - hits}");
+                    match.SandboxClear(1);
+                    yield return new WaitForSecondsRealtime(1f);
+                    pos = match.TestPosition(id);
+                }
+                Pose(world.View, world.SurfaceHeight, pos, 16f, 50, 215);
+                int deaths = combat.ScoutDeaths;
+                match.SandboxKill(id);
+                watch.Restart();
+                while (combat.ScoutDeaths == deaths && watch.Elapsed.TotalSeconds < 5) yield return null;
+                if (combat.ScoutDeaths == deaths) { errors.Add(key + ": no unit death effect"); continue; }
+                foreach (float age in new[] { .35f, 1.2f, 2.6f })
+                {
+                    while (combat.ScoutAge < age && watch.Elapsed.TotalSeconds < 12) yield return null;
+                    Note($"UNITFX {key} age {combat.ScoutAge:0.00} pieces {combat.ScoutDrawn}");
+                    yield return Capture(world.View, $"unitfx-{key}-{age:0.00}.png");
+                }
+                if (n == 0)
+                {
+                    // Charred parts rest on the ground, then sink out of sight (10 s + 4 s).
+                    while (combat.ScoutAge < 12f && watch.Elapsed.TotalSeconds < 20) yield return null;
+                    Note($"UNITFX {key} sinking age {combat.ScoutAge:0.00} pieces {combat.ScoutDrawn}");
+                    yield return Capture(world.View, $"unitfx-{key}-sink.png");
+                }
+                watch.Restart();
+                while (combat.ScoutDrawn != 0 && watch.Elapsed.TotalSeconds < 16) yield return null;
+                Note($"UNITFX {key} gone after {watch.Elapsed.TotalSeconds:0.0} s more, {combat.ScoutDrawn} pieces left");
+                if (combat.ScoutDrawn != 0) errors.Add(key + ": pieces left behind");
+            }
+        }
+
         private IEnumerator BlastRun()
         {
             Faction2Match match;
@@ -2902,14 +3104,13 @@ namespace Rts.Ui
             yield return new WaitForSecondsRealtime(.8f);
             Check("Attack", Q(tower).StartsWith("20"), $"queue {Q(tower)}");
 
-            // 11. Reclaim: armed, and with no wreck in reach no order goes out.
+            // 11. No reclaim (user 2026-12-19): the hotkey arms nothing and the engineer has no reclaim command.
             match.TestSelectIds(engineer);
             yield return new WaitForSecondsRealtime(1f);
             match.Hotkey(Faction2Match.CmdReclaim);
             bool reclaimArmed = match.ArmedCommand == Faction2Match.CmdReclaim;
-            match.TestClick(home + new Vector3(-30f, 0f, 30f));
-            yield return new WaitForSecondsRealtime(.8f);
-            Check("Reclaim (armed, no wreck = no order)", reclaimArmed && !Q(engineer).Contains("90"), $"armed {reclaimArmed} queue {Q(engineer)}");
+            yield return new WaitForSecondsRealtime(.3f);
+            Check("No reclaim", !reclaimArmed && !Q(engineer).Contains("90"), $"armed {reclaimArmed} queue {Q(engineer)}");
             Note($"ORDERS DONE {passed} pass, {failed} fail");
         }
 

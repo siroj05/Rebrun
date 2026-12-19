@@ -5,6 +5,7 @@ Shader "RTS/V3 Unit"
         _BaseMap("Color and team mask", 2D) = "white" {}
         _Mask("Emission and reflectivity", 2D) = "black" {}
         _Team("Team", Color) = (.23,.6,1,1)
+        _Char("Charred (death debris)", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -27,6 +28,7 @@ Shader "RTS/V3 Unit"
             TEXTURE2D(_Mask); SAMPLER(sampler_Mask);
             CBUFFER_START(UnityPerMaterial)
                 half4 _Team;
+                half _Char;
             CBUFFER_END
             struct Attributes { float4 pos:POSITION; float3 normal:NORMAL; float2 uv:TEXCOORD0; };
             struct Varyings { float4 pos:SV_POSITION; float3 world:TEXCOORD0; half3 normal:TEXCOORD1; float2 uv:TEXCOORD2; };
@@ -47,9 +49,13 @@ Shader "RTS/V3 Unit"
                 half3 teamTint = lerp(half3(1, 1, 1), _Team.rgb, .85);
                 surface.albedo = lerp(color.rgb, saturate(color.rgb * teamTint * 1.45), color.a);
                 surface.emission = color.rgb * mask.r;
+                // Death debris (user 2026-12-19: "serpihannya gosong"): soot black with a trace of the paint pattern.
+                half paint = dot(color.rgb, half3(.3h, .59h, .11h));
+                surface.albedo = lerp(surface.albedo, half3(.022h, .019h, .017h) + paint * .07h, _Char);
+                surface.emission *= 1 - _Char;
                 // Recoil stores reflection strength in G. Keep diffuse paint and drive the specular highlight.
                 surface.specular = lerp(.035h, .14h, mask.g);
-                surface.smoothness = lerp(.32h, .56h, mask.g);
+                surface.smoothness = lerp(lerp(.32h, .56h, mask.g), .18h, _Char);
                 surface.occlusion = 1;
                 surface.alpha = 1;
                 InputData input = (InputData)0;

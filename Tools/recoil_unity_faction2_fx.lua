@@ -11,11 +11,11 @@ local fireEvents, pendingFire, fireSerial = {}, {}, 0
 local fxSerial, combatEvents, combatDirty = 0, {}, false
 -- Enlarge the main gun tracers of both Tech 2 super-heavy tanks.
 local largeShellWeapons = {
-    "rts_tank_mbt_t2_f1_meriam",
+    "rts_tank_mbt_t2_f1_meriam_kembar",
     "rts_tank_mbt_t2_f2_meriam",
 }
 local projectileProfiles = {}
-local rotaryWeapon, rotaryTank
+local rotaryWeapon
 local mediumTank, mediumCannon
 -- Tanks whose extra weapons (machine guns) must not kick the main barrel: unitDefID -> main weapon def.
 local mainGunOnly = {}
@@ -87,12 +87,14 @@ function gadget:Initialize()
             if UnitDefNames[key] then animatedVehicles[UnitDefNames[key].id] = true end
         end
     end
+    -- Tech 2 tank F1 (user's Super Heavy model, 2026-12-19): twin main gun instead of the old rotary cannons, so it is
+    -- an animated vehicle with a main-gun-only FIRE like the heavy tank. No rotary weapon is left (rotaryWeapon nil).
     rotaryWeapon = WeaponDefNames.rts_tank_mbt_t2_f1_meriam
-    rotaryTank = UnitDefNames.tank_mbt_t2_f1
+    if UnitDefNames.tank_mbt_t2_f1 then animatedVehicles[UnitDefNames.tank_mbt_t2_f1.id] = true end
     mediumTank = UnitDefNames.medium_tank
     if mediumTank then mediumCannon = mediumTank.weapons[1].weaponDef end
     -- Heavy Tank F1 (user 2026-12-18: "ketika mg nembak main cannon geter"): roof and bow MGs.
-    for _, name in ipairs({"medium_tank", "heavy_tank"}) do
+    for _, name in ipairs({"medium_tank", "heavy_tank", "tank_mbt_t2_f1"}) do
         local def = UnitDefNames[name]
         if def and def.weapons[1] then mainGunOnly[def.id] = def.weapons[1].weaponDef end
     end
@@ -120,9 +122,7 @@ function gadget:ProjectileCreated(id, owner, weapon)
     local ownerDef = sp.GetUnitDefID(owner)
     -- FIRE drives the main barrel's recoil. The two MG projectiles and their muzzle FX travel separately.
     if mainGunOnly[ownerDef] and weapon ~= mainGunOnly[ownerDef] then return end
-    if rotaryTank and ownerDef == rotaryTank.id then
-        if not rotaryWeapon or weapon ~= rotaryWeapon.id then return end
-    elseif not animatedVehicles[ownerDef] then
+    if not animatedVehicles[ownerDef] then
         return
     end
     local pieces = sp.GetUnitPieceMap(owner)

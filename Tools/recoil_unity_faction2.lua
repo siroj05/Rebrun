@@ -21,6 +21,11 @@ local previousPieces = {}
 local previousCycle = {}
 local previousRoster = {}
 local previousFacing = {}
+-- Snapshot caches (user 2026-12-19, optimisation no. 1): the bridge was ~46 % of each sim frame at minute 25.
+-- Unchanged values are compared raw and the old text reused instead of formatting it again every frame.
+local previousUnit = {}      -- unit -> {fields..., line}
+local sentWrecks = {}        -- feature -> true; WRECK goes out once, WRECKGONE when it is gone
+local hiddenKey = {}         -- piece index -> "experimental_hidden_<index>"
 local pieceNames = {}
 local lastImpact, impactUntil
 
@@ -207,7 +212,7 @@ local function apply(line)
     if verb == "RESUME" then sp.SendCommands("pause 0"); return end
     if verb == "QUIT" then sp.SendCommands("quitforce"); return end
     -- Sandbox (experimental_sandbox.lua checks the modoption): spawn, remove, clear a team.
-    if (verb == "SPAWN" or verb == "REMOVE" or verb == "CLEAR") and not config.spectator then
+    if (verb == "SPAWN" or verb == "REMOVE" or verb == "KILL" or verb == "CLEAR") and not config.spectator then
         sp.SendLuaRulesMsg("sandbox|" .. verb .. "|" .. rest)
         return
     end
@@ -417,17 +422,28 @@ local function pieces(unit, def, seen)
         pieceNames[def] = names
     end
     local hideDrive = unityMotion and driveParts[def]
+    local raw = previous.raw
+    if not raw then raw = {}; previous.raw = raw end
     for index, name in ipairs(names) do
         if name ~= "" and not (hideDrive and hideDrive[name]) then
             local a, b, c, _, d, e, f, _, g, h, i, _, x, y, z = sp.GetUnitPieceMatrix(unit, index)
             if a then
-                local hidden = sp.GetUnitRulesParam(unit, "experimental_hidden_" .. index) or 0
-                -- Native S3O matrices use the opposite model-space X basis.
-                local pose = string.format("%.3f|%.3f|%.3f|%.4f|%.4f|%.4f|%.4f|%.4f|%.4f|%d",
-                    -x/8, y/8, z/8, -g, h, i, -d, e, f, hidden)
-                if previous[index] ~= pose then
-                    previous[index] = pose
-                    send("PIECE|" .. unit .. "|" .. name .. "|" .. pose)
+                local key = hiddenKey[index]
+                if not key then key = "experimental_hidden_" .. index; hiddenKey[index] = key end
+                local hidden = sp.GetUnitRulesParam(unit, key) or 0
+                local r = raw[index]
+                -- Most pieces do not move between frames: skip the formatting when the matrix is bit-identical.
+                if not r or r[1] ~= x or r[2] ~= y or r[3] ~= z or r[4] ~= g or r[5] ~= h or r[6] ~= i
+                        or r[7] ~= d or r[8] ~= e or r[9] ~= f or r[10] ~= hidden then
+                    if r then r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10] = x, y, z, g, h, i, d, e, f, hidden
+                    else raw[index] = {x, y, z, g, h, i, d, e, f, hidden} end
+                    -- Native S3O matrices use the opposite model-space X basis.
+                    local pose = string.format("%.3f|%.3f|%.3f|%.4f|%.4f|%.4f|%.4f|%.4f|%.4f|%d",
+                        -x/8, y/8, z/8, -g, h, i, -d, e, f, hidden)
+                    if previous[index] ~= pose then
+                        previous[index] = pose
+                        send("PIECE|" .. unit .. "|" .. name .. "|" .. pose)
+                    end
                 end
             end
         end
@@ -519,10 +535,20 @@ local function snapshot(frame)
         local id, x, y, z = sp.GetUnitDefID(unit), sp.GetUnitPosition(unit)
         local hp, maxHp, _, _, build = sp.GetUnitHealth(unit)
         if sight and id and x and hp and hp > 0 and z <= config.playableZ and not sp.GetUnitIsDead(unit) then
-            send(string.format("UNIT|%d|%d|%d|%.3f|%.3f|%.3f|%d|%.1f|%.1f|%.3f|%d|%s|%d",
-                unit, id, sp.GetUnitTeam(unit), x, y, z, sp.GetUnitHeading(unit) or 0, math.min(hp,maxHp), maxHp, build or 1,
-                sight, sight == 1 and squadOffsets(unit, id, x, z) or "",
-                sight == 1 and UnitDefs[id].customParams.solo_infantry and (sp.GetUnitRulesParam(unit, "sniper_aim") or 0) or 0))
+            local unitTeam, heading, health = sp.GetUnitTeam(unit), sp.GetUnitHeading(unit) or 0, math.min(hp, maxHp)
+            local squad = sight == 1 and squadOffsets(unit, id, x, z) or ""
+            local aim = sight == 1 and UnitDefs[id].customParams.solo_infantry and (sp.GetUnitRulesParam(unit, "sniper_aim") or 0) or 0
+            local c = previousUnit[unit]
+            if not c or c[1] ~= id or c[2] ~= unitTeam or c[3] ~= x or c[4] ~= y or c[5] ~= z or c[6] ~= heading
+                    or c[7] ~= health or c[8] ~= maxHp or c[9] ~= build or c[10] ~= sight or c[11] ~= squad or c[12] ~= aim then
+                local line = string.format("UNIT|%d|%d|%d|%.3f|%.3f|%.3f|%d|%.1f|%.1f|%.3f|%d|%s|%d",
+                    unit, id, unitTeam, x, y, z, heading, health, maxHp, build or 1, sight, squad, aim)
+                if c then c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11], c[12], c[13] =
+                    id, unitTeam, x, y, z, heading, health, maxHp, build, sight, squad, aim, line
+                else c = {id, unitTeam, x, y, z, heading, health, maxHp, build, sight, squad, aim, line}; previousUnit[unit] = c end
+            end
+            c.frame = frame
+            send(c[13])
             if sight == 1 then
                 pieces(unit, id, seen)
                 -- Squad troopers' health, one digit each (Tools/recoil_regu.lua): REGU|unit|digits.
@@ -554,6 +580,9 @@ local function snapshot(frame)
     for unit in pairs(previousPieces) do
         if not seen[unit] then previousPieces[unit], previousCycle[unit], previousRoster[unit] = nil, nil, nil; previousFacing[unit] = nil end
     end
+    for unit, c in pairs(previousUnit) do
+        if c.frame ~= frame then previousUnit[unit] = nil end
+    end
     local fire = sp.GetGameRulesParam("experimental_vehicle_fire")
     if fire then
         for entry in fire:gmatch("[^;]+") do
@@ -564,13 +593,26 @@ local function snapshot(frame)
             end
         end
     end
+    -- Wrecks do not move: WRECK once when one appears, WRECKGONE when it is reclaimed or decays.
+    local present = {}
     for _, id in ipairs(sp.GetAllFeatures()) do
-        local def = FeatureDefs[sp.GetFeatureDefID(id)]
-        if def and def.name:match("_bangkai$") then
-            local x, y, z = sp.GetFeaturePosition(id)
-            if x then
-                send(string.format("WRECK|%d|%s|%.3f|%.3f|%.3f|%d", id, def.name, x, y, z, sp.GetFeatureHeading(id) or 0))
+        if sentWrecks[id] then
+            present[id] = true
+        else
+            local def = FeatureDefs[sp.GetFeatureDefID(id)]
+            if def and def.name:match("_bangkai$") then
+                local x, y, z = sp.GetFeaturePosition(id)
+                if x then
+                    send(string.format("WRECK|%d|%s|%.3f|%.3f|%.3f|%d", id, def.name, x, y, z, sp.GetFeatureHeading(id) or 0))
+                    sentWrecks[id], present[id] = true, true
+                end
             end
+        end
+    end
+    for id in pairs(sentWrecks) do
+        if not present[id] then
+            sentWrecks[id] = nil
+            send("WRECKGONE|" .. id)
         end
     end
     if (sp.GetGameRulesParam("experimental_combat_serial") or 0) > latestCombat then
