@@ -1324,6 +1324,46 @@ end
 """, 1)
 
 
+def prepare_light_tank_f1(game, defs_code):
+    """Light Tank F1 with GPT's new model (user 2026-12-20, blender-assets/fraksi-1/light-tank-f1 V3: "1:1 sama di
+    blender", 360 degree turret cannon plus a hull MG, F1 grey camo baked in, 2048 textures), replacing the old one.
+    Same file names (tank-ringan.glb, tank-ringan.png), so v3's copies are overwritten; Light Tank F2 keeps its own
+    model. v3's rig_fraksi1.lua entry is renamed so gamedata/tank_ringan-rig.lua is used. Script scripts/scout_f1.lua
+    (copied by prepare_scout_f1: same turret gun + hull gun layout). Call after prepare_scout_f1."""
+    source = PROJECT / "Tools/recoil_units/tank_ringan_f1"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "tank_ringan-rig.lua", game / "gamedata/tank_ringan-rig.lua")
+    assert (game / "scripts/scout_f1.lua").exists(), "call prepare_scout_f1 first"
+    file = game / "gamedata/rig_fraksi1.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    assert code.count("    tank_ringan = {") == 1, "rig_fraksi1.lua changed in v3 (tank_ringan)"
+    file.write_text(code.replace("    tank_ringan = {", "    tank_ringan_lama = {", 1), encoding="utf-8")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Light Tank F1, GPT's V3 model (2026-12-20). Runs after fraksi2.lua, so Light Tank F2 (a deep copy) keeps
+-- its own script. Weapon 1 (Light Cannon) moves to the 360 degree turret, unchanged. Weapon 2, hull MG: Claude's
+-- proposal, 3 damage every 0.3 s (10 DPS) at 20 m, +-17 degrees of the hull front.
+do
+    local def = units.tank_ringan
+    def.script = "scout_f1.lua"
+    -- model scaled x0.65 to 2.9 x 5.3 m, 2.2 m tall (user: it was bigger than the Light Artillery; the old light
+    -- tank was 2.9 x 4.1 m); the footprint stays 2 x 2
+    def.collisionvolumescales, def.collisionvolumeoffsets = "24 18 42", "0 9 0"
+    def.weapons[2] = {name = "rts_tank_ringan_mg", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 34}
+    local mg = {}
+    for k, v in pairs(assert(weapons.rts_pengintai, "rts_pengintai missing")) do mg[k] = v end
+    mg.customparams = {}
+    for k, v in pairs(weapons.rts_pengintai.customparams or {}) do mg.customparams[k] = v end
+    mg.name, mg.range, mg.reloadtime = "Hull MG", 20 * 8, .3
+    mg.damage = {default = 3, ringan = 3, berat = .9, bangunan = .75, anti_swarm_infanteri = 3.5}
+    weapons.rts_tank_ringan_mg = mg
+end
+""", 1)
+
+
 def prepare_heavy_tank_f1(game, defs_code):
     """Heavy Tank F1 T1 with the user's new model (user 2026-12-18, blender-assets/fraksi-1/heavy-tank-f1: twin main gun,
     roof and bow machine guns, F1 grey camo and rust baked in), replacing the old one. Same file names (heavy-tank.glb,
@@ -2105,6 +2145,7 @@ end
     prepare_ink_lines(game)
     defs_code = prepare_heavy_tank_f1(game, defs_code)
     defs_code = prepare_scout_f1(game, defs_code)
+    defs_code = prepare_light_tank_f1(game, defs_code)
     defs.write_text("local source = (function()\n" + defs_code + """
 end)()
 -- Artillery damage (user 2026-12-10: "setuju ubah stats nya", Claude's proposal from the BAR comparison). BAR T1
@@ -2128,6 +2169,48 @@ for _, unit in pairs(source.unitdefs) do
     unit.canreclaim = false
 end
 for _, feature in pairs(source.featuredefs) do feature.reclaimable = false end
+-- Small arms against vehicles (user 2026-12-20, Claude's proposal accepted: "iya gua setujui"). Light vehicles shared
+-- the armour class "ringan" with infantry squads and light robots, and infantry Rifle/SMG/HMG did full damage even to
+-- heavy tanks (an F2 SMG squad killed a Light Tank in about 8 s). New class "kendaraan" = every moving non-robot,
+-- non-squad unit of "ringan". Every weapon first hits it exactly as it hit "ringan"; then infantry small arms do x.4
+-- to light vehicles and x.25 to heavy ones, and vehicle machine guns do x.4 to light vehicles (their heavy factor
+-- stays). Bazookas, snipers, cannons and artillery are unchanged.
+do
+    local armor = source.armordefs
+    armor.kendaraan = {}
+    for i = #armor.ringan, 1, -1 do
+        local key = armor.ringan[i]
+        local unit = source.unitdefs[key]
+        local moving = unit and ((unit.speed or unit.maxvelocity or 0) > 0)
+        if moving and not key:match("^robot_") and not (unit.customparams or {}).regu then
+            table.remove(armor.ringan, i)
+            table.insert(armor.kendaraan, key)
+        end
+    end
+    for _, weapon in pairs(source.weapondefs) do
+        local d = weapon.damage
+        if d then d.kendaraan = d.ringan or d.default end
+    end
+    local smallArms = {["Rifle"] = true, ["Submachine Gun"] = true, ["Heavy Machine Gun"] = true,
+        ["Twin Machine Guns"] = true}
+    local infantry, vehicleMg = 0, 0
+    for key, weapon in pairs(source.weapondefs) do
+        local d = weapon.damage
+        if d and smallArms[weapon.name] and key:match("^rts_robot_") then
+            local base = d.ringan or d.default
+            d.kendaraan, d.berat = base * .4, base * .25
+            infantry = infantry + 1
+        end
+    end
+    for _, key in ipairs({"rts_tank_ringan_mg", "rts_pengintai_smg", "rts_riot_tank_smg", "rts_medium_tank_mg",
+            "rts_medium_tank_smg", "rts_heavy_tank_mg", "rts_heavy_tank_smg", "rts_tank_mbt_t2_f1_mg",
+            "rts_artileri_roket_t2_f1_smg"}) do
+        local d = assert(source.weapondefs[key], key .. " missing").damage
+        d.kendaraan = (d.ringan or d.default) * .4
+        vehicleMg = vehicleMg + 1
+    end
+    assert(#armor.kendaraan > 0 and infantry > 0, "small arms nerf found nothing")
+end
 for key, unit in pairs(source.unitdefs) do
     -- Squads are skipped: their body never turns to the target, so out-of-arc control dropped every rifle/SMG round
     -- (F2 squads fired nothing, 2026-12-13). The squad gadget fires each round from the trooper's own hitbox.

@@ -95,6 +95,7 @@ namespace Rts.Ui
             internal LineRenderer Ring;
             // Fog of war: an enemy seen only on radar shows as a blip instead of its model.
             internal bool Visible = true;
+            internal int VisibleSince;   // Recoil frame the model last came into sight
             internal GameObject Blip;
             internal Vector3 Position, PreviousPosition;
             internal Quaternion Rotation, PreviousRotation;
@@ -1459,7 +1460,8 @@ namespace Rts.Ui
                     if (units.TryGetValue(int.Parse(p[1]), out var squadUnit))
                     {
                         squadUnit.Roster = p[2];
-                        squadUnit.Squad?.Roster(p[2]);
+                        // Troopers that fell out of sight just vanish; only deaths seen happening play a fall.
+                        squadUnit.Squad?.Roster(p[2], frame - squadUnit.VisibleSince <= 2);
                     }
                     break;
                 case "REGUYAW":
@@ -2027,6 +2029,7 @@ namespace Rts.Ui
         {
             if (unit.Visible == visible) return;
             unit.Visible = visible;
+            if (visible) unit.VisibleSince = frame;
             unit.Model.gameObject.SetActive(visible);
             if (!visible && unit.Blip == null)
             {

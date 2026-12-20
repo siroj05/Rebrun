@@ -119,6 +119,7 @@ namespace Rts.Ui
             if (request.stage is "mediumtank" && ui != null) yield return RiotTankRun(ui, "medium_tank", "mg", "medium-f1");
             if (request.stage is "heavytank" && ui != null) yield return RiotTankRun(ui, "heavy_tank", "mg", "heavy-f1");
             // Tech 2 tank F1 with the user's Super Heavy model (2026-12-19): second part = front right MG station.
+            if (request.stage is "lighttank" && ui != null) yield return RiotTankRun(ui, "tank_ringan", "smg", "light-f1");
             if (request.stage is "superheavy" && ui != null) yield return RiotTankRun(ui, "tank_mbt_t2_f1", "mg_kanan", "superheavy-f1");
             // Rear gun (user 2026-12-19: "uji ulang, gua mau liat tracer nya"): enemy behind, a burst of captures.
             if (request.stage is "superheavyrear" && ui != null) yield return RiotTankRun(ui, "tank_mbt_t2_f1", "belakang", "superheavy-rear");
@@ -819,7 +820,16 @@ namespace Rts.Ui
             var smgRest = onTurret ? smg.rotation : smg.localRotation;
             Vector3 start = match.TestPosition(tank);
             match.TestMove(tankAt + Vector3.right * 14f, new[] { tank });
-            yield return new WaitForSecondsRealtime(3f);
+            // Track phases (track_kiri, track_kiri_1..): count how often the shown one changes while driving.
+            var phases = new[] { "track_kiri", "track_kiri_1", "track_kiri_2", "track_kiri_3" }.Select(Part).ToArray();
+            int phaseSwaps = 0, shown = -1;
+            for (var driveEnd = Time.realtimeSinceStartup + 3f; Time.realtimeSinceStartup < driveEnd;)
+            {
+                int now = Array.FindIndex(phases, t => t != null && t.gameObject.activeInHierarchy);
+                if (now != shown) { if (shown >= 0) phaseSwaps++; shown = now; }
+                yield return null;
+            }
+            Note($"RIOT track phases found {phases.Count(t => t != null)}/4, swaps while driving {phaseSwaps}");
             Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), 12f, 40f, 200f);
             yield return new WaitForSecondsRealtime(.3f);
             yield return Capture(world.View, tag + "-jalan.png");
@@ -837,6 +847,11 @@ namespace Rts.Ui
             while (Time.realtimeSinceStartup < fightEnd)
             {
                 enemies0 = Math.Max(enemies0, match.TestIdsAnyTeam("robot_infanteri_f2"));
+                if (turret == null || smg == null)
+                {
+                    Note($"RIOT parts gone during the fight: turret {turret == null} {second} {smg == null}, {key} alive {match.TestIds(key).Count()}");
+                    break;
+                }
                 if (aimLog != null && barrel != null)
                     aimLog.Append($" {turret.localEulerAngles.y:0.0}/{barrel.localEulerAngles.x:0.0}/{KickOf("laras_kiri"):0.00}/{KickOf("laras_kanan"):0.00}");
                 turretMax = Mathf.Max(turretMax, Quaternion.Angle(turretRest, turret.localRotation));
@@ -1003,7 +1018,7 @@ namespace Rts.Ui
             Pose(world.View, world.SurfaceHeight, origin + new Vector3(28f, 0f, -4f), 18f, 50f, 20f);
             yield return Capture(world.View, "kamuflase-kendaraan.png");
             // Close-ups (user 2026-12-19: Scout F1 looks worse in game than in Blender): scout and the Heavy Tank F1.
-            foreach (var (closeKey, closeName) in new[] { ("pengintai", "kamuflase-dekat-pengintai.png"), ("heavy_tank", "kamuflase-dekat-heavy.png") })
+            foreach (var (closeKey, closeName) in new[] { ("pengintai", "kamuflase-dekat-pengintai.png"), ("heavy_tank", "kamuflase-dekat-heavy.png"), ("tank_ringan", "kamuflase-dekat-light.png") })
             {
                 int closeAt = keys.IndexOf(closeKey);
                 if (closeAt < 0) continue;

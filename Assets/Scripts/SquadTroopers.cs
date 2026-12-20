@@ -425,10 +425,13 @@ namespace Rts.Ui
                 if (int.TryParse(parts[i], out int step)) troopers[i].RecoilYaw = step * 3f;
         }
 
-        internal void Roster(string digits)
+        internal void Roster(string digits, bool cameIntoSight = false)
         {
             if (digits == roster) return;
-            Log($"roster {roster ?? "-"} -> {digits}");
+            // The first roster of a squad first met in the field, or one right after it came back into sight, can
+            // report troopers that died in the fog (user 2026-12-20): those vanish without playing a death.
+            bool silent = roster == null || cameIntoSight;
+            Log($"roster {roster ?? "-"} -> {digits}{(silent ? " (came into sight)" : "")}");
             if (digits.Length != troopers.Count) Log($"WARNING roster has {digits.Length} digits for {troopers.Count} troopers");
             for (int index = 0; index < troopers.Count && index < digits.Length; index++)
             {
@@ -440,7 +443,11 @@ namespace Rts.Ui
                     if (now > 0) Revive(trooper, index);
                     continue;
                 }
-                if (now <= 0) Kill(trooper);
+                if (now <= 0)
+                {
+                    if (silent) Vanish(trooper, index);
+                    else Kill(trooper);
+                }
                 else if (now < before)
                 {
                     var hitClip = trooper.K.Hit;
@@ -481,6 +488,15 @@ namespace Rts.Ui
                 }
             }
             lastHp = hp;
+        }
+
+        private void Vanish(Trooper trooper, int index)
+        {
+            Log($"trooper {index} already dead when seen: removed without a fall");
+            trooper.Alive = false;
+            trooper.DiedAt = clock - CorpseTime - SinkTime - 1f;
+            trooper.Velocity = Vector3.zero;
+            trooper.Root.gameObject.SetActive(false);
         }
 
         private void Kill(Trooper trooper)

@@ -21,6 +21,9 @@ local previousPieces = {}
 local previousCycle = {}
 local previousRoster = {}
 local previousFacing = {}
+-- Units in sight at the previous snapshot. The trooper roster (in-LOS rules param) is resent whenever a squad comes
+-- back into sight, so Unity never keeps troopers that fell in the fog (user 2026-12-20: squad "rontok semua").
+local losBefore, losNow = {}, {}
 -- Snapshot caches (user 2026-12-19, optimisation no. 1): the bridge was ~46 % of each sim frame at minute 25.
 -- Unchanged values are compared raw and the old text reused instead of formatting it again every frame.
 local previousUnit = {}      -- unit -> {fields..., line}
@@ -525,6 +528,7 @@ local function snapshot(frame)
     local energy, _, _, ei, ee = sp.GetTeamResources(team, "energy")
     send(string.format("BANK|%.1f|%.1f|%.1f|%.1f", metal, energy, mi-me, ei-ee))
     local seen = {}
+    losBefore, losNow = losNow, {}
     for _, unit in ipairs(sp.GetAllUnits()) do
         -- Fog of war: allied units always; enemies in sight (1) or as a radar blip only (0), else not sent.
         local sight = 1
@@ -550,6 +554,8 @@ local function snapshot(frame)
             c.frame = frame
             send(c[13])
             if sight == 1 then
+                if not losBefore[unit] then previousRoster[unit], previousFacing[unit] = nil, nil end
+                losNow[unit] = true
                 pieces(unit, id, seen)
                 -- Squad troopers' health, one digit each (Tools/recoil_regu.lua): REGU|unit|digits.
                 local roster = sp.GetUnitRulesParam(unit, "regu")
