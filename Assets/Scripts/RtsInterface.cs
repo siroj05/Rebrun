@@ -73,6 +73,7 @@ namespace Rts.Ui
             document.panelSettings = panel;
             root = document.rootVisualElement;
             root.style.flexGrow = 1;
+            GameAudio.Ensure();
             AudioListener.volume = PlayerPrefs.GetFloat(Preference + "volume", 1f);
             ApplyDisplayMode(PlayerPrefs.GetInt(Preference + "windowed", 0) == 1);
             ShowMainMenu();
@@ -126,6 +127,17 @@ namespace Rts.Ui
                 PlayerPrefs.Save();
             });
             card.Add(slider);
+            Volume(card, "Sound Effects", BattleAudio.EffectsVolume, GameAudio.SetEffects);
+            Volume(card, "Ambience", BattleAudio.AmbienceVolume, GameAudio.SetAmbience);
+        }
+
+        private static void Volume(VisualElement card, string name, float value, Action<float> set)
+        {
+            var slider = new Slider(name, 0, 1) { value = value };
+            slider.AddToClassList("volume");
+            slider.AddToClassList("volume-part");
+            slider.RegisterValueChangedCallback(evt => set(evt.newValue));
+            card.Add(slider);
         }
 
         private static void SetDisplayMode(bool windowed)
@@ -156,6 +168,7 @@ namespace Rts.Ui
             Credit(card, "GAME", "siroj05");
             Credit(card, "SIMULATION ENGINE", "Recoil Engine (GPL-2.0-or-later)\ngithub.com/beyond-all-reason/RecoilEngine");
             Credit(card, "MADE WITH", "Unity 6 · Universal Render Pipeline");
+            Credit(card, "SOUND EFFECTS", "USC Sound Effects Library · Free Firearm Library by Still North Media\nFSD50K (CC0 clips) · National Park Service");
             Credit(card, "FONTS", "Barlow and Barlow Condensed by The Barlow Project Authors\nSIL Open Font License 1.1");
             Button(card, "Back", ShowMainMenu, "pause-button credits-back");
         }
@@ -264,7 +277,7 @@ namespace Rts.Ui
 
         private static Button Button(VisualElement parent, string text, Action action, string classes = "")
         {
-            var button = new Button(action) { text = text };
+            var button = new Button(() => { GameAudio.Ui("ui_klik"); action(); }) { text = text };
             Style(button, "control " + classes);
             parent.Add(button);
             return button;
@@ -350,11 +363,16 @@ namespace Rts.Ui
 
             if (CurrentMap.key == "puncak" || CurrentMap.editor)
             {
-                // Maps made in the map editor play like Puncak Hijau: 2v2 when they have four starts.
+                // Maps made in the map editor play like Puncak Hijau: 2v2 when they have four starts, 4v4 with eight.
+                if (CurrentMap.starts.Length >= 8)
+                    Button(actions, "SKIRMISH 4 VS 4   →", () => ShowFactionMatch(false, players: 8), "deploy heading");
                 if (CurrentMap.starts.Length >= 4)
-                    Button(actions, "SKIRMISH 2 VS 2   →", () => ShowFactionMatch(false, players: 4), "deploy heading");
+                    Button(actions, "SKIRMISH 2 VS 2   →", () => ShowFactionMatch(false, players: 4),
+                        CurrentMap.starts.Length >= 8 ? "heading galangan-mode" : "deploy heading");
                 Button(actions, "SKIRMISH 1 VS 1   →", () => ShowFactionMatch(false),
                     CurrentMap.starts.Length >= 4 ? "heading galangan-mode" : "deploy heading");
+                if (CurrentMap.starts.Length >= 8)
+                    Button(actions, "WATCH AI 4 VS 4   →", () => ShowFactionMatch(false, spectator: true, players: 8), "heading galangan-mode");
                 if (CurrentMap.starts.Length >= 4)
                     Button(actions, "WATCH AI 2 VS 2   →", () => ShowFactionMatch(false, spectator: true, players: 4), "heading galangan-mode");
                 Button(actions, "WATCH AI 1 VS 1   →", () => ShowFactionMatch(false, spectator: true), "heading galangan-mode");

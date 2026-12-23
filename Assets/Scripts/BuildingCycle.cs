@@ -54,6 +54,7 @@ namespace Rts.Ui
         }
 
         internal void SetActive(bool next) => active = next;
+        internal bool Active => active;
 
         internal void Present(float frame)
         {

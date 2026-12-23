@@ -13,6 +13,9 @@ from test_recoil_paths import (
 
 
 PRODUCTION_IRON = 6000
+# Unit cap per team, read by the engine from the maxunits modoption (user 2026-12-21: "maksimal unit dibuat 500 per tim").
+# A squad counts as its number of troopers (user 2026-12-22), see recoil_batas_unit.lua. The variable is for tests.
+MAX_UNITS = int(os.environ.get("EXPERIMENTAL_MAX_UNITS", "500"))
 PRODUCTION_ENERGY = 24000
 
 
@@ -25,6 +28,7 @@ def terrain_signature(config, ground):
     # Only what compile_map reads: heights, size, blockers and the ground image. Titles, flora,
     # starts and deposits can change without the ~1.5 min Recoil map compile.
     digest = hashlib.sha1()
+    digest.update(b"height-range-2")   # bump when compile_map changes its output for the same inputs
     digest.update(json.dumps({key: config.get(key) for key in ("width", "depth", "heights", "blockers")},
                              sort_keys=True).encode())
     digest.update(ground.read_bytes())
@@ -61,7 +65,10 @@ def prepare(port, token, closed, map_key="galangan", faction2=False, production_
         if not smf.is_file() or known != signature:
             stage("compile")
             compiler = compile_map(config, compiler, ground)
-        signature_file.write_text(signature, encoding="ascii")
+        # Only when it changed: a second session that reads the file while it is being rewritten finds it empty
+        # and would compile the whole map again (minutes).
+        if known != signature or not signature_file.is_file():
+            signature_file.write_text(signature, encoding="ascii")
     elif not (compiler / "galangan.smf").is_file():
         stage("compile")
         compiler = compile_map(config)
@@ -172,6 +179,139 @@ end
         "TCPAllowListen = \nUDPAllowConnect = \nUDPAllowListen = \n",
         encoding="ascii",
     )
+
+
+WALKER_MG_F1_RIG = """-- Rig Gatling Walker F1 (experimental, Tech 2). Model: blender-assets/fraksi-1/walker-mg-kembar (GPT's Walker 07),
+-- packaged 1:1 by paket_walker_mg_f1.py. Two legs, walked by Unity's RobotGait (gait clip robot-mg-t2-f1.json, the
+-- Blender run: 3.63 m per cycle, 4.95 m/s). Script: scripts/walker_mg_f1.lua (two rotary guns).
+return {min = -10, max = 25, hentak = .089, putaran = 1440}
+"""
+
+
+def prepare_walker_mg_f1(game, defs_code):
+    """Gatling Walker F1, Tech 2 anti-infantry walker (user 2026-12-20: "masukin ke game ... 1:1 ama blender ...
+    pasang camo"; role and stats are Claude's proposal accepted with "iya"). GPT's model as it is, built in the
+    Advanced Robot Factory. Inserted right before the "Ruang pemisah" tail, so the Siege Walker and the Tech 2 robot
+    factory already exist. Returns defs.lua with the unit added."""
+    source = PROJECT / "Tools/recoil_units/robot_mg_t2_f1"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    (game / "gamedata/robot_mg_t2_f1-rig.lua").write_text(WALKER_MG_F1_RIG, encoding="utf-8")
+    shutil.copy2(PROJECT / "Tools/recoil_walker_mg_f1.lua", game / "scripts/walker_mg_f1.lua")
+    file = game / "gamedata/ikon_unit.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    old = '    robot_skirmisher = "robot",\n'
+    assert code.count(old) == 1, "ikon_unit.lua changed in v3"
+    file.write_text(code.replace(old, old + '    robot_mg_t2_f1 = "robot",\n', 1), encoding="utf-8")
+    tail = "-- Ruang pemisah antarkendaraan"
+    assert defs_code.count(tail) == 1, "defs.lua changed in v3"
+    block = """-- Experimental: Gatling Walker F1 (Tech 2, user 2026-12-20). Claude's proposal: the fastest Tech 2 robot (the Blender run,
+-- 4.95 m/s; Siege Walker 2.3), escorts the slow Tech 2 army against infantry. Two rotary guns, bursts of 16 x 14
+-- every 2 s (about 112 DPS against infantry before the scatter); small-arms rule below: x.4 against light vehicles, x.25 against heavy. 27 m.
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local elmo, fps = 8, 30
+    local def = salin(units.robot_assault_t2_f1)
+    def.name, def.description = "Gatling Walker", "Tech 2 anti-infantry walker. Two rotary guns"
+    def.objectname, def.buildpic, def.script = "robot-mg-t2-f1.glb", "robot-mg-t2-f1.png", "walker_mg_f1.lua"
+    def.health, def.metalcost, def.energycost, def.buildtime = 1600, 380, 1500, 30 * fps
+    def.speed, def.maxacc, def.turnrate = 4.95 * elmo, 3 * elmo / (fps * fps), 90 * 65536 / (360 * fps)
+    def.sightdistance = 40 * elmo
+    def.movementclass = "robot_mg_t2_f1"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "32 42 32", "0 21 0"
+    def.customparams = {duduki = "1", turret_speed = "120", tier = "2"}
+    def.weapons = {{name = "rts_robot_mg_t2_f1", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}}
+    def.corpse = nil
+    units.robot_mg_t2_f1 = def
+    local gun = salin(weapons.rts_pengintai)
+    -- Bursts with scatter (user 2026-12-20: "pelurunya ngeburst terus aimnya mencar mencar menyebar"): 16 rounds in
+    -- about 1 s, then a pause (2 s cycle), same 112 DPS on paper. Spray about 6 degrees (Recoil angle units, 65536 a
+    -- full turn), so at 27 m the rounds land over a few metres and part of them miss.
+    gun.name, gun.range, gun.reloadtime = "Twin Rotary Guns", 27 * elmo, 2
+    gun.burst, gun.burstrate = 16, .066
+    gun.accuracy, gun.sprayangle = 300, 1100
+    gun.damage = {default = 14}
+    weapons.rts_robot_mg_t2_f1 = gun
+    movement[#movement + 1] = {name = "robot_mg_t2_f1", footprintx = 2, footprintz = 2, speedmodclass = 1,
+        maxslope = 30, maxwaterdepth = 0}
+    table.insert(units.pabrik_t2_robot.buildOptions, "robot_mg_t2_f1")
+    table.insert(fraksi.armor.berat, "robot_mg_t2_f1")
+end
+
+"""
+    return defs_code.replace(tail, block + tail, 1)
+
+SNIPER_F1_RIG = """-- Rig Sniper Mech F1 (experimental, Tech 2 skirmisher). Model: blender-assets/fraksi-1/mech-sniper, packaged 1:1 by
+-- paket_sniper_f1.py. Two legs, walked by Unity's RobotGait (gait clip robot-sniper-t2-f1.json, the Blender run:
+-- 6.34 m per cycle, 7.925 m/s). Script: scripts/sniper_f1.lua (turret, elevasi, barrel kick 0.134 m).
+return {min = -10, max = 20, hentak = .134}
+"""
+
+
+def prepare_sniper_f1(game, defs_code):
+    """Sniper Mech F1, Tech 2 skirmisher (user 2026-12-20: "skirmisher tech 2 fraksi 1 udah jadi, masukin game tanpa
+    ada yang dikurangi"). The model as it is (16,278 triangles, ghillie nets included), built in the Advanced Robot
+    Factory. Stats are Claude's proposal. One hitscan BeamLaser; Unity draws the beam from the "laser" combat event
+    (recoil_unity_faction2_fx.lua, LaserBeams.cs). Inserted right before the "Ruang pemisah" tail."""
+    source = PROJECT / "Tools/recoil_units/robot_sniper_t2_f1"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    (game / "gamedata/robot_sniper_t2_f1-rig.lua").write_text(SNIPER_F1_RIG, encoding="utf-8")
+    shutil.copy2(PROJECT / "Tools/recoil_sniper_f1.lua", game / "scripts/sniper_f1.lua")
+    file = game / "gamedata/ikon_unit.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    old = '    robot_skirmisher = "robot",\n'
+    assert code.count(old) == 1, "ikon_unit.lua changed in v3"
+    file.write_text(code.replace(old, old + '    robot_sniper_t2_f1 = "robot",\n', 1), encoding="utf-8")
+    tail = "-- Ruang pemisah antarkendaraan"
+    assert defs_code.count(tail) == 1, "defs.lua changed in v3"
+    block = """-- Experimental: Sniper Mech F1 (Tech 2 skirmisher, user 2026-12-20). Claude's proposal: outranges everything that shoots
+-- straight (62 m; Sniper Team 48 m, Siege Walker / tanks less) and runs at the Blender run speed (7.925 m/s), so it can
+-- keep its distance; fragile (900 HP) once caught. One laser every 6 s, 450 damage to any armour (75 DPS).
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local elmo, fps = 8, 30
+    local def = salin(units.robot_assault_t2_f1)
+    def.name, def.description = "Sniper Mech", "Tech 2 skirmisher. Long-range laser"
+    def.objectname, def.buildpic, def.script = "robot-sniper-t2-f1.glb", "robot-sniper-t2-f1.png", "sniper_f1.lua"
+    def.health, def.metalcost, def.energycost, def.buildtime = 900, 450, 2500, 35 * fps
+    def.speed, def.maxacc, def.turnrate = 7.925 * elmo, 4 * elmo / (fps * fps), 120 * 65536 / (360 * fps)
+    def.sightdistance = 64 * elmo
+    def.movementclass = "robot_sniper_t2_f1"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "32 46 32", "0 23 0"
+    def.customparams = {duduki = "1", turret_speed = "60", tier = "2"}
+    def.weapons = {{name = "rts_robot_sniper_t2_f1", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}}
+    def.corpse = nil
+    units.robot_sniper_t2_f1 = def
+    local gun = salin(weapons.rts_robot_skirmisher)
+    gun.name, gun.weapontype, gun.range, gun.reloadtime = "Sniper Laser", "BeamLaser", 62 * elmo, 6
+    gun.beamtime, gun.beamttl, gun.rgbcolor, gun.thickness, gun.corethickness = .33, 0, "0.2 0.6 1", 3, .3
+    gun.accuracy, gun.sprayangle, gun.burst, gun.areaofeffect = 0, 0, 1, 8
+    gun.damage = {default = 450}
+    gun.customparams = gun.customparams or {}
+    gun.customparams.fx_jejak, gun.customparams.fx_unity = nil, "laser"
+    weapons.rts_robot_sniper_t2_f1 = gun
+    movement[#movement + 1] = {name = "robot_sniper_t2_f1", footprintx = 2, footprintz = 2, speedmodclass = 1,
+        maxslope = 30, maxwaterdepth = 0}
+    table.insert(units.pabrik_t2_robot.buildOptions, "robot_sniper_t2_f1")
+    table.insert(fraksi.armor.berat, "robot_sniper_t2_f1")
+end
+
+"""
+    return defs_code.replace(tail, block + tail, 1)
+
 
 
 def prepare_marksman_f2(game, defs_code):
@@ -448,6 +588,17 @@ TWIN_MG = dict(base="rts_robot_anti_swarm", name="Twin Machine Guns", damage=.94
                vs=dict(anti_swarm_infanteri=4.27, berat=.5, bangunan=.4))
 SNIPER = dict(base="rts_robot_skirmisher", name="Sniper Rifle", damage=110, reload=6.4, range=48,
               vs=dict(berat=.8, bangunan=.6))
+# Elite squads F1, Tech 2 (user 2026-12-20, models blender-assets/fraksi-1/duo-smg-granat/lari-v2 via
+# Tools/buat_game_elite_f1.py): 3.9 m armoured troopers in their own camo. Stats are PROPOSALS (not approved yet).
+# Grenades: the Medium Tank Cannon slowed to 26-28 m/s so the round lobs; customparams.regu_lontar makes
+# Tools/recoil_regu.lua aim and fire them under the weapon's gravity.
+ELITE_SMG = dict(base="rts_robot_infanteri", name="Elite Submachine Gun", damage=8, reload=.2, range=22,
+                 vs=dict(berat=.3, bangunan=.3),
+                 lua="weapon.customparams.fx_unity = 'smg_merah'")   # Unity: glowing red tracer (user 2026-12-20)
+AT_GRENADE = dict(base="rts_meriam_medium", name="Anti-Tank Grenade Launcher", damage=70, reload=3.5, range=38,
+                  vs=dict(berat=2.4, bangunan=1.3),
+                  lua="weapon.weaponvelocity, weapon.areaofeffect, weapon.edgeeffectiveness = 28 * elmo, 5 * elmo, .35"
+                        "; weapon.customparams.regu_lontar, weapon.customparams.fx_unity = '1', 'granat'")
 SQUADS = [
     # Run speed 4.5 m/s for every squad: the Blender run clips were redone with a 2.1 m stride (Gemini, user
     # 2026-12-13: "semua regu kenapa larinya pelan"), so the squad still moves 1:1 with its clip.
@@ -486,6 +637,18 @@ SQUADS = [
          description="Three heavy troopers with twin machine guns", armour="ringan", iron=260, energy=850, seconds=20,
          speed=3.36, move_armour=("ringan", "anti_swarm_infanteri"),
          members=[dict(model="infanteri-anti-swarm-f1", count=3, hp=320, weapon=TWIN_MG)]),
+    # Elite Raider F1 (T2 robot factory): 5 SMGs. Fast (the run clip, 6.875 m/s)
+    # to hit extractors and artillery. Elite Anti-Tank F1: 5 grenade launchers, heavy damage to vehicles.
+    dict(key="elite_raider_f1", base="robot_infanteri", factory="pabrik_t2_robot", name="Elite Raider Squad",
+         description="Tech 2 raiders. Five SMGs", armour="ringan", iron=350, energy=1400,
+         seconds=30, speed=6.875, hitbox=(1.6, 3.9), wide=1.5,
+         # All SMGs (user 2026-12-20: "udah gini aja isinya smg semua"): with two grenade launchers the squad halted at
+         # the grenades' 34 m and its SMGs (22 m) never fired.
+         members=[dict(model="elite-smg-f1", count=5, hp=280, weapon=ELITE_SMG)]),
+    dict(key="elite_anti_tank_f1", base="robot_infanteri", factory="pabrik_t2_robot", name="Elite Anti-Tank Squad",
+         description="Tech 2 anti-armour. Five grenade launchers", armour="ringan", iron=450, energy=1800,
+         seconds=35, speed=6.875, hitbox=(1.6, 3.9), wide=1.5,
+         members=[dict(model="elite-gl-f1", count=5, hp=300, weapon=AT_GRENADE)]),
     # Infantry Squad F2 (Gemini model, 2026-12-13) replaces the Infantry Robot F2. User: "isinya submachine gun semua
     # isi 5 orang dalam 1 squad". Stats approved by the user 2026-12-13, matched to the F1 Infantry Squad (810 HP,
     # ~108 DPS at 26 m, 240 iron): 5 x 150 HP = 750 HP, 5 x 25 DPS = 125 DPS but only 20 m, same cost and build time.
@@ -536,7 +699,7 @@ def squad_slots(count, spacing=3.6, row_depth=3.0):
     return [(x, z - mean) for x, z in slots]
 
 
-def add_squad_hitboxes(glb_path, count, width=1.0, height=2.0):
+def add_squad_hitboxes(glb_path, count, width=1.0, height=2.0, wide=1.0):
     """Adds one box piece per trooper ("kena_0".."kena_<n-1>", children of the root) at its formation slot, so
     Recoil's per-piece collision (usepiececollisionvolumes) hits troopers, not one box around the whole squad
     (user 2026-12-12: "hit nya masih 1 object regu bukan per unit"). Model axes: y forward, z up, elmos; x is
@@ -577,7 +740,7 @@ def add_squad_hitboxes(glb_path, count, width=1.0, height=2.0):
         "TEXCOORD_0": array(uv, "<2f", "VEC2", 5126)}, "indices": array(idx, "<I", "SCALAR", 5125)}]})
     root = doc["scenes"][0]["nodes"][0]
     assert not any(n["name"].startswith("kena_") for n in doc["nodes"]), f"{glb_path.name} already has hitboxes"
-    for i, (x, z) in enumerate(squad_slots(count)):
+    for i, (x, z) in enumerate(squad_slots(count, 3.6 * wide, 3.0 * wide)):
         # Recoil reads the model's X the other way round from Unity (the importer's xBasis -1 for mobile units):
         # without the minus, trooper 1 here was Unity's trooper 2 (log 2026-12-12).
         doc["nodes"].append({"name": f"kena_{i}", "translation": [-x * 8, z * 8, 0.0], "mesh": mesh})
@@ -620,11 +783,13 @@ def prepare_squads(game, defs_code):
         lead = members[0]["model"]
         shutil.copy2(game / "objects3d" / f"{lead}.glb", game / "objects3d" / f"regu-{key}.glb")
         shutil.copy2(game / "objects3d" / f"{lead}.glb.lua", game / "objects3d" / f"regu-{key}.glb.lua")
-        add_squad_hitboxes(game / "objects3d" / f"regu-{key}.glb", size)
+        add_squad_hitboxes(game / "objects3d" / f"regu-{key}.glb", size, *squad.get("hitbox", (1.0, 2.0)),
+                           wide=squad.get("wide", 1.0))
         if not squad.get("replace"):
             ikon_code = ikon_code.replace(old, old + f'    {key} = "robot",\n', 1)
         # Click area grows with the formation (about 2.6 m between troopers).
-        across = max(3, round(3.6 * (1 + (2 * size) ** .5) * 8))
+        across = max(3, round(3.6 * squad.get("wide", 1.0) * (1 + (2 * size) ** .5) * 8))
+        tall = max(18, round(squad.get("hitbox", (1.0, 2.0))[1] * 8))
         weapon_lua, weapon_list = [], []
         for i, m in enumerate(members, 1):
             w = m["weapon"]
@@ -639,7 +804,7 @@ def prepare_squads(game, defs_code):
 {"" if "spread" not in w else f"""    weapon.customparams = weapon.customparams or {{}}
     weapon.customparams.regu_sebar = "{w['spread']}"
 """}    weapon.damage = {{default = {w["damage"]}{"".join(f", {c} = {round(w['damage'] * f, 2)}" for c, f in w.get("vs", {}).items())}}}
-    weapons.{name} = weapon""")
+{"    " + w["lua"] + chr(10) if "lua" in w else ""}    weapons.{name} = weapon""")
         start = f"kecil(units.{key})" if squad.get("replace") else f'kecil(salin(units.{squad["base"]}))'
         place = "" if squad.get("replace") or squad.get("test") else f"""
     table.insert(units.{squad.get("factory", "pabrik_robot")}.buildOptions, "{key}")"""
@@ -661,7 +826,7 @@ do
     def.health, def.metalcost, def.energycost, def.buildtime = {sum(hps)}, {squad["iron"]}, {squad["energy"]}, {squad["seconds"]} * fps
     def.speed, def.maxacc, def.turnrate = {squad["speed"]} * elmo, 6 * elmo / (fps * fps), 240 * 65536 / (360 * fps)
     def.footprintx, def.footprintz, def.movementclass = 3, 3, "regu_{key}"
-    def.collisionvolumescales, def.collisionvolumeoffsets = "{across} 18 {across}", "0 9 0"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "{across} {tall} {across}", "0 {tall // 2} 0"
     -- Hits land on the troopers' own boxes (kena_* pieces; Tools/recoil_regu.lua turns the others off).
     def.usepiececollisionvolumes = true
     local old = def.customparams or {{}}
@@ -669,7 +834,8 @@ do
         regu_hp = "{",".join(map(str, hps))}", regu_model = "{",".join(m["model"] for m in members)}",
         regu_diam = "{",".join(stationary)}"}}
     -- A Faction 2 unit keeps its F1 counterpart and faction (gamedata/fraksi.lua, AI roles in LuaRules/ai).
-    def.customparams.dasar, def.customparams.fraksi = old.dasar, old.fraksi
+    def.customparams.dasar, def.customparams.fraksi = old.dasar, old.fraksi{f'''
+    def.customparams.regu_lebar = "{squad["wide"]}"   -- formation scale (SquadTroopers.Slots, Tools/recoil_regu.lua)''' if "wide" in squad else ""}
     def.weapons = {{{", ".join(weapon_list)}}}
     def.corpse, def.featuredefs = nil, nil
     units.{key} = def{"".join(weapon_lua)}
@@ -1006,6 +1172,106 @@ end
 """, 1)
 
 
+def prepare_heavy_tank_t2(defs_code):
+    """Heavy Tank F1 and F2 move from the Tech 1 to the Tech 2 Vehicle Factory (user 2026-12-21: "ya pindahin ke t2").
+    Inserted before v3's weapon loop, so it runs after every factory and both Heavy Tank blocks (prepare_heavy_tank_f1
+    makes the F1 cannon). Returns defs.lua."""
+    anchor = "\n-- Unit tidak terlempar oleh ledakan"
+    assert defs_code.count(anchor) == 1, "defs.lua changed in v3 (weapon loop comment)"
+    return defs_code.replace(anchor, """
+-- Experimental: Heavy Tank F1/F2 are Tech 2 (user 2026-12-21). Stats approved by the user ("oke", 2026-12-21): 2800 HP
+-- (was 2000), 650 iron / 2400 energy / 45 s (was 450 / 1575 / 35 s), cannon damage x1.25 (F1 105 -> 131 per shell,
+-- F2 70 -> 87.5 per barrel). Speed, range, reload and machine guns unchanged.
+do
+    local function lepas(list, key)
+        for i = #list, 1, -1 do if list[i] == key then table.remove(list, i) end end
+    end
+    for _, pair in ipairs({{"heavy_tank", "pabrik_kendaraan", "pabrik_t2_kendaraan"},
+                           {"heavy_tank_f2", "pabrik_kendaraan_f2", "pabrik_t2_kendaraan_f2"}}) do
+        local key, t1, t2 = pair[1], pair[2], pair[3]
+        local def = assert(units[key], key .. " missing")
+        lepas(units[t1].buildOptions, key)
+        table.insert(assert(units[t2], t2 .. " missing").buildOptions, 1, key)
+        def.maxdamage, def.health = 2800, nil
+        def.metalcost, def.energycost, def.buildtime = 650, 2400, 45 * 30
+        def.metalCost, def.energyCost, def.buildTime = nil, nil, nil
+        def.customparams = def.customparams or {}
+        def.customparams.tier = "2"
+        local gun = weapons[def.weapons[1].name]
+        local damage = {}
+        for k, v in pairs(gun.damage) do damage[k] = v * 1.25 end
+        gun.damage = damage    -- new table: the F1 cannon shares v3's rts_meriam_berat damage table
+    end
+end
+""" + anchor, 1)
+
+
+def prepare_tank_destroyer_t2_f1(game, defs_code):
+    """Heavy Tank Destroyer F1 T2 (user 2026-12-20: "tank destroyer t2 udah jadi tolong masukin ke game, tambahin spot
+    warna tim, model harus sama jgn ada yg dikompres"). Model blender-assets/fraksi-1/tank-destroyer-f1/heavy-v2,
+    packaged 1:1 by paket_td_t2_f1.py (16,612 tris as in the source, own camo kept, team spots on the side guards and
+    three bands on the barrel, 2048 textures). Casemate gun fixed in the hull plus a hull MG: script scripts/td_t2_f1.lua
+    (Tools/recoil_td_t2_f1.lua). Built in the Tech 2 Vehicle Factory F1, F1 only. Call before prepare_t2_factory (each
+    step inserts right after the same anchor, so the factory exists when this code runs). Returns defs.lua."""
+    source = PROJECT / "Tools/recoil_units/tank_destroyer_t2_f1"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "tank_destroyer_t2_f1-rig.lua", game / "gamedata/tank_destroyer_t2_f1-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_td_t2_f1.lua", game / "scripts/td_t2_f1.lua")
+    file = game / "gamedata/ikon_unit.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    old = '    robot_skirmisher = "robot",\n'
+    assert code.count(old) == 1, "ikon_unit.lua changed in v3"
+    file.write_text(code.replace(old, old + '    tank_destroyer_t2_f1 = "tank",\n', 1), encoding="utf-8")
+    anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
+    assert anchor in defs_code, "defs.lua changed in v3"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Heavy Tank Destroyer F1 T2 (user's model 2026-12-20, scale 1:1 kept). Stats approved (user 2026-12-21):
+-- 2400 HP, 600 iron / 2400 energy, 40 s, 3.5 m/s. Heavy Destroyer Cannon 480 every 5 s (96 DPS) at 56 m, fixed in
+-- the hull (+-3 degrees, the script turns the stopped hull). Hull MG 3 every 0.3 s at 22 m, +-20 degrees.
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local elmo, fps = 8, 30
+    local def = salin(assert(units.medium_tank_destroyer, "medium_tank_destroyer missing"))
+    def.name, def.description = "Heavy Tank Destroyer", "Tech 2 heavy casemate tank destroyer. Long-range anti-tank gun and a hull machine gun"
+    def.objectname, def.buildpic, def.buildPic, def.script = "tank-destroyer-t2-f1.glb", "tank-destroyer-t2-f1.png", nil, "td_t2_f1.lua"
+    def.health, def.metalcost, def.energycost, def.buildtime = 2400, 600, 2400, 40 * fps
+    def.speed = 3.5 * elmo
+    def.movementclass = "tank_destroyer_t2_f1"
+    def.footprintx, def.footprintz = 3, 3
+    -- 4.8 x 9.3 m with the barrel, 3.2 m tall; the box covers the hull (7.6 m)
+    def.collisionvolumescales, def.collisionvolumeoffsets = "38 26 62", "0 13 0"
+    def.customparams = def.customparams or {}
+    def.customparams.tier = "2"
+    def.weapons = {
+        {name = "rts_tank_destroyer_t2_f1_meriam", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 48},
+        {name = "rts_tank_destroyer_t2_f1_mg", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 40},
+    }
+    units.tank_destroyer_t2_f1 = def
+    local gun = salin(assert(weapons.rts_medium_tank_destroyer, "rts_medium_tank_destroyer missing"))
+    local factor = 480 / gun.damage.default
+    for k, v in pairs(gun.damage) do gun.damage[k] = v * factor end
+    gun.name, gun.range, gun.reloadtime = "Heavy Destroyer Cannon", 56 * elmo, 5
+    gun.weaponvelocity, gun.weaponVelocity = nil, 110 * elmo
+    weapons.rts_tank_destroyer_t2_f1_meriam = gun
+    local mg = salin(assert(weapons.rts_pengintai, "rts_pengintai missing"))
+    mg.name, mg.range, mg.reloadtime = "Hull MG", 22 * elmo, .3
+    mg.damage = {default = 3, ringan = 3, berat = .9, bangunan = .75, anti_swarm_infanteri = 3.5}
+    weapons.rts_tank_destroyer_t2_f1_mg = mg
+    movement[#movement + 1] = {name = "tank_destroyer_t2_f1", footprintx = 3, footprintz = 3, speedmodclass = 0,
+        maxslope = 28, maxwaterdepth = 0}
+    table.insert(units.pabrik_t2_kendaraan.buildOptions, "tank_destroyer_t2_f1")
+    table.insert(fraksi.armor.berat, "tank_destroyer_t2_f1")
+end
+""", 1)
+
+
 ROCKET_ARTILLERY_T2_RIG = """-- Rig Rocket Artillery T2 F1 (experimental). Model: blender-assets/fraksi-1/rocket-artillery-f1-t2 (user's model,
 -- game mesh by buat_mesh_game.py), numbers from paket_artileri_roket_t2_f1.py (paket/geometri.json). Tracks and wheels
 -- are driven by Unity (TRACKRIG). Script: scripts/artileri_roket_t2.lua (naik = pod angle when firing, piston = ram
@@ -1280,6 +1546,181 @@ do
     end
     weapons.rts_medium_tank_mg = machineGun("Cupola Machine Gun")
     weapons.rts_medium_tank_smg = machineGun("Hull Machine Gun")
+end
+""", 1)
+
+
+def prepare_medium_tank_f2(game, defs_code):
+    """Medium Tank F2 "138" (user 2026-12-22, blender-assets/medium-tank-138: "medium tank baru mobilitas tinggi",
+    "gantiin medium tank yang ada saat ini di fraksi 2", "harus 1:1 sama yang di blender"): four big wheels, twin cannon,
+    radar dish, the new F2 green paint. Same file names (medium-tank-f2.glb, .png), so v3's copies are overwritten; v3's
+    rig_fraksi2.lua entry is renamed so gamedata/medium_tank_f2-rig.lua is used. Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/medium_tank_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "medium_tank_f2-rig.lua", game / "gamedata/medium_tank_f2-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_medium_tank_f2.lua", game / "scripts/medium_tank_f2.lua")
+    file = game / "gamedata/rig_fraksi2.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    assert code.count("    medium_tank_f2 = {") == 1, "rig_fraksi2.lua changed in v3 (medium_tank_f2)"
+    file.write_text(code.replace("    medium_tank_f2 = {", "    medium_tank_f2_lama = {", 1), encoding="utf-8")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Medium Tank F2 "138" (2026-12-22). High mobility, Claude's proposal: 6.8 m/s (was 5.5; Light Tank 7.4),
+-- 5 m/s2 (was 3), 130 degrees/s (was 90). The twin cannon fires one barrel at a time: 55 every 0.95 s (58 DPS; user
+-- 2026-12-23: "naikin kecepatan nembaknya", was 1.25 s = 44 DPS, the Heavy Tank has 60). Health, cost, range and sight stay.
+do
+    local def = units.medium_tank_f2
+    def.script = "medium_tank_f2.lua"
+    def.description = "Fast wheeled medium tank with radar jammer"
+    -- Radar jammer (user 2026-12-23, agreed: 80 m across): everything of its side within 40 m is off enemy radar; enemy
+    -- sight still sees it. Always on (the engine jams only while the unit is active), no energy cost.
+    def.radarDistanceJam, def.activateWhenBuilt = 40 * 8, true
+    def.speed, def.maxacc, def.turnrate = 6.8 * 8, 5 * 8 / (30 * 30), 130 * 65536 / (360 * 30)
+    for key in pairs(def) do
+        if type(key) == "string" and key:lower():match("^collisionvolume") then def[key] = nil end
+    end
+    -- hull and turret without the radar dish and antenna: 4.4 x 6.1 m, 4.0 m tall
+    def.collisionvolumetype = "box"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "33 31 47", "0 15.5 0"
+    local cannon = {}
+    for k, v in pairs(weapons.rts_meriam_medium) do cannon[k] = v end
+    cannon.customparams, cannon.damage = {}, {}
+    for k, v in pairs(weapons.rts_meriam_medium.customparams or {}) do cannon.customparams[k] = v end
+    for k, v in pairs(weapons.rts_meriam_medium.damage) do cannon.damage[k] = v / 2 end
+    cannon.name, cannon.reloadtime = "Twin Medium Cannon", .95
+    weapons.rts_medium_tank_f2_cannon = cannon
+    def.weapons = {{name = "rts_medium_tank_f2_cannon", onlytargetcategory = "DARAT"}}
+end
+""", 1)
+
+
+def prepare_tank_destroyer_f2(game, defs_code):
+    """Tank Destroyer F2 "139" (user 2026-12-23, blender-assets/medium-destroyer-139/v2: "destroyer medium baru untuk
+    fraksi 2 gantiin yang lama", "camo nya jangan diubah", "jangan ada yang dikompres"): the user's model 1:1. Same file
+    names (medium-tank-destroyer-f2.glb, .png), so v3's copies are overwritten; v3's rig_fraksi2.lua entry is renamed so
+    gamedata/medium_tank_destroyer_f2-rig.lua is used. Health, gun, cost and speed stay. Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/medium_tank_destroyer_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "medium_tank_destroyer_f2-rig.lua", game / "gamedata/medium_tank_destroyer_f2-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_destroyer_f2.lua", game / "scripts/destroyer_f2.lua")
+    file = game / "gamedata/rig_fraksi2.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    assert code.count("    medium_tank_destroyer_f2 = {") == 1, "rig_fraksi2.lua changed in v3 (medium_tank_destroyer_f2)"
+    file.write_text(code.replace("    medium_tank_destroyer_f2 = {", "    medium_tank_destroyer_f2_lama = {", 1), encoding="utf-8")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Tank Destroyer F2 "139" (2026-12-23). Only the model, its script and the collision box change.
+do
+    local def = units.medium_tank_destroyer_f2
+    def.script = "destroyer_f2.lua"
+    for key in pairs(def) do
+        if type(key) == "string" and key:lower():match("^collisionvolume") then def[key] = nil end
+    end
+    -- hull without the roof sight and barrel: 4.6 x 6.2 m, 4.4 m tall
+    def.collisionvolumetype = "box"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "35 34 47", "0 17 0"
+end
+""", 1)
+
+
+def prepare_scout_f2(game, defs_code):
+    """Scout F2 "140" (user 2026-12-23, blender-assets/scout-140: "ada tank scout baru gantiin yang lama ... punya fraksi 2,
+    seperti biasa jangan ada yang dikompress"): the user's model 1:1. Same file names (pengintai-f2.glb, .png), so v3's
+    copies are overwritten; v3's rig_fraksi2.lua entry is renamed so gamedata/pengintai_f2-rig.lua is used. Health, gun,
+    cost and speed stay. Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/pengintai_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "pengintai_f2-rig.lua", game / "gamedata/pengintai_f2-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_scout_f2.lua", game / "scripts/scout_f2.lua")
+    file = game / "gamedata/rig_fraksi2.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    assert code.count("    pengintai_f2 = {") == 1, "rig_fraksi2.lua changed in v3 (pengintai_f2)"
+    file.write_text(code.replace("    pengintai_f2 = {", "    pengintai_f2_lama = {", 1), encoding="utf-8")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Scout F2 "140" (2026-12-23). Only the model, its script, name and collision box change.
+do
+    local def = units.pengintai_f2
+    def.script = "scout_f2.lua"
+    def.name = "Scout Tank"    -- was "Scout Halftrack"; full tracks now, same name as the Scout F1
+    for key in pairs(def) do
+        if type(key) == "string" and key:lower():match("^collisionvolume") then def[key] = nil end
+    end
+    -- hull without the turret, roof bar and bumper bars: 3.4 x 4.1 m, 3.0 m tall
+    def.collisionvolumetype = "box"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "27 24 32", "0 12 0"
+end
+""", 1)
+
+
+def prepare_engineer_f2(game, defs_code):
+    """Engineer F2 "73" (user 2026-12-23, blender-assets/engineer-73/v2: "ada engineer baru fraksi 2 gantiin yang lama", its
+    lasers "harusnya hadap depan"): the user's model with both laser arms turned to the front. Same file names
+    (tank-insinyur-f2.glb, .png), so v3's copies are overwritten; v3's rig_fraksi2.lua entry is renamed so
+    gamedata/tank_insinyur_f2-rig.lua is used. Health, cost, speed and build power stay. Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/tank_insinyur_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "tank_insinyur_f2-rig.lua", game / "gamedata/tank_insinyur_f2-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_insinyur_f2.lua", game / "scripts/insinyur_f2.lua")
+    file = game / "gamedata/rig_fraksi2.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    assert code.count("    tank_insinyur_f2 = {") == 1, "rig_fraksi2.lua changed in v3 (tank_insinyur_f2)"
+    file.write_text(code.replace("    tank_insinyur_f2 = {", "    tank_insinyur_f2_lama = {", 1), encoding="utf-8")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Engineer F2 "73" (2026-12-23). Only the model, its script and the collision box change.
+do
+    local def = units.tank_insinyur_f2
+    def.script = "insinyur_f2.lua"
+    for key in pairs(def) do
+        if type(key) == "string" and key:lower():match("^collisionvolume") then def[key] = nil end
+    end
+    -- hull without the arms and roof of the cab: 3.9 x 4.8 m, 5.2 m tall
+    def.collisionvolumetype = "box"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "30 41 38", "0 20.5 0"
+end
+""", 1)
+
+
+def prepare_medium_artillery_f2(game, defs_code):
+    """Medium Artillery F2 "141" (user 2026-12-23, blender-assets/medium-artillery-141: "lanjut masukin ke game medium
+    artillery fraksi 2 gantikan yang lama, sekalian dikasih strip warna tim"): built after the user's photos, 1:1. Same
+    file names (medium-artileri-f2.glb, .png, medium_artileri_f2-rig.lua), so v3's copies are overwritten. The old one had
+    a turret; this gun sits in the hull, which turns to the target (100 degrees/s; the turret had 90). Health, gun, cost
+    and speed stay. Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/medium_artileri_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    rig = game / "gamedata/medium_artileri_f2-rig.lua"
+    assert rig.exists(), "v3 moved the rig of medium_artileri_f2"
+    shutil.copy2(source / rig.name, rig)
+    shutil.copy2(PROJECT / "Tools/recoil_artileri_f2.lua", game / "scripts/artileri_f2.lua")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Medium Artillery F2 "141" (2026-12-23). Only the model, its script and the collision box change.
+do
+    local def = units.medium_artileri_f2
+    def.script = "artileri_f2.lua"
+    for key in pairs(def) do
+        if type(key) == "string" and key:lower():match("^collisionvolume") then def[key] = nil end
+    end
+    -- hull without the gun, hatch, sight and outer pipes: 4.6 x 6.0 m, 4.4 m tall
+    def.collisionvolumetype = "box"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "37 35 48", "0 17.5 -3"
 end
 """, 1)
 
@@ -1881,32 +2322,31 @@ end
                         local baris = tugasRegu and math.floor((n - 1) / 5) * math.max(64, selaRegu) or 0
 """),
     ]
+    # Speed only, same results (profile 2026-12-21: o.Amati ~0.75 s per 900 frames in a 4v4, the largest AI step):
+    # the grid loops built 5 tables per cell for the four directions and called idx/pusat per cell. One direction
+    # table, the same expressions inline, the same order.
+    patches += [
+        ("""        depan = {}
+        for j = 0, nz - 1 do""", """        depan = {}
+        local arahDepan = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
+        for j = 0, nz - 1 do"""),
+        ("for _, d in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do", "for _, d in ipairs(arahDepan) do"),
+        ("""                local k = idx(i, j)
+                wilayah[k] = (pengaruhKita[k] or 0) - (pengaruhMusuh[k] or 0)
+                local x, z = pusat(i, j)""", """                local k = j * nx + i
+                wilayah[k] = (pengaruhKita[k] or 0) - (pengaruhMusuh[k] or 0)
+                local x, z = (i + .5) * S, (j + .5) * S"""),
+        ("""                local k = idx(i, j)
+                if lewat[k] and wilayah[k] > 0 then""", """                local k = j * nx + i
+                if lewat[k] and wilayah[k] > 0 then"""),
+        ("local kk = idx(ii, jj)", "local kk = jj * nx + ii"),
+    ]
     if AI_PUSH:
         patches += ai_push_patches()
     for old, new in patches:
         assert code.count(old) == 1, f"garis_depan.lua changed in v3: {old[:60]!r}"
         code = code.replace(old, new, 1)
     front.write_text(code, encoding="utf-8")
-    if AI_PUSH:
-        # Found by the 30-min test: a 14-unit squad advanced ~1 cell (256 elmo) per minute. kompak regrouped it every
-        # ~10 s, because any member > 280 elmo from the centre counts as straggling (always true for 10+ units), and
-        # the regroup point was the rearmost unit, so the front walked back. Radii now grow with sqrt(squad size)
-        # and the squad regroups halfway between its centre and the rearmost unit.
-        squad = game / "LuaRules/ai/gerak_regu.lua"
-        code = squad.read_text(encoding="utf-8")
-        for old, new in [
-            ("if jarak2(p.x, p.z, catatan.x, catatan.z) > 250^2 then rapat = false break end",
-             "if jarak2(p.x, p.z, catatan.x, catatan.z) > math.max(250, 90 * math.sqrt(#titik))^2 then rapat = false break end"),
-            ("local renggang = math.sqrt(belakang.jarak) - math.sqrt(depan.jarak) > 420",
-             "local renggang = math.sqrt(belakang.jarak) - math.sqrt(depan.jarak) > math.max(420, 150 * math.sqrt(#titik))"),
-            ("if jarak2(p.x, p.z, cx, cz) > 280^2 then renggang = true break end",
-             "if jarak2(p.x, p.z, cx, cz) > math.max(280, 100 * math.sqrt(#titik))^2 then renggang = true break end"),
-            ("catatan.x, catatan.z = belakang.x, belakang.z",
-             "catatan.x, catatan.z = (cx + belakang.x) * .5, (cz + belakang.z) * .5"),
-        ]:
-            assert code.count(old) == 1, f"gerak_regu.lua changed in v3: {old[:50]!r}"
-            code = code.replace(old, new, 1)
-        squad.write_text(code, encoding="utf-8")
     brain = game / "LuaRules/ai/otak_brutal.lua"
     code = brain.read_text(encoding="utf-8-sig") if AI_PUSH else None
     # C: retreat for repair at 25% HP instead of 45%, and never while the unit is in a base assault.
@@ -2035,21 +2475,71 @@ end
     ]
 
 
+def economy_ai_patches():
+    """AI economy after the BARb comparison (user 2026-12-21: "lanjut kerjain"). The diagnostic run showed 6-10 of 17
+    deposits taken by minute 40 and 13-22 Oil Pumps: the pump rule read net energy, which the AI converters always
+    hold at zero. Now, like BARb: extractors are the default engineer job while a safe deposit is free (one engineer
+    stays on the build plan, once a factory stands); pumps keep energy income at 3.5x iron income, and in a stall
+    (judged from the stock against the AI reference) up to about 6x; converters wait until no safe deposit is free; a second factory of a kind
+    waits for 8 iron/s of income per finished factory. Factory counts per level stay as approved (2 + 2 Hard/Expert)."""
+    return [
+        ("""                    local perluEnergi = pompaJalan < 2 and (listrikMacet or (e < 600 and bersih < 12) or bersih < 4)
+""", """                    -- Stall from the stock share of the AI energy reference (BARb uses storage share); the converters keep
+                    -- net energy at zero, so net flow is no signal. Pumps stop at ~6 energy per iron of income.
+                    local acuanEnergi = EkonomiKonverter.cadanganEnergi / .75
+                    local listrikSeret = e < acuanEnergi * .2 or (eMasuk < eTarik and e < acuanEnergi * .65)
+                    -- Also ahead of a stall up to 3.5 energy per iron of income (unit energy costs are ~3.5x iron).
+                    local perluEnergi = pompaJalan < 2 and (eMasuk < 25 or listrikMacet
+                        or eMasuk < (besiMasuk or 0) * 3.5
+                        or (listrikSeret and eMasuk < (besiMasuk or 0) * 6 + 40))
+"""),
+        ("""    local function pesanEkstraktor(kerja, frame)
+""", """    local ladangHabis = -99999 -- last frame no safe free deposit was found (converters wait for it)
+    local function pesanEkstraktor(kerja, frame)
+"""),
+        ("""        if not x then return false end
+""", """        if not x then ladangHabis = frame return false end
+"""),
+        ("""                        and (#pekerja > 1 or jumlah(ekstraktor) == #unitJadi(ekstraktor))
+""", """                        and (#pekerja > 1 or jumlah(ekstraktor) == #unitJadi(ekstraktor))
+                        and frame - ladangHabis < 45 * Game.gameSpeed
+"""),
+        ("""                        perluEnergi = perluEnergi,
+""", """                        perluEnergi = perluEnergi,
+                        -- Extractor first once a factory stands, while fewer are under way than engineers minus one,
+                        -- so one engineer always follows the build plan (first run: a lone engineer took all 17
+                        -- deposits and no factory was built for 16 minutes).
+                        ekstraktorDulu = (pabrikJadi[1] or robotJadi[1]) and #pekerja >= 2
+                            and jumlah(ekstraktor) - #unitJadi(ekstraktor) < #pekerja - 1,
+                        tahan = function(b)
+                            if b.def ~= pabrik and b.def ~= pabrikRobot or jumlah(b.def) < 1 then return false end
+                            return (besiMasuk or 0) < 8 * (#pabrikJadi + #robotJadi)
+                        end,
+"""),
+    ]
+
+
 def t2_ai_patches():
     """AI Tech 2 (user 2026-12-10: "ai udah tau? gua mau test sebagai penonton"). Like BARb: once the economy is up
-    (iron income 12/s or minute 10), one Tech 2 Vehicle Factory and one Tech 2 Robot Factory, each faction
+    (iron income 20/s or minute 10; 12/s until 2026-12-21, when the economy fix brought Tech 2 to minute 4-5), one Tech 2 Vehicle Factory and one Tech 2 Robot Factory, each faction
     its own version. They produce the Tech 2 units (Main Battle Tank / Siege Tank, Assault Walker / Siege Walker) by
     the same weighted production as the Tech 1 factories, and count as factories for releasing units and placement."""
     return [
+        # Heavy Tank moved to Tech 2 (user 2026-12-21): out of the Tech 1 vehicle weights, into bobotT2Kendaraan.
+        ("""    -- Heavy Tank: kedua fraksi (🟡 2026-11-28).
+    {nama = "heavy_tank", dasar = 1.5, ekonomi = {.4, .8, 1.25}, lawanBerat = .3, lawanRingan = .1},
+""", """    -- Heavy Tank: Tech 2 since 2026-12-21 (experimental), see bobotT2Kendaraan.
+"""),
         ("""for _, jenis in ipairs({"inti_komando", "pabrik_kendaraan", "pabrik_robot"}) do""",
          """for _, jenis in ipairs({"inti_komando", "pabrik_kendaraan", "pabrik_robot", "pabrik_t2_kendaraan", "pabrik_t2_robot"}) do"""),
-        # Tech 2 joins the build plan once, at the front, when iron income reaches 12/s or at minute 10, whichever
+        # Tech 2 joins the build plan once, at the front, when iron income reaches 20/s or at minute 10, whichever
         # comes first (BAR AIs usually go Tech 2 around minute 8-10). `lewati`: skipped while it cannot be afforded,
         # so it never holds up extractors or towers (rencana_bangun.lua patch in prepare_faction2).
         ("""                    local waktu = frame / Game.gameSpeed
                     local tugas = RencanaBangun.pilih({
 """, """                    local waktu = frame / Game.gameSpeed
-                    if not rencanaT2 and pabrikT2 and pabrikT2Robot and ((besiMasuk or 0) >= 12 or waktu >= 600) then
+                    if not rencanaT2 and pabrikT2 and pabrikT2Robot and (pabrikJadi[1] or robotJadi[1])
+                        and ((besiMasuk or 0) >= 20 or waktu >= 600) then
                         rencanaT2 = true
                         table.insert(rencanaBangun, 1, {def = pabrikT2Robot, jumlah = 1, lewati = true})
                         table.insert(rencanaBangun, 1, {def = pabrikT2, jumlah = 1, lewati = true})
@@ -2062,16 +2552,36 @@ def t2_ai_patches():
 local bobotT2Kendaraan = {{nama = "tank_mbt_t2_f1", dasar = 1, lawanBerat = 0, lawanRingan = 0},
     -- Rocket Artillery T2 (user 2026-12-16, Claude's proposal after the BAR comparison): rarer than the MBT, more
     -- per visible enemy tower, at most 4 and 20% of the army's iron. F2 builds its own through padananF2.
-    {nama = "artileri_roket_t2_f1", dasar = .5, lawanBerat = 0, lawanRingan = 0, lawanMenara = .5, maks = 4, porsi = .20}}
-local bobotT2Robot = {{nama = "robot_assault_t2_f1", dasar = 1, lawanBerat = 0, lawanRingan = 0}}
+    {nama = "artileri_roket_t2_f1", dasar = .5, lawanBerat = 0, lawanRingan = 0, lawanMenara = .5, maks = 4, porsi = .20},
+    -- Heavy Tank Destroyer F1 (user 2026-12-20): more per visible heavy enemy, at most 4. F1 only (bisaDibuat).
+    {nama = "tank_destroyer_t2_f1", dasar = .4, lawanBerat = .3, lawanRingan = 0, maks = 4},
+    -- Heavy Tank, Tech 2 since 2026-12-21: the steady main line tank of the T2 vehicle factory, both factions. Base
+    -- above the Siege Tank's so it comes first: iron-starved AIs needed ~25 game minutes per Siege Tank (test 2026-12-21).
+    {nama = "heavy_tank", dasar = 1.2, lawanBerat = .2, lawanRingan = .1}}
+local bobotT2Robot = {{nama = "robot_assault_t2_f1", dasar = 1, lawanBerat = 0, lawanRingan = 0},
+    -- Gatling Walker F1 and Sniper Mech F1 (user 2026-12-20: "buat agar AI memproduksi robot ini dan yang sebelumnya"):
+    -- Gatling more per visible light enemy (infantry), Sniper more per visible heavy one; at most 4 each. F1 only.
+    {nama = "robot_mg_t2_f1", dasar = .5, lawanBerat = 0, lawanRingan = .25, maks = 4},
+    {nama = "robot_sniper_t2_f1", dasar = .6, lawanBerat = .2, lawanRingan = 0, maks = 4},
+    -- Elite squads F1 (user 2026-12-20: "ai udah tau?"): Raider (5 SMG) more per visible light enemy, Anti-Tank
+    -- (5 grenade launchers) more per visible heavy one; at most 3 each. F1 only.
+    {nama = "elite_raider_f1", dasar = .4, lawanBerat = 0, lawanRingan = .2, maks = 3},
+    {nama = "elite_anti_tank_f1", dasar = .4, lawanBerat = .25, lawanRingan = 0, maks = 3}}
+-- Keep only what the team's factory can build (F1-only walkers have no F2 version, fraksi.versi falls back to them).
+local function bisaDibuat(pabrik, daftar)
+    local boleh, hasil = {}, {}
+    for _, id in ipairs(pabrik and UnitDefs[pabrik].buildOptions or {}) do boleh[id] = true end
+    for _, b in ipairs(daftar) do if boleh[b.def] then hasil[#hasil + 1] = b end end
+    return hasil
+end
 for _, daftar in ipairs({bobotKendaraan, bobotRobot}) do
 """),
         ("""    local bobotRobot = versiBobot(tim, bobotRobot)
 """, """    local bobotRobot = versiBobot(tim, bobotRobot)
-    local bobotT2Kendaraan = versiBobot(tim, bobotT2Kendaraan)
-    local bobotT2Robot = versiBobot(tim, bobotT2Robot)
+    local bobotT2Kendaraan = bisaDibuat(fraksi.versi(tim, "pabrik_t2_kendaraan"), versiBobot(tim, bobotT2Kendaraan))
     local pabrikT2 = fraksi.versi(tim, "pabrik_t2_kendaraan")
     local pabrikT2Robot = fraksi.versi(tim, "pabrik_t2_robot")
+    local bobotT2Robot = bisaDibuat(pabrikT2Robot, versiBobot(tim, bobotT2Robot))
     local rencanaT2 = false
 """),
         ("""            for _, f in ipairs(robotJadi) do produksiBerbobot(f, bobotRobot, terlihat, anggaran, nil, kebutuhanBot) end
@@ -2105,6 +2615,22 @@ def road_rows(folder, config):
     return "{" + ",\n".join(f'"{row}"' for row in reversed(rows)) + "}"
 
 
+# Recoil team colours in Unity's order (Faction2Match.TeamColors): teal, orange, gold, violet, pink, white for teams 2-7.
+EXTRA_TEAM_COLORS = ("0.10 0.80 0.72", "1 0.56 0.14", "0.98 0.84 0.22", "0.62 0.40 0.98", "1 0.45 0.72", "0.93 0.94 0.96")
+
+
+def extra_teams(players):
+    """Start-script lines for teams 2.. (2v2 and 4v4): even teams join ally team 0, odd teams ally team 1.
+    RecoilMoveSession.ExtraTeams writes the same lines in the standalone build."""
+    lines = []
+    for team in range(2, players):
+        lines.append(f"[TEAM{team}]{{TeamLeader=0;AllyTeam={team % 2};RgbColor={EXTRA_TEAM_COLORS[team - 2]};}}")
+    for team in range(2, players):
+        name = f"Ally AI {team // 2}" if team % 2 == 0 else f"Opponent {team // 2 + 1}"
+        lines.append(f"[AI{team}]{{Name={name};ShortName=NullAI;Version=0.1;Team={team};Host=0;}}")
+    return lines
+
+
 def prepare_faction2(scratch, game, original_game, config, map_name, port, token, production_test, fire_test=False, spectator=False, map_key="galangan",
                      players=2, factions=None, slope_test=False, sandbox=False):
     # Keep the complete v3 game, including its economy, weapons, and both factions' AI.
@@ -2133,6 +2659,7 @@ end
     defs_code = prepare_raider_robot(game, defs_code)
     defs_code = prepare_squads(game, defs_code)
     defs_code = prepare_mbt_t2_f1(game, defs_code)
+    defs_code = prepare_tank_destroyer_t2_f1(game, defs_code)
     defs_code = prepare_mbt_t2_f2(game, defs_code)
     defs_code = prepare_assault_t2_f1(game, defs_code)
     defs_code = prepare_assault_t2_f2(game, defs_code)
@@ -2142,10 +2669,18 @@ end
     defs_code = prepare_rocket_artillery_t2_f2(game, defs_code)
     defs_code = prepare_riot_tank_f1(game, defs_code)
     defs_code = prepare_medium_tank_f1(game, defs_code)
+    defs_code = prepare_medium_tank_f2(game, defs_code)
+    defs_code = prepare_tank_destroyer_f2(game, defs_code)
     prepare_ink_lines(game)
     defs_code = prepare_heavy_tank_f1(game, defs_code)
     defs_code = prepare_scout_f1(game, defs_code)
+    defs_code = prepare_scout_f2(game, defs_code)
+    defs_code = prepare_engineer_f2(game, defs_code)
+    defs_code = prepare_medium_artillery_f2(game, defs_code)
     defs_code = prepare_light_tank_f1(game, defs_code)
+    defs_code = prepare_walker_mg_f1(game, defs_code)
+    defs_code = prepare_sniper_f1(game, defs_code)
+    defs_code = prepare_heavy_tank_t2(defs_code)
     defs.write_text("local source = (function()\n" + defs_code + """
 end)()
 -- Artillery damage (user 2026-12-10: "setuju ubah stats nya", Claude's proposal from the BAR comparison). BAR T1
@@ -2169,6 +2704,12 @@ for _, unit in pairs(source.unitdefs) do
     unit.canreclaim = false
 end
 for _, feature in pairs(source.featuredefs) do feature.reclaimable = false end
+-- Defense Tower (user 2026-12-22: "menara pertahanan terlalu powerful, hpnya tebel banget, tolong di nerf"): health
+-- 2000 -> 1000 for both factions. It had 10 HP per iron (Light Tank 3.7) and most tank cannons do half damage to
+-- buildings on top of that. Damage, range (50 m) and cost stay.
+for _, name in ipairs({"menara_pertahanan", "menara_pertahanan_f2"}) do
+    assert(source.unitdefs[name], name .. " missing").health = 1000
+end
 -- Small arms against vehicles (user 2026-12-20, Claude's proposal accepted: "iya gua setujui"). Light vehicles shared
 -- the armour class "ringan" with infantry squads and light robots, and infantry Rifle/SMG/HMG did full damage even to
 -- heavy tanks (an F2 SMG squad killed a Light Tank in about 8 s). New class "kendaraan" = every moving non-robot,
@@ -2192,7 +2733,7 @@ do
         if d then d.kendaraan = d.ringan or d.default end
     end
     local smallArms = {["Rifle"] = true, ["Submachine Gun"] = true, ["Heavy Machine Gun"] = true,
-        ["Twin Machine Guns"] = true}
+        ["Twin Machine Guns"] = true, ["Twin Rotary Guns"] = true}   -- + Gatling Walker F1 (2026-12-20)
     local infantry, vehicleMg = 0, 0
     for key, weapon in pairs(source.weapondefs) do
         local d = weapon.damage
@@ -2256,8 +2797,9 @@ return {{
     awal = {{{awal_lua}}},
 }}
 """, encoding="utf-8")
-    # AI build order: the robot factory (250 iron) first, the vehicle factory after the first extractor and pump.
-    # v3 built the robot factory only after three extractors, so robots arrived late in every match.
+    # AI build order: two extractors, then the robot factory (250 iron), the pump, the third extractor and the vehicle
+    # factory. v3 built the robot factory only after three extractors, so robots arrived late in every match; the
+    # extractors-first opening (user 2026-12-21, BARb comparison) costs about 20 s and keeps iron flowing from minute 1.
     ai = game / "LuaRules/Gadgets/lawan_skenario.lua"
     ai_code = ai.read_text(encoding="utf-8-sig")
     v3_order = """    {unit = "pabrik_kendaraan", jumlah = 1},
@@ -2266,11 +2808,11 @@ return {{
     {unit = "ekstraktor_besi", jumlah = 3},
     {unit = "pabrik_robot", jumlah = 1},
 """
-    robot_first = """    {unit = "pabrik_robot", jumlah = 1},
-    {unit = "ekstraktor_besi", jumlah = 1},
+    robot_first = """    {unit = "ekstraktor_besi", jumlah = 2},
+    {unit = "pabrik_robot", jumlah = 1},
     {unit = "pompa_minyak", jumlah = 1},
-    {unit = "pabrik_kendaraan", jumlah = 1},
     {unit = "ekstraktor_besi", jumlah = 3},
+    {unit = "pabrik_kendaraan", jumlah = 1},
 """
     # Idle engineers assist the vehicle factory; until it exists, the robot factory.
     v3_assist = """                if not selesai and pabrikJadi[1] then
@@ -2282,7 +2824,7 @@ return {{
                     local kx, _, kz = sp.GetUnitPosition(kerja)
                     local dekat, d0
                     for _, f in ipairs(bantuPabrik) do"""
-    patches = [(v3_order, robot_first), (v3_assist, assist_either), passive_rocket_ai_patch()] + marksman_ai_patches() + artillery_robot_ai_patches() + raider_robot_ai_patches() + assault_robot_ai_patches() + t2_ai_patches()
+    patches = [(v3_order, robot_first), (v3_assist, assist_either), passive_rocket_ai_patch()] + marksman_ai_patches() + artillery_robot_ai_patches() + raider_robot_ai_patches() + assault_robot_ai_patches() + t2_ai_patches() + economy_ai_patches()
     for old, new in patches:
         assert ai_code.count(old) == 1, f"lawan_skenario.lua changed in v3: {old[:60]!r}"
         ai_code = ai_code.replace(old, new, 1)
@@ -2295,7 +2837,7 @@ return {{
             tambah(b.def, nil, b.tapak)
         end
 """
-    plan_new = """        if boleh and c.jumlah(b.def) < b.jumlah then
+    plan_new = """        if boleh and c.jumlah(b.def) < b.jumlah and not (c.tahan and c.tahan(b)) then
             -- Tech 2 factories (lewati) start at a quarter of their cost: Recoil draws the rest during the build.
             if c.mampu(b.def, b.lewati and .25 or .5) then
                 tambah(b.def, nil, b.tapak)
@@ -2305,10 +2847,24 @@ return {{
         end
 """
     assert plan_code.count(plan_old) == 1, "rencana_bangun.lua changed in v3"
-    plan.write_text(plan_code.replace(plan_old, plan_new, 1), encoding="utf-8")
+    plan_code = plan_code.replace(plan_old, plan_new, 1)
+    # Extractors are every engineer's default job (BARb): right after an energy stall, before the build plan.
+    pump_first = "    if c.perluEnergi and c.mampu(c.pompa) then tambah(c.pompa) end\n"
+    assert plan_code.count(pump_first) == 1, "rencana_bangun.lua changed in v3"
+    plan_code = plan_code.replace(pump_first, pump_first
+        + "    if c.ekstraktorDulu and c.bisaEkspansi and c.mampu(c.ekstraktor, .5) then tambah(c.ekstraktor) end\n", 1)
+    plan.write_text(plan_code, encoding="utf-8")
     ai_spacing_patches(game)
     shutil.copy2(PROJECT / "Tools/recoil_unity_faction2.lua", game / "LuaUI/main.lua")
+    if os.environ.get("EXPERIMENTAL_DIAG_PIECES") == "1":  # forked engine: compare C++ and Lua PIECE lines
+        bridge = game / "LuaUI/main.lua"
+        code = bridge.read_text(encoding="utf-8")
+        assert code.count("local comparePieces = false") == 1, "bridge changed"
+        bridge.write_text(code.replace("local comparePieces = false", "local comparePieces = true", 1), encoding="utf-8")
+    artillery_arc_fixes(game)
+    road_rules(game)
     shutil.copy2(PROJECT / "Tools/recoil_roket_pasif.lua", game / "LuaRules/Gadgets/experimental_roket_pasif.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_batas_unit.lua", game / "LuaRules/Gadgets/batas_unit.lua")
     shutil.copy2(PROJECT / "Tools/recoil_regu.lua", game / "LuaRules/Gadgets/experimental_regu.lua")
     # Right of way between allied ground units (user 2026-12-15): one of two converging units brakes.
     if os.environ.get("EXPERIMENTAL_MENGALAH", "1") != "0":  # 0 = off, for before/after tests
@@ -2316,16 +2872,31 @@ return {{
     shutil.copy2(PROJECT / "Tools/recoil_formation.lua", game / "LuaRules/experimental_formation.lua")
     shutil.copy2(PROJECT / "Tools/recoil_unity_hud.lua", game / "LuaUI/experimental_hud.lua")
     shutil.copy2(PROJECT / "Tools/recoil_unity_faction2_fx.lua", game / "LuaRules/Gadgets/experimental_fx.lua")
+    if os.environ.get("EXPERIMENTAL_DIAG_PROFIL") == "1":  # engine profiler timers, analysis only
+        shutil.copy2(PROJECT / "Tools/recoil_diag_profil.lua", game / "LuaRules/Gadgets/experimental_diag_profil.lua")
+    if os.environ.get("EXPERIMENTAL_DIAG_EKO") == "1":  # per-minute AI economy lines for analysis only
+        shutil.copy2(PROJECT / "Tools/recoil_diag_ekonomi.lua", game / "LuaRules/Gadgets/experimental_diag_ekonomi.lua")
     # Forward the original effects' synced decisions to Unity, including surface and scale.
     # The installed Recoil game is only read when preparing this isolated copy.
+    # Unity draws these effects (COMBATFX). Recoil is headless, so the gadgets' own unsynced particles were drawn
+    # for nobody: their DrawWorld cost ~3 s per 900 frames in a 4v4 (profile 2026-12-21). EXPERIMENTAL_RECOIL_FX=1
+    # keeps them (for a Recoil window with graphics).
+    recoil_fx = "nativeSend(action, ...)" if os.environ.get("EXPERIMENTAL_RECOIL_FX") == "1" else "-- headless: no particles"
     for name in ("efek_tempur_v2.lua", "efek_benturan_tanah.lua"):
         gadget = game / "LuaRules/Gadgets" / name
-        gadget.write_text("""local nativeSend = SendToUnsynced
+        gadget.write_text(f"""local nativeSend = SendToUnsynced
 local function SendToUnsynced(action, ...)
     if GG.ExperimentalCombatEvent then GG.ExperimentalCombatEvent(action, ...) end
-    nativeSend(action, ...)
+    {recoil_fx}
 end
-""" + gadget.read_text(encoding="utf-8-sig"), encoding="utf-8")
+""" + gadget.read_text(encoding="utf-8-sig") + ("" if recoil_fx.startswith("native") else """
+-- Headless (prepare_recoil_live.py): the unsynced half only draws particles and tracers for a Recoil window that
+-- does not exist (it scanned every visible projectile per DrawWorld). Unity draws the effects; synced stays.
+if not gadgetHandler:IsSyncedCode() then
+    function gadget:Initialize() gadgetHandler:RemoveGadget(self) end
+end
+"""), encoding="utf-8")
+    native_drive(game)
     formation = (game / "LuaUI/formasi.lua").read_text(encoding="utf-8").rstrip()
     assert formation.endswith("return M")
     (game / "LuaUI/experimental_formation.lua").write_text(
@@ -2335,22 +2906,17 @@ end
     start = (original_game / "gamedata/skenario/bukit-start.txt").read_text(encoding="utf-8")
     start = start.replace("Central Hill 1v1 1.0", map_name).replace("GameStartDelay=1;", "GameStartDelay=0;")
     start = start.replace("skenario=bukit;lawanuji=1;ekonomi=1;",
-                          f"skenario={map_key};lawanuji=1;ekonomi=1;fraksi_0=2;fraksi_1=2;tingkat_ai=expert;")
-    if players == 4:
-        # Teams 0 and 2 (west) against 1 and 3 (east). Every team but the player's runs the scenario AI.
-        extra = ("[TEAM2]{TeamLeader=0;AllyTeam=0;RgbColor=0.10 0.80 0.72;}",
-                 "[TEAM3]{TeamLeader=0;AllyTeam=1;RgbColor=1 0.56 0.14;}",
-                 "[AI2]{Name=Ally AI;ShortName=NullAI;Version=0.1;Team=2;Host=0;}",
-                 "[AI3]{Name=Opponent 2;ShortName=NullAI;Version=0.1;Team=3;Host=0;}",
-                 "[MODOPTIONS]")
-        start = start.replace("[MODOPTIONS]", "\n    ".join(extra), 1)
+                          f"skenario={map_key};lawanuji=1;ekonomi=1;fraksi_0=2;fraksi_1=2;tingkat_ai=expert;maxunits={MAX_UNITS};")
+    if players > 2:
+        # Even teams (west) against odd teams (east). Every team but the player's runs the scenario AI.
+        start = start.replace("[MODOPTIONS]", "\n    ".join(extra_teams(players) + ["[MODOPTIONS]"]), 1)
     if factions:
         # One digit per team: "1" = Faction I, "2" = Faction II. Without it the start file keeps both teams on
         # Faction II, which the release package relies on (RecoilMoveSession.FactionOptions replaces it).
         start = start.replace("fraksi_0=2;fraksi_1=2;",
                               "".join(f"fraksi_{team}={'1' if factions[team:team + 1] == '1' else '2'};" for team in range(players)))
-    elif players == 4:
-        start = start.replace("fraksi_1=2;", "fraksi_1=2;fraksi_2=2;fraksi_3=2;")
+    elif players > 2:
+        start = start.replace("fraksi_1=2;", "fraksi_1=2;" + "".join(f"fraksi_{team}=2;" for team in range(2, players)))
     if spectator:
         start = start.replace("Spectator=0;", "Spectator=1;")
         start = start.replace("GameStartDelay=0;", "GameStartDelay=0;\n    MinSpeed=1;\n    MaxSpeed=8;")
@@ -2371,10 +2937,311 @@ end
     prepare_sandbox(game)
     if sandbox:
         start = start.replace("lawanuji=1;", "lawanuji=0;sandbox=1;", 1)
+    if os.environ.get("EXPERIMENTAL_DIAG_PROFIL") == "1":
+        wrap_gadgets_for_timing(game)
+        time_bridge(game)
+    if os.environ.get("EXPERIMENTAL_REGU_NATIVE") == "0":
+        # Forked engine: keep the Lua squad movement instead of the C++ one (A/B tests, same engine).
+        start = start.replace("skenario=", "regu_native=0;skenario=", 1)
+    if os.environ.get("EXPERIMENTAL_DRIVE_NATIVE") == "0":
+        # Forked engine: keep unit_fraksi1.lua's Lua drive thread (A/B tests, same engine).
+        start = start.replace("skenario=", "drive_native=0;skenario=", 1)
+    if os.environ.get("EXPERIMENTAL_REGU_LOG") != "1":
+        # Same as the standalone build (RecoilMoveSession.StartRelease): no per-squad Echo lines.
+        start = start.replace("skenario=", "regu_log=0;skenario=", 1)
     (scratch / "start.txt").write_text(start, encoding="ascii")
     (scratch / "bridge.cfg").write_text(
         f"TextureMemPoolSize = 0\nLuaSocketEnabled = 1\nTCPAllowConnect = 127.0.0.1:{port}\n"
         "TCPAllowListen = \nUDPAllowConnect = \nUDPAllowListen = \n", encoding="ascii")
+
+
+BRIDGE_TIMING = [
+    # (old, new): analysis only (EXPERIMENTAL_DIAG_PROFIL=1), times the Unity bridge's snapshot parts.
+    ("local pending = {}", "local pending = {}\n"
+     "local DT, DTT = {}, Spring.GetTimer\n"
+     "local function dt(k, t0) DT[k] = (DT[k] or 0) + Spring.DiffTimers(DTT(), t0, true) end"),
+    ("    pending[#pending + 1] = line\n", "    pending[#pending + 1] = line\n    DT.lines = (DT.lines or 0) + 1\n"),
+    ("pieces(unit, id, seen)\n", "local t0_ = DTT(); pieces(unit, id, seen); dt(\"pieces\", t0_)\n"),
+    ("local squad = sight == 1 and squadOffsets(unit, id, x, z) or \"\"",
+     "local t1_ = DTT(); local squad = sight == 1 and squadOffsets(unit, id, x, z) or \"\"; dt(\"squad\", t1_)"),
+    ("    for _, unit in ipairs(sp.GetAllUnits()) do", "    local t3_ = DTT()\n    for _, unit in ipairs(sp.GetAllUnits()) do"),
+    ("    for unit in pairs(previousPieces) do", "    dt(\"unitloop\", t3_)\n    for unit in pairs(previousPieces) do"),
+    ("        snapshot(frame)\n", "        local t2_ = DTT(); snapshot(frame); dt(\"snapshot\", t2_)\n"),
+    ("function Update()", "local function UpdateOrig()"),
+    ("function GameOver(", "function Update()\n"
+     "    local t = DTT(); UpdateOrig(); dt(\"update\", t)\n"
+     "    local f = sp.GetGameFrame()\n"
+     "    if f >= (DT.next or 900) then\n"
+     "        DT.next = f - f % 900 + 900\n"
+     "        Spring.Echo(string.format(\"DIAGBRIDGE f=%d update=%.0f snapshot=%.0f unitloop=%.0f pieces=%.0f squad=%.0f lines=%d\",\n"
+     "            f, DT.update or 0, DT.snapshot or 0, DT.unitloop or 0, DT.pieces or 0, DT.squad or 0, DT.lines or 0))\n"
+     "        DT.update, DT.snapshot, DT.unitloop, DT.pieces, DT.squad, DT.lines = 0, 0, 0, 0, 0, 0\n"
+     "    end\n"
+     "end\n\nfunction GameOver("),
+]
+
+
+def time_bridge(game):
+    """Analysis only: wrap the Unity bridge's snapshot parts with timers (DIAGBRIDGE lines every 900 frames)."""
+    path = game / "LuaUI/main.lua"
+    code = path.read_text(encoding="utf-8")
+    for old, new in BRIDGE_TIMING:
+        assert code.count(old) == 1, f"bridge changed: {old!r}"
+        code = code.replace(old, new, 1)
+    path.write_text(code, encoding="utf-8")
+
+
+GADGET_TIMING_WRAPPER = """-- Diagnostic wrapper (EXPERIMENTAL_DIAG_PROFIL=1): runs the original gadget, then times each call-in.
+local result = VFS.Include("LuaRules/Gadgets/diagorig/@NAME@", gadget)
+local send, timer, diff = SendToUnsynced, Spring.GetTimer, Spring.DiffTimers
+for key, fn in pairs(gadget) do
+    if type(fn) == "function" and type(key) == "string" and key:match("^%u") and key ~= "GetInfo" and key ~= "RecvFromSynced" then
+        local label = "@NAME@:" .. key
+        if send then
+            gadget[key] = function(...)
+                send("diagt0")
+                local a, b, c, d = fn(...)
+                send("diagt1", label)
+                return a, b, c, d
+            end
+        elseif timer then
+            gadget[key] = function(...)
+                local t = timer()
+                local a, b, c, d = fn(...)
+                local spent = GG.diagSpent or {}
+                GG.diagSpent = spent
+                spent["U " .. label] = (spent["U " .. label] or 0) + diff(timer(), t) * 1000
+                return a, b, c, d
+            end
+        end
+    end
+end
+return result
+"""
+
+
+REGU_SECTION_TIMING = """
+-- Diagnostic (EXPERIMENTAL_DIAG_PROFIL=1): time the squad gadget's main steps; count the cheap, frequent helpers.
+do
+    local send, counts = SendToUnsynced, {}
+    local function timed(label, fn)
+        return function(...)
+            send("diagt0")
+            local a, b, c, d = fn(...)
+            send("diagt1", "regu." .. label)
+            return a, b, c, d
+        end
+    end
+    local function counted(label, fn)
+        return function(...) counts[label] = (counts[label] or 0) + 1 return fn(...) end
+    end
+    moveMembers, turnTroopers, moveAim = timed("moveMembers", moveMembers), timed("turnTroopers", turnTroopers), timed("moveAim", moveAim)
+    reconcile, engage, obstacles = timed("reconcile", reconcile), timed("engage", engage), timed("obstacles", obstacles)
+    search, advanceMember, reserveGoal = timed("search", search), timed("advanceMember", advanceMember), timed("reserveGoal", reserveGoal)
+    publish, recordTrail, waypoint = timed("publish", publish), timed("recordTrail", recordTrail), timed("waypoint", waypoint)
+    formation.update, formation.adjust = timed("formation.update", formation.update), timed("formation.adjust", formation.adjust)
+    blocked, clearPath = counted("blocked", blocked), counted("clearPath", clearPath)
+    moveMembersNative, obstaclesNative = timed("moveMembersNative", moveMembersNative), timed("obstaclesNative", obstaclesNative)
+    candidates, salvoTargets = timed("candidates", candidates), timed("salvoTargets", salvoTargets)
+    pickTargetPoint, trooperCentre = counted("pickTargetPoint", pickTargetPoint), counted("trooperCentre", trooperCentre)
+    -- Engine calls inside moveMembersNative / turnTroopers (fields of the Spring table, looked up per call).
+    if Spring.ExperimentalSquadStep then
+        Spring.ExperimentalSquadStep = timed("cpp.Step", Spring.ExperimentalSquadStep)
+        Spring.ExperimentalSquadTurn = timed("cpp.Turn", Spring.ExperimentalSquadTurn)
+        Spring.ExperimentalSquadForecast = timed("cpp.Forecast", Spring.ExperimentalSquadForecast)
+    end
+    Spring.UnitScript.CallAsUnit = timed("CallAsUnit", Spring.UnitScript.CallAsUnit)
+    Spring.SetUnitRulesParam = timed("SetUnitRulesParam", Spring.SetUnitRulesParam)
+    search = counted("search", search)
+    DIAG_REGU_COUNTS = function(frame)
+        local n = 0
+        for _ in pairs(squads) do n = n + 1 end
+        local parts = {}
+        for label, c in pairs(counts) do parts[#parts + 1] = label .. "=" .. c end
+        Spring.Echo(string.format("DIAGREGU f=%d squads=%d | %s", frame, n, table.concat(parts, " ")))
+        counts = {}
+    end
+end
+"""
+
+
+FORMATION_TIMING = """do
+    local send = SendToUnsynced
+    local function timed(label, fn)
+        return function(...)
+            send("diagt0")
+            local a, b, c, d = fn(...)
+            send("diagt1", "formation." .. label)
+            return a, b, c, d
+        end
+    end
+    assign, forecast, context, destination = timed("assign", assign), timed("forecast", forecast), timed("context", context), timed("destination", destination)
+end
+"""
+
+LUS_TIMING = """if Spring.UnitScript then
+    local send, call, names = SendToUnsynced, Spring.UnitScript.CallAsUnit, {}
+    Spring.UnitScript.CallAsUnit = function(unitID, ...)
+        local def = Spring.GetUnitDefID(unitID)
+        local name = def and names[def]
+        if def and not name then name = "lus." .. tostring(UnitDefs[def].scriptName):gsub("^.*/", "") names[def] = name end
+        send("diagt0")
+        local a, b, c, d = call(unitID, ...)
+        send("diagt1", name or "lus.?")
+        return a, b, c, d
+    end
+    if Spring.ExperimentalDriveStep then
+        local step = Spring.ExperimentalDriveStep
+        Spring.ExperimentalDriveStep = function(n) send("diagt0") step(n) send("diagt1", "lus.cpp.DriveStep") end
+    end
+end
+"""
+
+AI_TIMING = """    -- Diagnostic (EXPERIMENTAL_DIAG_REGU=1): time the AI controller's steps and its brain modules.
+    do
+        local send = SendToUnsynced
+        local function timed(label, fn)
+            return function(...)
+                send("diagt0")
+                local a, b, c, d = fn(...)
+                send("diagt1", "ai." .. label)
+                return a, b, c, d
+            end
+        end
+        urusEkonomi, urusPasukan, unitJadi = timed("urusEkonomi", urusEkonomi), timed("urusPasukan", urusPasukan), timed("unitJadi", unitJadi)
+        musuhTerlihat, nilaiTitik, produksiBerbobot = timed("musuhTerlihat", musuhTerlihat), timed("nilaiTitik", nilaiTitik), timed("produksiBerbobot", produksiBerbobot)
+        periksaMacet, tempatBangun, urusDukungan = timed("periksaMacet", periksaMacet), timed("tempatBangun", tempatBangun), timed("urusDukungan", urusDukungan)
+        sudahKeluar, cariPosLadang, cariRadar = timed("sudahKeluar", sudahKeluar), timed("cariPosLadang", cariPosLadang), timed("cariRadar", cariRadar)
+        for name, module in pairs({otak = otak, garis = garis, militer = militer}) do
+            if type(module) == "table" then
+                for key, fn in pairs(module) do
+                    if type(fn) == "function" then module[key] = timed(name .. "." .. key, fn) end
+                end
+            end
+        end
+    end
+"""
+
+IDLE_COUNT = """    if frame % 900 == 0 then
+        local n, idle = 0, 0
+        for _, q in pairs(squads) do n = n + 1 if q.idle then idle = idle + 1 end end
+        Spring.Echo(string.format("DIAGIDLE f=%d squads=%d idle=%d", frame, n, idle))
+    end
+"""
+
+
+DRIVE_CONFIG = """-- Forked engine (prepare_recoil_live.py): the body of gerak() runs in C++ (Spring.ExperimentalDriveStep, called
+-- once per frame from LuaRules/Gadgets/unit_script.lua) instead of one thread per unit waking every frame.
+-- Same float operations; units that turn the chassis to the target keep the thread (putarKeSasaran needs lontar).
+local function nativeDrive()
+    if putarBadan or not sp.ExperimentalDriveAdd or (sp.GetModOptions() or {}).drive_native == "0" then return false end
+    if sides.kiri and sides.kanan then
+        local data = {}
+        for k, name in ipairs({"kiri", "kanan"}) do
+            local side, flat = sides[name], {}
+            flat[1], flat[2], flat[3] = side.pitch, side.gauge, #side.lane
+            for _, lane in ipairs(side.lane) do flat[#flat + 1] = lane end
+            for _, roda in ipairs(side.roda) do flat[#flat + 1] = roda[1]; flat[#flat + 1] = roda[2] end
+            data[k] = flat
+        end
+        sp.ExperimentalDriveAdd(unitID, 1, turret or 0, data[1], data[2])
+    elseif #ban > 0 then
+        local flat = {}
+        for _, roda in ipairs(ban) do
+            local n = #flat
+            flat[n + 1], flat[n + 2], flat[n + 3] = roda.putar, roda.kemudi or 0, roda.radius
+            flat[n + 4], flat[n + 5], flat[n + 6] = roda.x, roda.z, roda.batas
+        end
+        sp.ExperimentalDriveAdd(unitID, 2, turret or 0, flat)
+    elseif walk then
+        local flat = {}
+        for _, p in ipairs(poses) do
+            flat[#flat + 1], flat[#flat + 2] = p.id, #p.frames
+            for _, frame in ipairs(p.frames) do
+                for i = 1, 6 do flat[#flat + 1] = frame[i] end
+            end
+        end
+        sp.ExperimentalDriveAdd(unitID, 3, turret or 0, walk.langkah, flat)
+    elseif #legPieces > 0 then
+        sp.ExperimentalDriveAdd(unitID, 3, turret or 0, nil, nil, legPieces)
+    end
+    -- nothing to animate: gerak() would only have slept
+    return true
+end
+
+"""
+
+DRIVE_STEP = """local experimentalLus = VFS.Include("LuaGadgets/Gadgets/unit_script.lua", getfenv(1), VFS.BASE)
+-- Forked engine (prepare_recoil_live.py): drive animation of unit_fraksi1.lua, after the threads of this frame.
+if Spring.ExperimentalDriveStep and gadgetHandler:IsSyncedCode() then
+    Spring.ExperimentalDriveReset()
+    local frame = gadget.GameFrame
+    function gadget:GameFrame(n)
+        frame(self, n)
+        Spring.ExperimentalDriveStep(n)
+    end
+end
+return experimentalLus
+"""
+
+
+def native_drive(game):
+    """Forked engine: unit_fraksi1.lua's per-frame drive thread runs in C++ (falls back to Lua elsewhere)."""
+    script = game / "scripts/unit_fraksi1.lua"
+    code = script.read_text(encoding="utf-8-sig")
+    create, start = "function script.Create()\n", "    StartThread(gerak)\n"
+    assert code.count(create) == 1 and code.count(start) == 1, "unit_fraksi1.lua changed in v3"
+    code = code.replace(create, DRIVE_CONFIG + create, 1)
+    code = code.replace(start, "    if not nativeDrive() then StartThread(gerak) end\n", 1)
+    script.write_text(code, encoding="utf-8")
+    lus = game / "LuaRules/Gadgets/unit_script.lua"
+    old = 'return VFS.Include("LuaGadgets/Gadgets/unit_script.lua", getfenv(1), VFS.BASE)'
+    lcode = lus.read_text(encoding="utf-8-sig")
+    assert lcode.strip() == old, "unit_script.lua changed in v3"
+    lus.write_text(DRIVE_STEP, encoding="utf-8")
+
+
+def wrap_gadgets_for_timing(game):
+    """Analysis only: move every gadget to LuaRules/Gadgets/diagorig and load it through a timing wrapper."""
+    folder = game / "LuaRules/Gadgets"
+    regu = folder / "experimental_regu.lua"
+    code = regu.read_text(encoding="utf-8")
+    frame_fn = "function gadget:GameFrame(frame)\n"
+    assert code.count(frame_fn) == 1
+    tick = "    if frame % 15 ~= 0 then return end\n"
+    assert code.count(tick) == 1
+    code = code.replace(tick, IDLE_COUNT + tick)
+    regu.write_text(code, encoding="utf-8")
+    # Section timing (EXPERIMENTAL_DIAG_REGU=1) sends ~2 messages per trooper per frame and inflates every number;
+    # leave it off for before/after comparisons of the whole gadget.
+    if os.environ.get("EXPERIMENTAL_DIAG_REGU") == "1":
+        code = code.replace(frame_fn, REGU_SECTION_TIMING + frame_fn
+                            + "    if frame % 900 == 0 and DIAG_REGU_COUNTS then DIAG_REGU_COUNTS(frame) end\n")
+        regu.write_text(code, encoding="utf-8")
+        # Inside formation.update: time its steps (locals of LuaRules/experimental_formation.lua).
+        form = game / "LuaRules/experimental_formation.lua"
+        fcode = form.read_text(encoding="utf-8")
+        anchor = "-- slots(n) gives the wedge"
+        assert fcode.count(anchor) == 1, "formation changed"
+        fcode = fcode.replace(anchor, FORMATION_TIMING + anchor, 1)
+        form.write_text(fcode, encoding="utf-8")
+        ai = folder / "lawan_skenario.lua"
+        acode = ai.read_text(encoding="utf-8")
+        ai_frame = "    local function GameFrame(frame)\n"
+        assert acode.count(ai_frame) == 1, "lawan_skenario.lua changed"
+        ai.write_text(acode.replace(ai_frame, AI_TIMING + ai_frame, 1), encoding="utf-8")
+        # Unit scripts: time every engine CallAsUnit (thread wake-ups, Create) per script file.
+        lus = folder / "unit_script.lua"
+        lcode = lus.read_text(encoding="utf-8")
+        include = 'local experimentalLus = VFS.Include("LuaGadgets/Gadgets/unit_script.lua"'
+        assert lcode.count(include) == 1, "unit_script.lua changed"
+        lus.write_text(lcode.replace(include, LUS_TIMING + include, 1), encoding="utf-8")
+    (folder / "diagorig").mkdir(exist_ok=True)
+    for file in sorted(folder.glob("*.lua")):
+        if file.name == "experimental_diag_profil.lua":
+            continue
+        shutil.move(file, folder / "diagorig" / file.name)
+        file.write_text(GADGET_TIMING_WRAPPER.replace("@NAME@", file.name), encoding="utf-8")
 
 
 def prepare_production_stock(game):
@@ -2438,6 +3305,130 @@ function gadget:GameFrame(frame)
     end
 end
 """, encoding="utf-8")
+
+
+def road_rules(game):
+    """How ground units share the road (user 2026-12-22: "sesama unit kadang rebutan jalan jadi mereka ngadu", "tank bisa
+    di geser sama infantry harusnya infantry menghindari tank", and AI squads "melambat karna ngikutin unit paling
+    lambat").
+    1. The forked engine's road rules (recoil-fork/patch/ExperimentalTraffic.inl) are switched on. The official engine
+       ignores the key; there the Lua right-of-way gadget (recoil_mengalah.lua) stays on duty.
+    2. The engine shares a push out by mass, and mass was the iron cost: a squad (240) shoved a light tank (120). Squads
+       and man-sized units now weigh 2. Crush resistance used to follow the mass, so it is written out.
+    3. Vehicles and robots steer while they drive, and slow down only for a turn of more than 45 degrees.
+    4. AI squads drive at their own speed and close up near the enemy (recoil_gerak_regu.lua)."""
+    rules = game / "gamedata/modrules.lua"
+    code = rules.read_text(encoding="utf-8-sig")
+    assert code.count("    movement = {\n") == 1, "modrules.lua changed in v3"
+    rules.write_text(code.replace("    movement = {\n", "    movement = {\n        experimentalTraffic = true,\n", 1), encoding="utf-8")
+    defs = game / "gamedata/defs.lua"
+    code = defs.read_text(encoding="utf-8-sig").rstrip()
+    assert code.endswith("return source"), "defs.lua changed in v3 (road rules)"
+    defs.write_text(code[:-len("return source")] + """for _, unit in pairs(source.unitdefs or {}) do
+    if (unit.speed or 0) > 0 then
+        local custom = unit.customparams or {}
+        if custom.regu or custom.solo_infantry or ((unit.footprintx or 1) <= 1 and (unit.footprintz or 1) <= 1) then
+            unit.mass, unit.crushresistance = 2, 1000
+        end
+        unit.turninplaceanglelimit = 45
+    end
+end
+return source
+""", encoding="utf-8")
+    squad = game / "LuaRules/ai/gerak_regu.lua"
+    code = squad.read_text(encoding="utf-8-sig")
+    start, end = code.find("    -- Simpan batas asli."), code.find("    function o.laporan()")
+    assert 0 < start < end and code.count("local function GerakBaru(panas)") == 1, "gerak_regu.lua changed in v3"
+    code = code[:start] + (PROJECT / "Tools/recoil_gerak_regu.lua").read_text(encoding="utf-8") + "\n" + code[end:]
+    squad.write_text(code.replace("local function GerakBaru(panas)", "local function GerakBaru(panas, artileri)"), encoding="utf-8")
+    front = game / "LuaRules/ai/garis_depan.lua"
+    code = front.read_text(encoding="utf-8")
+    assert code.count("GerakBaru(panas)") == 1, "garis_depan.lua changed in v3 (road rules)"
+    front.write_text(code.replace("GerakBaru(panas)", "GerakBaru(panas, c.artileriSet)"), encoding="utf-8")
+
+
+def artillery_arc_fixes(game):
+    """Every artillery shell flies its arc and leaves along the barrel (user 2026-12-22: "pelurunya ga kinetik ...
+    tidak sesuai elevasi laras"; seen in 4v4, where many guns share one target).
+    1. A target that died or vanished in the very frame of the shot left the shell on the engine's flat path (4 m high
+       over 176 m). It now flies to the spot the gun last aimed at.
+    2. The barrel pitch was relative to the hull, so on a slope the barrel was off the shell's path by the hull's tilt.
+    3. The engine checks for friends along its own flat path, not along the arc. One ally on that line kept the gun
+       from firing: it drove up to the target and fired almost level. Shells pass through allies anyway
+       (collidefriendly = false in fraksi1.lua), so arc weapons skip the check."""
+    defs = game / "gamedata/defs.lua"
+    code = defs.read_text(encoding="utf-8-sig").rstrip()
+    assert code.endswith("return source"), "defs.lua changed in v3 (artillery arc)"
+    defs.write_text(code[:-len("return source")] + """for _, unit in pairs(source.unitdefs or {}) do
+    for _, weapon in pairs(unit.weapondefs or {}) do
+        if (weapon.customparams or {}).lintasan_artileri == "1" then weapon.avoidfriendly = false end
+    end
+end
+for _, weapon in pairs(source.weapondefs or {}) do
+    if (weapon.customparams or {}).lintasan_artileri == "1" then weapon.avoidfriendly = false end
+end
+return source
+""", encoding="utf-8")
+    for path, changes in (
+        ("gamedata/lontar.lua", ((
+            "function lontar.target(unit, weapon)\n",
+            "-- The last spot each gun aimed at: unit -> {x, y, z}, shared by the unit scripts and lintasan_meriam.lua.\n"
+            "-- The Unity bridge (LuaUI) includes this file too and has no GG.\n"
+            "local bersama = GG or {}\n"
+            "bersama.LontarTerakhir = bersama.LontarTerakhir or {}\n"
+            "local terakhir = bersama.LontarTerakhir\n\n"
+            "local cari\n"
+            "function lontar.target(unit, weapon)\n"
+            "    local x, y, z = cari(unit, weapon)\n"
+            "    if x and weapon == 1 then\n"
+            "        local t = terakhir[unit]\n"
+            "        if t then t[1], t[2], t[3] = x, y, z else terakhir[unit] = {x, y, z} end\n"
+            "    end\n"
+            "    return x, y, z\n"
+            "end\n\n"
+            "function cari(unit, weapon)\n"),)),
+        ("LuaRules/Gadgets/lintasan_meriam.lua", (
+            ("        if not tx then return end\n        local x, y, z = sp.GetProjectilePosition(id)\n",
+             "        if not tx then\n"
+             "            local t = GG.LontarTerakhir[owner]\n"
+             "            if not t then return end\n"
+             "            tx, ty, tz = t[1], t[2], t[3]\n"
+             "        end\n"
+             "        local x, y, z = sp.GetProjectilePosition(id)\n"),
+            ("\nfunction gadget:UnitDestroyed(unit) kunci[unit] = nil end\n",
+             "\nfunction gadget:UnitDestroyed(unit) kunci[unit], GG.LontarTerakhir[unit] = nil, nil end\n"))),
+        ("scripts/unit_fraksi1.lua", (
+            ("function script.AimWeapon(weapon, heading, pitch)\n",
+             "-- Turret heading and barrel pitch relative to the tilted hull, so the barrel points along the shell's arc.\n"
+             "local function bidikLereng(heading, pitch)\n"
+             "    local tx, _, tz = lontar.target(unitID, 1)\n"
+             "    local x, _, z = sp.GetUnitPosition(unitID)\n"
+             "    local f, u = sp.GetUnitVectors(unitID)\n"
+             "    if not tx or not f then return heading, pitch end\n"
+             "    local dx, dz = tx - x, tz - z\n"
+             "    local d = math.sqrt(dx * dx + dz * dz)\n"
+             "    if d < 1 then return heading, pitch end\n"
+             "    local c, wy = math.cos(pitch), math.sin(pitch)\n"
+             "    local wx, wz = dx / d * c, dz / d * c\n"
+             "    local rx, ry, rz = u[2] * f[3] - u[3] * f[2], u[3] * f[1] - u[1] * f[3], u[1] * f[2] - u[2] * f[1]\n"
+             "    local side, front = wx * rx + wy * ry + wz * rz, wx * f[1] + wy * f[2] + wz * f[3]\n"
+             "    local lift = wx * u[1] + wy * u[2] + wz * u[3]\n"
+             "    return math.atan2(side, front), math.asin(math.max(-1, math.min(1, lift)))\n"
+             "end\n\n"
+             "function script.AimWeapon(weapon, heading, pitch)\n"),
+            ("        pitch = lontar.sudut(range)\n",
+             "        pitch = lontar.sudut(range)\n"
+             "        heading, elevasi = bidikLereng(heading, pitch)\n"),
+            ("    if tembakSaatDiam and masihBergerak() then return false end\n    if distant then\n",
+             "    if tembakSaatDiam and masihBergerak() then return false end\n    local elevasi\n    if distant then\n"),
+            ("elevasiLaras(math.max(min, math.min(max, pitch)))", "elevasiLaras(math.max(min, math.min(max, elevasi or pitch)))"))),
+    ):
+        file = game / path
+        code = file.read_text(encoding="utf-8-sig")
+        for old, new in changes:
+            assert code.count(old) == 1, f"{path} changed in v3 (artillery arc): {old[:50]!r}"
+            code = code.replace(old, new, 1)
+        file.write_text(code, encoding="utf-8")
 
 
 def prepare_sandbox(game):
@@ -2660,7 +3651,7 @@ if __name__ == "__main__":
     parser.add_argument("--production-test", action="store_true")
     parser.add_argument("--fire-test", action="store_true")
     parser.add_argument("--spectator", action="store_true")
-    parser.add_argument("--players", type=int, choices=(2, 4), default=2)
+    parser.add_argument("--players", type=int, choices=(2, 4, 8), default=2)
     parser.add_argument("--sandbox", action="store_true", help="sandbox: spawn any unit, no opponent AI")
     parser.add_argument("--slope-test", action="store_true", help="slope test scenario (Rocket Artillery Robot F2)")
     parser.add_argument("--factions", default=None, help="one digit per team, 1 or 2, e.g. 12")
@@ -2683,9 +3674,9 @@ if __name__ == "__main__":
         parser.error("The fire test requires Faction II")
     if args.spectator and (not args.faction2 or args.production_test or args.fire_test):
         parser.error("Spectator mode requires the full Faction II skirmish")
-    if args.players == 4 and (not args.faction2 or len(map_config.get("starts", [])) < 4
-                              or args.production_test or args.fire_test):
-        parser.error("2v2 requires the Faction II skirmish on a map with four starts")
+    if args.players > 2 and (not args.faction2 or len(map_config.get("starts", [])) < args.players
+                             or args.production_test or args.fire_test):
+        parser.error(f"{args.players // 2}v{args.players // 2} requires the Faction II skirmish on a map with {args.players} starts")
     if args.factions is not None and (len(args.factions) != args.players or set(args.factions) - {"1", "2"}):
         parser.error("--factions needs one digit (1 or 2) per team")
     prepare(args.port, args.token, args.closed, args.map, args.faction2, args.production_test, args.fire_test, args.spectator,

@@ -1,0 +1,3482 @@
+{
+ "sounds": [
+  {
+   "key": "senapan",
+   "near": [
+    "senapan_1",
+    "senapan_2",
+    "senapan_3",
+    "senapan_4",
+    "senapan_5",
+    "senapan_6"
+   ],
+   "far": [
+    "senapan_jauh_1",
+    "senapan_jauh_2",
+    "senapan_jauh_3",
+    "senapan_jauh_4",
+    "senapan_jauh_5",
+    "senapan_jauh_6",
+    "senapan_jauh_7",
+    "senapan_jauh_8"
+   ],
+   "bus": "Weapon",
+   "volume": 0.42,
+   "full": 24,
+   "range": 170,
+   "gap": 0.035,
+   "pitch": 0.05,
+   "voices": 6,
+   "weight": 0.5
+  },
+  {
+   "key": "karabin",
+   "near": [
+    "karabin_1",
+    "karabin_2",
+    "karabin_3",
+    "karabin_4"
+   ],
+   "far": [
+    "karabin_jauh_1",
+    "karabin_jauh_2",
+    "karabin_jauh_3",
+    "karabin_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.42,
+   "full": 24,
+   "range": 170,
+   "gap": 0.04,
+   "pitch": 0.05,
+   "voices": 5,
+   "weight": 0.5
+  },
+  {
+   "key": "senapan_berat",
+   "near": [
+    "senapan_berat_1",
+    "senapan_berat_2",
+    "senapan_berat_3",
+    "senapan_berat_4",
+    "senapan_berat_5"
+   ],
+   "far": [
+    "senapan_berat_jauh_1",
+    "senapan_berat_jauh_2",
+    "senapan_berat_jauh_3",
+    "senapan_berat_jauh_4",
+    "senapan_berat_jauh_5"
+   ],
+   "bus": "Weapon",
+   "volume": 0.5,
+   "full": 28,
+   "range": 200,
+   "gap": 0.04,
+   "pitch": 0.05,
+   "voices": 5,
+   "weight": 0.6
+  },
+  {
+   "key": "senapan_runduk",
+   "near": [
+    "senapan_runduk_1",
+    "senapan_runduk_2",
+    "senapan_runduk_3",
+    "senapan_runduk_4"
+   ],
+   "far": [
+    "senapan_runduk_jauh_1",
+    "senapan_runduk_jauh_2",
+    "senapan_runduk_jauh_3",
+    "senapan_runduk_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.8,
+   "full": 40,
+   "range": 300,
+   "gap": 0.08,
+   "pitch": 0.04,
+   "voices": 3,
+   "weight": 1.0
+  },
+  {
+   "key": "meriam_otomatis",
+   "near": [
+    "meriam_otomatis_1",
+    "meriam_otomatis_2",
+    "meriam_otomatis_3",
+    "meriam_otomatis_4",
+    "meriam_otomatis_5"
+   ],
+   "far": [
+    "meriam_otomatis_jauh_1",
+    "meriam_otomatis_jauh_2",
+    "meriam_otomatis_jauh_3",
+    "meriam_otomatis_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.5,
+   "full": 32,
+   "range": 238,
+   "gap": 0.05,
+   "pitch": 0.05,
+   "voices": 5,
+   "weight": 0.7
+  },
+  {
+   "key": "meriam_otomatis_berat",
+   "near": [
+    "meriam_otomatis_berat_1",
+    "meriam_otomatis_berat_2",
+    "meriam_otomatis_berat_3",
+    "meriam_otomatis_berat_4"
+   ],
+   "far": [
+    "meriam_otomatis_berat_jauh_1",
+    "meriam_otomatis_berat_jauh_2",
+    "meriam_otomatis_berat_jauh_3",
+    "meriam_otomatis_berat_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.58,
+   "full": 36,
+   "range": 260,
+   "gap": 0.06,
+   "pitch": 0.05,
+   "voices": 4,
+   "weight": 0.8
+  },
+  {
+   "key": "meriam_ringan",
+   "near": [
+    "meriam_ringan_1",
+    "meriam_ringan_2",
+    "meriam_ringan_3",
+    "meriam_ringan_4",
+    "meriam_ringan_5"
+   ],
+   "far": [
+    "meriam_ringan_jauh_1",
+    "meriam_ringan_jauh_2",
+    "meriam_ringan_jauh_3",
+    "meriam_ringan_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.62,
+   "full": 38,
+   "range": 290,
+   "gap": 0.05,
+   "pitch": 0.05,
+   "voices": 5,
+   "weight": 0.9
+  },
+  {
+   "key": "meriam_ringan_f2",
+   "near": [
+    "meriam_ringan_f2_1",
+    "meriam_ringan_f2_2",
+    "meriam_ringan_f2_3",
+    "meriam_ringan_f2_4",
+    "meriam_ringan_f2_5"
+   ],
+   "far": [
+    "meriam_ringan_f2_jauh_1",
+    "meriam_ringan_f2_jauh_2",
+    "meriam_ringan_f2_jauh_3",
+    "meriam_ringan_f2_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.62,
+   "full": 38,
+   "range": 290,
+   "gap": 0.05,
+   "pitch": 0.05,
+   "voices": 5,
+   "weight": 0.9
+  },
+  {
+   "key": "meriam_sedang",
+   "near": [
+    "meriam_sedang_1",
+    "meriam_sedang_2",
+    "meriam_sedang_3",
+    "meriam_sedang_4",
+    "meriam_sedang_5"
+   ],
+   "far": [
+    "meriam_sedang_jauh_1",
+    "meriam_sedang_jauh_2",
+    "meriam_sedang_jauh_3",
+    "meriam_sedang_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.74,
+   "full": 44,
+   "range": 350,
+   "gap": 0.06,
+   "pitch": 0.05,
+   "voices": 5,
+   "weight": 1.0
+  },
+  {
+   "key": "meriam_sedang_f2",
+   "near": [
+    "meriam_sedang_f2_1",
+    "meriam_sedang_f2_2",
+    "meriam_sedang_f2_3",
+    "meriam_sedang_f2_4",
+    "meriam_sedang_f2_5"
+   ],
+   "far": [
+    "meriam_sedang_f2_jauh_1",
+    "meriam_sedang_f2_jauh_2",
+    "meriam_sedang_f2_jauh_3",
+    "meriam_sedang_f2_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.74,
+   "full": 44,
+   "range": 350,
+   "gap": 0.06,
+   "pitch": 0.05,
+   "voices": 5,
+   "weight": 1.0
+  },
+  {
+   "key": "meriam_berat",
+   "near": [
+    "meriam_berat_1",
+    "meriam_berat_2",
+    "meriam_berat_3",
+    "meriam_berat_4",
+    "meriam_berat_5"
+   ],
+   "far": [
+    "meriam_berat_jauh_1",
+    "meriam_berat_jauh_2",
+    "meriam_berat_jauh_3",
+    "meriam_berat_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.85,
+   "full": 50,
+   "range": 410,
+   "gap": 0.07,
+   "pitch": 0.04,
+   "voices": 5,
+   "weight": 1.15
+  },
+  {
+   "key": "meriam_berat_f2",
+   "near": [
+    "meriam_berat_f2_1",
+    "meriam_berat_f2_2",
+    "meriam_berat_f2_3",
+    "meriam_berat_f2_4",
+    "meriam_berat_f2_5"
+   ],
+   "far": [
+    "meriam_berat_f2_jauh_1",
+    "meriam_berat_f2_jauh_2",
+    "meriam_berat_f2_jauh_3",
+    "meriam_berat_f2_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.85,
+   "full": 50,
+   "range": 410,
+   "gap": 0.07,
+   "pitch": 0.04,
+   "voices": 5,
+   "weight": 1.15
+  },
+  {
+   "key": "meriam_super",
+   "near": [
+    "meriam_super_1",
+    "meriam_super_2",
+    "meriam_super_3",
+    "meriam_super_4"
+   ],
+   "far": [
+    "meriam_super_jauh_1",
+    "meriam_super_jauh_2",
+    "meriam_super_jauh_3",
+    "meriam_super_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 1.0,
+   "full": 58,
+   "range": 500,
+   "gap": 0.1,
+   "pitch": 0.04,
+   "voices": 4,
+   "weight": 1.35
+  },
+  {
+   "key": "meriam_super_f2",
+   "near": [
+    "meriam_super_f2_1",
+    "meriam_super_f2_2",
+    "meriam_super_f2_3",
+    "meriam_super_f2_4"
+   ],
+   "far": [
+    "meriam_super_f2_jauh_1",
+    "meriam_super_f2_jauh_2",
+    "meriam_super_f2_jauh_3",
+    "meriam_super_f2_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 1.0,
+   "full": 58,
+   "range": 500,
+   "gap": 0.1,
+   "pitch": 0.04,
+   "voices": 4,
+   "weight": 1.35
+  },
+  {
+   "key": "meriam_pemusnah",
+   "near": [
+    "meriam_pemusnah_1",
+    "meriam_pemusnah_2",
+    "meriam_pemusnah_3"
+   ],
+   "far": [
+    "meriam_pemusnah_jauh_1",
+    "meriam_pemusnah_jauh_2",
+    "meriam_pemusnah_jauh_3"
+   ],
+   "bus": "Weapon",
+   "volume": 1.0,
+   "full": 60,
+   "range": 520,
+   "gap": 0.12,
+   "pitch": 0.03,
+   "voices": 3,
+   "weight": 1.5
+  },
+  {
+   "key": "artileri_ringan",
+   "near": [
+    "artileri_ringan_1",
+    "artileri_ringan_2",
+    "artileri_ringan_3",
+    "artileri_ringan_4"
+   ],
+   "far": [
+    "artileri_ringan_jauh_1",
+    "artileri_ringan_jauh_2",
+    "artileri_ringan_jauh_3",
+    "artileri_ringan_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.74,
+   "full": 48,
+   "range": 420,
+   "gap": 0.07,
+   "pitch": 0.05,
+   "voices": 4,
+   "weight": 1.0
+  },
+  {
+   "key": "artileri_sedang",
+   "near": [
+    "artileri_sedang_1",
+    "artileri_sedang_2",
+    "artileri_sedang_3",
+    "artileri_sedang_4",
+    "artileri_sedang_5"
+   ],
+   "far": [
+    "artileri_sedang_jauh_1",
+    "artileri_sedang_jauh_2",
+    "artileri_sedang_jauh_3",
+    "artileri_sedang_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.85,
+   "full": 52,
+   "range": 460,
+   "gap": 0.07,
+   "pitch": 0.04,
+   "voices": 5,
+   "weight": 1.15
+  },
+  {
+   "key": "granat",
+   "near": [
+    "granat_1",
+    "granat_2",
+    "granat_3",
+    "granat_4",
+    "granat_5"
+   ],
+   "far": [
+    "granat_jauh_1",
+    "granat_jauh_2",
+    "granat_jauh_3"
+   ],
+   "bus": "Weapon",
+   "volume": 0.5,
+   "full": 30,
+   "range": 220,
+   "gap": 0.05,
+   "pitch": 0.05,
+   "voices": 5,
+   "weight": 0.7
+  },
+  {
+   "key": "bazooka",
+   "near": [
+    "bazooka_1",
+    "bazooka_2",
+    "bazooka_3",
+    "bazooka_4"
+   ],
+   "far": [
+    "bazooka_jauh_1",
+    "bazooka_jauh_2",
+    "bazooka_jauh_3",
+    "bazooka_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.68,
+   "full": 38,
+   "range": 300,
+   "gap": 0.06,
+   "pitch": 0.05,
+   "voices": 5,
+   "weight": 0.9
+  },
+  {
+   "key": "roket_kecil",
+   "near": [
+    "roket_kecil_1",
+    "roket_kecil_2",
+    "roket_kecil_3",
+    "roket_kecil_4",
+    "roket_kecil_5"
+   ],
+   "far": [
+    "roket_kecil_jauh_1",
+    "roket_kecil_jauh_2",
+    "roket_kecil_jauh_3",
+    "roket_kecil_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.5,
+   "full": 34,
+   "range": 270,
+   "gap": 0.05,
+   "pitch": 0.06,
+   "voices": 6,
+   "weight": 0.7
+  },
+  {
+   "key": "roket_berat",
+   "near": [
+    "roket_berat_1",
+    "roket_berat_2",
+    "roket_berat_3",
+    "roket_berat_4",
+    "roket_berat_5"
+   ],
+   "far": [
+    "roket_berat_jauh_1",
+    "roket_berat_jauh_2",
+    "roket_berat_jauh_3",
+    "roket_berat_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.74,
+   "full": 46,
+   "range": 430,
+   "gap": 0.09,
+   "pitch": 0.05,
+   "voices": 6,
+   "weight": 1.0
+  },
+  {
+   "key": "roket_berat_f2",
+   "near": [
+    "roket_berat_f2_1",
+    "roket_berat_f2_2",
+    "roket_berat_f2_3",
+    "roket_berat_f2_4",
+    "roket_berat_f2_5"
+   ],
+   "far": [
+    "roket_berat_f2_jauh_1",
+    "roket_berat_f2_jauh_2",
+    "roket_berat_f2_jauh_3",
+    "roket_berat_f2_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.74,
+   "full": 46,
+   "range": 430,
+   "gap": 0.09,
+   "pitch": 0.05,
+   "voices": 6,
+   "weight": 1.0
+  },
+  {
+   "key": "laser_penembak",
+   "near": [
+    "laser_penembak_1",
+    "laser_penembak_2",
+    "laser_penembak_3"
+   ],
+   "far": [
+    "laser_penembak_jauh_1",
+    "laser_penembak_jauh_2",
+    "laser_penembak_jauh_3"
+   ],
+   "bus": "Weapon",
+   "volume": 0.85,
+   "full": 42,
+   "range": 340,
+   "gap": 0.1,
+   "pitch": 0.03,
+   "voices": 3,
+   "weight": 1.1
+  },
+  {
+   "key": "siul_peluru",
+   "near": [
+    "siul_peluru_1",
+    "siul_peluru_2",
+    "siul_peluru_3",
+    "siul_peluru_4",
+    "siul_peluru_5",
+    "siul_peluru_6"
+   ],
+   "far": [],
+   "bus": "Weapon",
+   "volume": 0.4,
+   "full": 34,
+   "range": 200,
+   "gap": 0.25,
+   "pitch": 0.06,
+   "voices": 3,
+   "weight": 0.6
+  },
+  {
+   "key": "siul_roket",
+   "near": [
+    "siul_roket_1",
+    "siul_roket_2",
+    "siul_roket_3",
+    "siul_roket_4"
+   ],
+   "far": [],
+   "bus": "Weapon",
+   "volume": 0.34,
+   "full": 34,
+   "range": 190,
+   "gap": 0.3,
+   "pitch": 0.06,
+   "voices": 3,
+   "weight": 0.55
+  },
+  {
+   "key": "mati_prajurit",
+   "near": [
+    "mati_prajurit_1",
+    "mati_prajurit_2",
+    "mati_prajurit_3",
+    "mati_prajurit_4",
+    "mati_prajurit_5",
+    "mati_prajurit_6"
+   ],
+   "far": [],
+   "bus": "Weapon",
+   "volume": 0.4,
+   "full": 24,
+   "range": 170,
+   "gap": 0.06,
+   "pitch": 0.07,
+   "voices": 5,
+   "weight": 0.5
+  },
+  {
+   "key": "mati_ringan",
+   "near": [
+    "mati_ringan_1",
+    "mati_ringan_2",
+    "mati_ringan_3",
+    "mati_ringan_4"
+   ],
+   "far": [
+    "mati_ringan_jauh_1",
+    "mati_ringan_jauh_2",
+    "mati_ringan_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.72,
+   "full": 42,
+   "range": 330,
+   "gap": 0.08,
+   "pitch": 0.06,
+   "voices": 4,
+   "weight": 1.1
+  },
+  {
+   "key": "mati_sedang",
+   "near": [
+    "mati_sedang_1",
+    "mati_sedang_2",
+    "mati_sedang_3",
+    "mati_sedang_4"
+   ],
+   "far": [
+    "mati_sedang_jauh_1",
+    "mati_sedang_jauh_2",
+    "mati_sedang_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.8,
+   "full": 46,
+   "range": 380,
+   "gap": 0.08,
+   "pitch": 0.05,
+   "voices": 4,
+   "weight": 1.2
+  },
+  {
+   "key": "mati_berat",
+   "near": [
+    "mati_berat_1",
+    "mati_berat_2",
+    "mati_berat_3"
+   ],
+   "far": [
+    "mati_berat_jauh_1",
+    "mati_berat_jauh_2",
+    "mati_berat_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.9,
+   "full": 52,
+   "range": 440,
+   "gap": 0.1,
+   "pitch": 0.05,
+   "voices": 4,
+   "weight": 1.35
+  },
+  {
+   "key": "mati_super",
+   "near": [
+    "mati_super_1",
+    "mati_super_2",
+    "mati_super_3"
+   ],
+   "far": [
+    "mati_super_jauh_1",
+    "mati_super_jauh_2",
+    "mati_super_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 1.0,
+   "full": 60,
+   "range": 540,
+   "gap": 0.15,
+   "pitch": 0.04,
+   "voices": 3,
+   "weight": 1.7
+  },
+  {
+   "key": "mati_robot",
+   "near": [
+    "mati_robot_1",
+    "mati_robot_2",
+    "mati_robot_3",
+    "mati_robot_4"
+   ],
+   "far": [
+    "mati_robot_jauh_1",
+    "mati_robot_jauh_2",
+    "mati_robot_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.72,
+   "full": 42,
+   "range": 330,
+   "gap": 0.08,
+   "pitch": 0.06,
+   "voices": 4,
+   "weight": 1.1
+  },
+  {
+   "key": "mati_robot_berat",
+   "near": [
+    "mati_robot_berat_1",
+    "mati_robot_berat_2",
+    "mati_robot_berat_3"
+   ],
+   "far": [
+    "mati_robot_berat_jauh_1",
+    "mati_robot_berat_jauh_2",
+    "mati_robot_berat_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.88,
+   "full": 50,
+   "range": 420,
+   "gap": 0.1,
+   "pitch": 0.05,
+   "voices": 3,
+   "weight": 1.3
+  },
+  {
+   "key": "mati_energi",
+   "near": [
+    "mati_energi_1",
+    "mati_energi_2",
+    "mati_energi_3"
+   ],
+   "far": [
+    "mati_energi_jauh_1",
+    "mati_energi_jauh_2",
+    "mati_energi_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 1.0,
+   "full": 60,
+   "range": 540,
+   "gap": 0.15,
+   "pitch": 0.04,
+   "voices": 3,
+   "weight": 1.7
+  },
+  {
+   "key": "mati_bangunan",
+   "near": [
+    "mati_bangunan_1",
+    "mati_bangunan_2",
+    "mati_bangunan_3"
+   ],
+   "far": [
+    "mati_bangunan_jauh_1",
+    "mati_bangunan_jauh_2",
+    "mati_bangunan_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.9,
+   "full": 52,
+   "range": 440,
+   "gap": 0.12,
+   "pitch": 0.05,
+   "voices": 3,
+   "weight": 1.35
+  },
+  {
+   "key": "mati_bangunan_besar",
+   "near": [
+    "mati_bangunan_besar_1",
+    "mati_bangunan_besar_2",
+    "mati_bangunan_besar_3"
+   ],
+   "far": [
+    "mati_bangunan_besar_jauh_1",
+    "mati_bangunan_besar_jauh_2",
+    "mati_bangunan_besar_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 1.0,
+   "full": 60,
+   "range": 540,
+   "gap": 0.15,
+   "pitch": 0.04,
+   "voices": 3,
+   "weight": 1.7
+  },
+  {
+   "key": "mati_inti",
+   "near": [
+    "mati_inti_1",
+    "mati_inti_2"
+   ],
+   "far": [
+    "mati_inti_jauh_1",
+    "mati_inti_jauh_2"
+   ],
+   "bus": "Blast",
+   "volume": 1.0,
+   "full": 90,
+   "range": 900,
+   "gap": 0.5,
+   "pitch": 0.02,
+   "voices": 2,
+   "weight": 2.0
+  },
+  {
+   "key": "bangun_mulai",
+   "near": [
+    "bangun_mulai_1",
+    "bangun_mulai_2",
+    "bangun_mulai_3"
+   ],
+   "far": [],
+   "bus": "Works",
+   "volume": 0.45,
+   "full": 26,
+   "range": 180,
+   "gap": 0.2,
+   "pitch": 0.05,
+   "voices": 3,
+   "weight": 0.5
+  },
+  {
+   "key": "bangun_selesai",
+   "near": [
+    "bangun_selesai_1",
+    "bangun_selesai_2",
+    "bangun_selesai_3"
+   ],
+   "far": [],
+   "bus": "Works",
+   "volume": 0.55,
+   "full": 30,
+   "range": 220,
+   "gap": 0.2,
+   "pitch": 0.04,
+   "voices": 3,
+   "weight": 0.7
+  },
+  {
+   "key": "unit_keluar",
+   "near": [
+    "unit_keluar_1",
+    "unit_keluar_2",
+    "unit_keluar_3"
+   ],
+   "far": [],
+   "bus": "Works",
+   "volume": 0.42,
+   "full": 26,
+   "range": 180,
+   "gap": 0.15,
+   "pitch": 0.05,
+   "voices": 3,
+   "weight": 0.5
+  },
+  {
+   "key": "gagak",
+   "near": [
+    "gagak_1",
+    "gagak_2",
+    "gagak_3",
+    "gagak_4",
+    "gagak_5"
+   ],
+   "far": [],
+   "bus": "Ambience",
+   "volume": 0.3,
+   "full": 30,
+   "range": 200,
+   "gap": 9,
+   "pitch": 0.06,
+   "voices": 1,
+   "weight": 0.2
+  },
+  {
+   "key": "burung",
+   "near": [
+    "burung_1",
+    "burung_2",
+    "burung_3",
+    "burung_4",
+    "burung_5",
+    "burung_6",
+    "burung_7",
+    "burung_8",
+    "burung_9",
+    "burung_10",
+    "burung_11",
+    "burung_12"
+   ],
+   "far": [],
+   "bus": "Ambience",
+   "volume": 0.34,
+   "full": 30,
+   "range": 200,
+   "gap": 6,
+   "pitch": 0.05,
+   "voices": 1,
+   "weight": 0.2
+  },
+  {
+   "key": "angin_hembus",
+   "near": [
+    "angin_hembus_1",
+    "angin_hembus_2",
+    "angin_hembus_3",
+    "angin_hembus_4"
+   ],
+   "far": [],
+   "bus": "Ambience",
+   "volume": 0.3,
+   "full": 30,
+   "range": 200,
+   "gap": 8,
+   "pitch": 0.1,
+   "voices": 1,
+   "weight": 0.2
+  },
+  {
+   "key": "dentum_jauh",
+   "near": [
+    "dentum_jauh_1",
+    "dentum_jauh_2",
+    "dentum_jauh_3",
+    "dentum_jauh_4",
+    "dentum_jauh_5",
+    "dentum_jauh_6",
+    "dentum_jauh_7"
+   ],
+   "far": [],
+   "bus": "Ambience",
+   "volume": 0.42,
+   "full": 30,
+   "range": 200,
+   "gap": 7,
+   "pitch": 0.08,
+   "voices": 2,
+   "weight": 0.3
+  },
+  {
+   "key": "tembak_jauh",
+   "near": [
+    "tembak_jauh_1",
+    "tembak_jauh_2",
+    "tembak_jauh_3",
+    "tembak_jauh_4"
+   ],
+   "far": [],
+   "bus": "Ambience",
+   "volume": 0.3,
+   "full": 30,
+   "range": 200,
+   "gap": 16,
+   "pitch": 0.05,
+   "voices": 1,
+   "weight": 0.2
+  },
+  {
+   "key": "ui_klik",
+   "near": [
+    "ui_klik_1",
+    "ui_klik_2"
+   ],
+   "far": [],
+   "bus": "Ui",
+   "volume": 0.5,
+   "full": 30,
+   "range": 200,
+   "gap": 0.03,
+   "pitch": 0.03,
+   "voices": 2,
+   "weight": 1
+  },
+  {
+   "key": "ui_jalan",
+   "near": [
+    "ui_jalan_1",
+    "ui_jalan_2",
+    "ui_jalan_3"
+   ],
+   "far": [],
+   "bus": "Ui",
+   "volume": 0.5,
+   "full": 30,
+   "range": 200,
+   "gap": 0.06,
+   "pitch": 0.04,
+   "voices": 2,
+   "weight": 1
+  },
+  {
+   "key": "ui_serang",
+   "near": [
+    "ui_serang_1",
+    "ui_serang_2",
+    "ui_serang_3"
+   ],
+   "far": [],
+   "bus": "Ui",
+   "volume": 0.55,
+   "full": 30,
+   "range": 200,
+   "gap": 0.06,
+   "pitch": 0.04,
+   "voices": 2,
+   "weight": 1
+  },
+  {
+   "key": "ui_gagal",
+   "near": [
+    "ui_gagal"
+   ],
+   "far": [],
+   "bus": "Ui",
+   "volume": 0.5,
+   "full": 30,
+   "range": 200,
+   "gap": 0.15,
+   "pitch": 0,
+   "voices": 1,
+   "weight": 1
+  },
+  {
+   "key": "ui_tempatkan",
+   "near": [
+    "ui_tempatkan_1",
+    "ui_tempatkan_2"
+   ],
+   "far": [],
+   "bus": "Ui",
+   "volume": 0.6,
+   "full": 30,
+   "range": 200,
+   "gap": 0.1,
+   "pitch": 0.03,
+   "voices": 2,
+   "weight": 1
+  },
+  {
+   "key": "ui_diserang",
+   "near": [
+    "ui_diserang"
+   ],
+   "far": [],
+   "bus": "Ui",
+   "volume": 0.55,
+   "full": 30,
+   "range": 200,
+   "gap": 2,
+   "pitch": 0,
+   "voices": 1,
+   "weight": 1
+  },
+  {
+   "key": "ui_menang",
+   "near": [
+    "ui_menang"
+   ],
+   "far": [],
+   "bus": "Ui",
+   "volume": 0.9,
+   "full": 30,
+   "range": 200,
+   "gap": 5,
+   "pitch": 0,
+   "voices": 1,
+   "weight": 1
+  },
+  {
+   "key": "ui_kalah",
+   "near": [
+    "ui_kalah"
+   ],
+   "far": [],
+   "bus": "Ui",
+   "volume": 0.9,
+   "full": 30,
+   "range": 200,
+   "gap": 5,
+   "pitch": 0,
+   "voices": 1,
+   "weight": 1
+  },
+  {
+   "key": "pilih_regu",
+   "near": [
+    "pilih_regu_1",
+    "pilih_regu_2",
+    "pilih_regu_3",
+    "pilih_regu_4"
+   ],
+   "far": [],
+   "bus": "Ui",
+   "volume": 0.5,
+   "full": 30,
+   "range": 200,
+   "gap": 0.09,
+   "pitch": 0.05,
+   "voices": 2,
+   "weight": 1
+  },
+  {
+   "key": "pilih_kendaraan",
+   "near": [
+    "pilih_kendaraan_1",
+    "pilih_kendaraan_2",
+    "pilih_kendaraan_3"
+   ],
+   "far": [],
+   "bus": "Ui",
+   "volume": 0.5,
+   "full": 30,
+   "range": 200,
+   "gap": 0.09,
+   "pitch": 0.05,
+   "voices": 2,
+   "weight": 1
+  },
+  {
+   "key": "pilih_robot",
+   "near": [
+    "pilih_robot_1",
+    "pilih_robot_2",
+    "pilih_robot_3"
+   ],
+   "far": [],
+   "bus": "Ui",
+   "volume": 0.5,
+   "full": 30,
+   "range": 200,
+   "gap": 0.09,
+   "pitch": 0.05,
+   "voices": 2,
+   "weight": 1
+  },
+  {
+   "key": "pilih_bangunan",
+   "near": [
+    "pilih_bangunan_1",
+    "pilih_bangunan_2"
+   ],
+   "far": [],
+   "bus": "Ui",
+   "volume": 0.5,
+   "full": 30,
+   "range": 200,
+   "gap": 0.09,
+   "pitch": 0.05,
+   "voices": 2,
+   "weight": 1
+  },
+  {
+   "key": "kena_peluru_tanah",
+   "near": [
+    "kena_peluru_tanah_1",
+    "kena_peluru_tanah_2",
+    "kena_peluru_tanah_3",
+    "kena_peluru_tanah_4",
+    "kena_peluru_tanah_5",
+    "kena_peluru_tanah_6",
+    "kena_peluru_tanah_7"
+   ],
+   "far": [],
+   "bus": "Weapon",
+   "volume": 0.32,
+   "full": 20,
+   "range": 130,
+   "gap": 0.045,
+   "pitch": 0.1,
+   "voices": 6,
+   "weight": 0.25
+  },
+  {
+   "key": "kena_peluru_baja",
+   "near": [
+    "kena_peluru_baja_1",
+    "kena_peluru_baja_2",
+    "kena_peluru_baja_3",
+    "kena_peluru_baja_4",
+    "kena_peluru_baja_5",
+    "kena_peluru_baja_6",
+    "kena_peluru_baja_7"
+   ],
+   "far": [],
+   "bus": "Weapon",
+   "volume": 0.32,
+   "full": 20,
+   "range": 130,
+   "gap": 0.045,
+   "pitch": 0.1,
+   "voices": 6,
+   "weight": 0.25
+  },
+  {
+   "key": "kena_peluru_bangunan",
+   "near": [
+    "kena_peluru_bangunan_1",
+    "kena_peluru_bangunan_2",
+    "kena_peluru_bangunan_3",
+    "kena_peluru_bangunan_4",
+    "kena_peluru_bangunan_5",
+    "kena_peluru_bangunan_6"
+   ],
+   "far": [],
+   "bus": "Weapon",
+   "volume": 0.32,
+   "full": 20,
+   "range": 130,
+   "gap": 0.045,
+   "pitch": 0.1,
+   "voices": 6,
+   "weight": 0.25
+  },
+  {
+   "key": "kena_ringan_tanah",
+   "near": [
+    "kena_ringan_tanah_1",
+    "kena_ringan_tanah_2",
+    "kena_ringan_tanah_3",
+    "kena_ringan_tanah_4"
+   ],
+   "far": [
+    "kena_ringan_jauh_1",
+    "kena_ringan_jauh_2",
+    "kena_ringan_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.55,
+   "full": 34,
+   "range": 260,
+   "gap": 0.05,
+   "pitch": 0.07,
+   "voices": 5,
+   "weight": 0.8
+  },
+  {
+   "key": "kena_ringan_baja",
+   "near": [
+    "kena_ringan_baja_1",
+    "kena_ringan_baja_2",
+    "kena_ringan_baja_3"
+   ],
+   "far": [
+    "kena_ringan_jauh_1",
+    "kena_ringan_jauh_2",
+    "kena_ringan_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.55,
+   "full": 34,
+   "range": 260,
+   "gap": 0.05,
+   "pitch": 0.07,
+   "voices": 5,
+   "weight": 0.8
+  },
+  {
+   "key": "kena_ringan_bangunan",
+   "near": [
+    "kena_ringan_bangunan_1",
+    "kena_ringan_bangunan_2",
+    "kena_ringan_bangunan_3"
+   ],
+   "far": [
+    "kena_ringan_jauh_1",
+    "kena_ringan_jauh_2",
+    "kena_ringan_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.55,
+   "full": 34,
+   "range": 260,
+   "gap": 0.05,
+   "pitch": 0.07,
+   "voices": 5,
+   "weight": 0.8
+  },
+  {
+   "key": "kena_sedang_tanah",
+   "near": [
+    "kena_sedang_tanah_1",
+    "kena_sedang_tanah_2",
+    "kena_sedang_tanah_3",
+    "kena_sedang_tanah_4"
+   ],
+   "far": [
+    "kena_sedang_jauh_1",
+    "kena_sedang_jauh_2",
+    "kena_sedang_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.68,
+   "full": 40,
+   "range": 320,
+   "gap": 0.06,
+   "pitch": 0.06,
+   "voices": 5,
+   "weight": 0.95
+  },
+  {
+   "key": "kena_sedang_baja",
+   "near": [
+    "kena_sedang_baja_1",
+    "kena_sedang_baja_2",
+    "kena_sedang_baja_3"
+   ],
+   "far": [
+    "kena_sedang_jauh_1",
+    "kena_sedang_jauh_2",
+    "kena_sedang_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.68,
+   "full": 40,
+   "range": 320,
+   "gap": 0.06,
+   "pitch": 0.06,
+   "voices": 5,
+   "weight": 0.95
+  },
+  {
+   "key": "kena_sedang_bangunan",
+   "near": [
+    "kena_sedang_bangunan_1",
+    "kena_sedang_bangunan_2",
+    "kena_sedang_bangunan_3"
+   ],
+   "far": [
+    "kena_sedang_jauh_1",
+    "kena_sedang_jauh_2",
+    "kena_sedang_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.68,
+   "full": 40,
+   "range": 320,
+   "gap": 0.06,
+   "pitch": 0.06,
+   "voices": 5,
+   "weight": 0.95
+  },
+  {
+   "key": "kena_berat_tanah",
+   "near": [
+    "kena_berat_tanah_1",
+    "kena_berat_tanah_2",
+    "kena_berat_tanah_3",
+    "kena_berat_tanah_4"
+   ],
+   "far": [
+    "kena_berat_jauh_1",
+    "kena_berat_jauh_2",
+    "kena_berat_jauh_3",
+    "kena_berat_jauh_4"
+   ],
+   "bus": "Blast",
+   "volume": 0.8,
+   "full": 46,
+   "range": 380,
+   "gap": 0.07,
+   "pitch": 0.06,
+   "voices": 5,
+   "weight": 1.1
+  },
+  {
+   "key": "kena_berat_baja",
+   "near": [
+    "kena_berat_baja_1",
+    "kena_berat_baja_2",
+    "kena_berat_baja_3"
+   ],
+   "far": [
+    "kena_berat_jauh_1",
+    "kena_berat_jauh_2",
+    "kena_berat_jauh_3",
+    "kena_berat_jauh_4"
+   ],
+   "bus": "Blast",
+   "volume": 0.8,
+   "full": 46,
+   "range": 380,
+   "gap": 0.07,
+   "pitch": 0.06,
+   "voices": 5,
+   "weight": 1.1
+  },
+  {
+   "key": "kena_berat_bangunan",
+   "near": [
+    "kena_berat_bangunan_1",
+    "kena_berat_bangunan_2",
+    "kena_berat_bangunan_3"
+   ],
+   "far": [
+    "kena_berat_jauh_1",
+    "kena_berat_jauh_2",
+    "kena_berat_jauh_3",
+    "kena_berat_jauh_4"
+   ],
+   "bus": "Blast",
+   "volume": 0.8,
+   "full": 46,
+   "range": 380,
+   "gap": 0.07,
+   "pitch": 0.06,
+   "voices": 5,
+   "weight": 1.1
+  },
+  {
+   "key": "kena_super_tanah",
+   "near": [
+    "kena_super_tanah_1",
+    "kena_super_tanah_2",
+    "kena_super_tanah_3",
+    "kena_super_tanah_4"
+   ],
+   "far": [
+    "kena_super_jauh_1",
+    "kena_super_jauh_2",
+    "kena_super_jauh_3",
+    "kena_super_jauh_4"
+   ],
+   "bus": "Blast",
+   "volume": 0.95,
+   "full": 54,
+   "range": 470,
+   "gap": 0.1,
+   "pitch": 0.05,
+   "voices": 4,
+   "weight": 1.35
+  },
+  {
+   "key": "kena_super_baja",
+   "near": [
+    "kena_super_baja_1",
+    "kena_super_baja_2",
+    "kena_super_baja_3"
+   ],
+   "far": [
+    "kena_super_jauh_1",
+    "kena_super_jauh_2",
+    "kena_super_jauh_3",
+    "kena_super_jauh_4"
+   ],
+   "bus": "Blast",
+   "volume": 0.95,
+   "full": 54,
+   "range": 470,
+   "gap": 0.1,
+   "pitch": 0.05,
+   "voices": 4,
+   "weight": 1.35
+  },
+  {
+   "key": "kena_super_bangunan",
+   "near": [
+    "kena_super_bangunan_1",
+    "kena_super_bangunan_2",
+    "kena_super_bangunan_3"
+   ],
+   "far": [
+    "kena_super_jauh_1",
+    "kena_super_jauh_2",
+    "kena_super_jauh_3",
+    "kena_super_jauh_4"
+   ],
+   "bus": "Blast",
+   "volume": 0.95,
+   "full": 54,
+   "range": 470,
+   "gap": 0.1,
+   "pitch": 0.05,
+   "voices": 4,
+   "weight": 1.35
+  },
+  {
+   "key": "kena_artileri_tanah",
+   "near": [
+    "kena_artileri_tanah_1",
+    "kena_artileri_tanah_2",
+    "kena_artileri_tanah_3",
+    "kena_artileri_tanah_4",
+    "kena_artileri_tanah_5"
+   ],
+   "far": [
+    "kena_artileri_jauh_1",
+    "kena_artileri_jauh_2",
+    "kena_artileri_jauh_3",
+    "kena_artileri_jauh_4"
+   ],
+   "bus": "Blast",
+   "volume": 0.9,
+   "full": 50,
+   "range": 440,
+   "gap": 0.07,
+   "pitch": 0.06,
+   "voices": 6,
+   "weight": 1.25
+  },
+  {
+   "key": "kena_artileri_baja",
+   "near": [
+    "kena_artileri_baja_1",
+    "kena_artileri_baja_2",
+    "kena_artileri_baja_3"
+   ],
+   "far": [
+    "kena_artileri_jauh_1",
+    "kena_artileri_jauh_2",
+    "kena_artileri_jauh_3",
+    "kena_artileri_jauh_4"
+   ],
+   "bus": "Blast",
+   "volume": 0.9,
+   "full": 50,
+   "range": 440,
+   "gap": 0.07,
+   "pitch": 0.06,
+   "voices": 6,
+   "weight": 1.25
+  },
+  {
+   "key": "kena_artileri_bangunan",
+   "near": [
+    "kena_artileri_bangunan_1",
+    "kena_artileri_bangunan_2",
+    "kena_artileri_bangunan_3"
+   ],
+   "far": [
+    "kena_artileri_jauh_1",
+    "kena_artileri_jauh_2",
+    "kena_artileri_jauh_3",
+    "kena_artileri_jauh_4"
+   ],
+   "bus": "Blast",
+   "volume": 0.9,
+   "full": 50,
+   "range": 440,
+   "gap": 0.07,
+   "pitch": 0.06,
+   "voices": 6,
+   "weight": 1.25
+  },
+  {
+   "key": "kena_granat_tanah",
+   "near": [
+    "kena_granat_tanah_1",
+    "kena_granat_tanah_2",
+    "kena_granat_tanah_3",
+    "kena_granat_tanah_4"
+   ],
+   "far": [
+    "kena_granat_jauh_1",
+    "kena_granat_jauh_2",
+    "kena_granat_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.58,
+   "full": 36,
+   "range": 270,
+   "gap": 0.05,
+   "pitch": 0.07,
+   "voices": 5,
+   "weight": 0.8
+  },
+  {
+   "key": "kena_granat_baja",
+   "near": [
+    "kena_granat_baja_1",
+    "kena_granat_baja_2",
+    "kena_granat_baja_3"
+   ],
+   "far": [
+    "kena_granat_jauh_1",
+    "kena_granat_jauh_2",
+    "kena_granat_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.58,
+   "full": 36,
+   "range": 270,
+   "gap": 0.05,
+   "pitch": 0.07,
+   "voices": 5,
+   "weight": 0.8
+  },
+  {
+   "key": "kena_granat_bangunan",
+   "near": [
+    "kena_granat_bangunan_1",
+    "kena_granat_bangunan_2",
+    "kena_granat_bangunan_3"
+   ],
+   "far": [
+    "kena_granat_jauh_1",
+    "kena_granat_jauh_2",
+    "kena_granat_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.58,
+   "full": 36,
+   "range": 270,
+   "gap": 0.05,
+   "pitch": 0.07,
+   "voices": 5,
+   "weight": 0.8
+  },
+  {
+   "key": "kena_roket_tanah",
+   "near": [
+    "kena_roket_tanah_1",
+    "kena_roket_tanah_2",
+    "kena_roket_tanah_3",
+    "kena_roket_tanah_4"
+   ],
+   "far": [
+    "kena_roket_jauh_1",
+    "kena_roket_jauh_2",
+    "kena_roket_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.68,
+   "full": 40,
+   "range": 320,
+   "gap": 0.06,
+   "pitch": 0.06,
+   "voices": 5,
+   "weight": 0.95
+  },
+  {
+   "key": "kena_roket_baja",
+   "near": [
+    "kena_roket_baja_1",
+    "kena_roket_baja_2",
+    "kena_roket_baja_3"
+   ],
+   "far": [
+    "kena_roket_jauh_1",
+    "kena_roket_jauh_2",
+    "kena_roket_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.68,
+   "full": 40,
+   "range": 320,
+   "gap": 0.06,
+   "pitch": 0.06,
+   "voices": 5,
+   "weight": 0.95
+  },
+  {
+   "key": "kena_roket_bangunan",
+   "near": [
+    "kena_roket_bangunan_1",
+    "kena_roket_bangunan_2",
+    "kena_roket_bangunan_3"
+   ],
+   "far": [
+    "kena_roket_jauh_1",
+    "kena_roket_jauh_2",
+    "kena_roket_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.68,
+   "full": 40,
+   "range": 320,
+   "gap": 0.06,
+   "pitch": 0.06,
+   "voices": 5,
+   "weight": 0.95
+  },
+  {
+   "key": "kena_roket_kecil_tanah",
+   "near": [
+    "kena_roket_kecil_tanah_1",
+    "kena_roket_kecil_tanah_2",
+    "kena_roket_kecil_tanah_3",
+    "kena_roket_kecil_tanah_4",
+    "kena_roket_kecil_tanah_5"
+   ],
+   "far": [
+    "kena_roket_kecil_jauh_1",
+    "kena_roket_kecil_jauh_2",
+    "kena_roket_kecil_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.52,
+   "full": 34,
+   "range": 260,
+   "gap": 0.05,
+   "pitch": 0.08,
+   "voices": 6,
+   "weight": 0.75
+  },
+  {
+   "key": "kena_roket_kecil_baja",
+   "near": [
+    "kena_roket_kecil_baja_1",
+    "kena_roket_kecil_baja_2",
+    "kena_roket_kecil_baja_3"
+   ],
+   "far": [
+    "kena_roket_kecil_jauh_1",
+    "kena_roket_kecil_jauh_2",
+    "kena_roket_kecil_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.52,
+   "full": 34,
+   "range": 260,
+   "gap": 0.05,
+   "pitch": 0.08,
+   "voices": 6,
+   "weight": 0.75
+  },
+  {
+   "key": "kena_roket_kecil_bangunan",
+   "near": [
+    "kena_roket_kecil_bangunan_1",
+    "kena_roket_kecil_bangunan_2",
+    "kena_roket_kecil_bangunan_3"
+   ],
+   "far": [
+    "kena_roket_kecil_jauh_1",
+    "kena_roket_kecil_jauh_2",
+    "kena_roket_kecil_jauh_3"
+   ],
+   "bus": "Blast",
+   "volume": 0.52,
+   "full": 34,
+   "range": 260,
+   "gap": 0.05,
+   "pitch": 0.08,
+   "voices": 6,
+   "weight": 0.75
+  },
+  {
+   "key": "kena_roket_berat_tanah",
+   "near": [
+    "kena_roket_berat_tanah_1",
+    "kena_roket_berat_tanah_2",
+    "kena_roket_berat_tanah_3",
+    "kena_roket_berat_tanah_4",
+    "kena_roket_berat_tanah_5"
+   ],
+   "far": [
+    "kena_roket_berat_jauh_1",
+    "kena_roket_berat_jauh_2",
+    "kena_roket_berat_jauh_3",
+    "kena_roket_berat_jauh_4"
+   ],
+   "bus": "Blast",
+   "volume": 0.85,
+   "full": 48,
+   "range": 420,
+   "gap": 0.07,
+   "pitch": 0.06,
+   "voices": 6,
+   "weight": 1.2
+  },
+  {
+   "key": "kena_roket_berat_baja",
+   "near": [
+    "kena_roket_berat_baja_1",
+    "kena_roket_berat_baja_2",
+    "kena_roket_berat_baja_3"
+   ],
+   "far": [
+    "kena_roket_berat_jauh_1",
+    "kena_roket_berat_jauh_2",
+    "kena_roket_berat_jauh_3",
+    "kena_roket_berat_jauh_4"
+   ],
+   "bus": "Blast",
+   "volume": 0.85,
+   "full": 48,
+   "range": 420,
+   "gap": 0.07,
+   "pitch": 0.06,
+   "voices": 6,
+   "weight": 1.2
+  },
+  {
+   "key": "kena_roket_berat_bangunan",
+   "near": [
+    "kena_roket_berat_bangunan_1",
+    "kena_roket_berat_bangunan_2",
+    "kena_roket_berat_bangunan_3"
+   ],
+   "far": [
+    "kena_roket_berat_jauh_1",
+    "kena_roket_berat_jauh_2",
+    "kena_roket_berat_jauh_3",
+    "kena_roket_berat_jauh_4"
+   ],
+   "bus": "Blast",
+   "volume": 0.85,
+   "full": 48,
+   "range": 420,
+   "gap": 0.07,
+   "pitch": 0.06,
+   "voices": 6,
+   "weight": 1.2
+  },
+  {
+   "key": "kena_laser_tanah",
+   "near": [
+    "kena_laser_tanah_1",
+    "kena_laser_tanah_2",
+    "kena_laser_tanah_3"
+   ],
+   "far": [],
+   "bus": "Blast",
+   "volume": 0.75,
+   "full": 40,
+   "range": 300,
+   "gap": 0.1,
+   "pitch": 0.05,
+   "voices": 3,
+   "weight": 1.0
+  },
+  {
+   "key": "kena_laser_baja",
+   "near": [
+    "kena_laser_baja_1",
+    "kena_laser_baja_2",
+    "kena_laser_baja_3"
+   ],
+   "far": [],
+   "bus": "Blast",
+   "volume": 0.75,
+   "full": 40,
+   "range": 300,
+   "gap": 0.1,
+   "pitch": 0.05,
+   "voices": 3,
+   "weight": 1.0
+  },
+  {
+   "key": "kena_laser_bangunan",
+   "near": [
+    "kena_laser_bangunan_1",
+    "kena_laser_bangunan_2",
+    "kena_laser_bangunan_3"
+   ],
+   "far": [],
+   "bus": "Blast",
+   "volume": 0.75,
+   "full": 40,
+   "range": 300,
+   "gap": 0.1,
+   "pitch": 0.05,
+   "voices": 3,
+   "weight": 1.0
+  },
+  {
+   "key": "regu_otomatis",
+   "near": [
+    "regu_otomatis"
+   ],
+   "far": [
+    "regu_otomatis_jauh"
+   ],
+   "loop": true,
+   "hold": 0.42,
+   "gap": 0,
+   "pitch": 0.03,
+   "tail": "regu_otomatis_ekor",
+   "starts": [
+    0.0,
+    0.826,
+    1.947,
+    2.621,
+    3.907
+   ],
+   "bus": "Weapon",
+   "volume": 0.42,
+   "full": 24,
+   "range": 170,
+   "voices": 3,
+   "weight": 0.6
+  },
+  {
+   "key": "regu_otomatis_ekor",
+   "near": [
+    "regu_otomatis_ekor"
+   ],
+   "far": [
+    "regu_otomatis_ekor_jauh"
+   ],
+   "gap": 0.05,
+   "pitch": 0.04,
+   "bus": "Weapon",
+   "volume": 0.42,
+   "full": 24,
+   "range": 170,
+   "voices": 3,
+   "weight": 0.6
+  },
+  {
+   "key": "smg_f1",
+   "near": [
+    "smg_f1"
+   ],
+   "far": [
+    "smg_f1_jauh"
+   ],
+   "loop": true,
+   "hold": 0.36,
+   "gap": 0,
+   "pitch": 0.03,
+   "tail": "smg_f1_ekor",
+   "starts": [
+    0.0,
+    0.883,
+    2.031,
+    2.848,
+    3.932
+   ],
+   "bus": "Weapon",
+   "volume": 0.4,
+   "full": 23,
+   "range": 165,
+   "voices": 3,
+   "weight": 0.55
+  },
+  {
+   "key": "smg_f1_ekor",
+   "near": [
+    "smg_f1_ekor"
+   ],
+   "far": [
+    "smg_f1_ekor_jauh"
+   ],
+   "gap": 0.05,
+   "pitch": 0.04,
+   "bus": "Weapon",
+   "volume": 0.4,
+   "full": 23,
+   "range": 165,
+   "voices": 3,
+   "weight": 0.55
+  },
+  {
+   "key": "smg_f2",
+   "near": [
+    "smg_f2"
+   ],
+   "far": [
+    "smg_f2_jauh"
+   ],
+   "loop": true,
+   "hold": 0.36,
+   "gap": 0,
+   "pitch": 0.03,
+   "tail": "smg_f2_ekor",
+   "starts": [
+    0.0,
+    0.857,
+    1.977,
+    2.779,
+    4.077
+   ],
+   "bus": "Weapon",
+   "volume": 0.4,
+   "full": 23,
+   "range": 165,
+   "voices": 3,
+   "weight": 0.55
+  },
+  {
+   "key": "smg_f2_ekor",
+   "near": [
+    "smg_f2_ekor"
+   ],
+   "far": [
+    "smg_f2_ekor_jauh"
+   ],
+   "gap": 0.05,
+   "pitch": 0.04,
+   "bus": "Weapon",
+   "volume": 0.4,
+   "full": 23,
+   "range": 165,
+   "voices": 3,
+   "weight": 0.55
+  },
+  {
+   "key": "mg_f1",
+   "near": [
+    "mg_f1"
+   ],
+   "far": [
+    "mg_f1_jauh"
+   ],
+   "loop": true,
+   "hold": 0.45,
+   "gap": 0,
+   "pitch": 0.03,
+   "tail": "mg_f1_ekor",
+   "starts": [
+    0.0,
+    1.289,
+    2.118,
+    3.746
+   ],
+   "bus": "Weapon",
+   "volume": 0.42,
+   "full": 25,
+   "range": 190,
+   "voices": 4,
+   "weight": 0.6
+  },
+  {
+   "key": "mg_f1_ekor",
+   "near": [
+    "mg_f1_ekor"
+   ],
+   "far": [
+    "mg_f1_ekor_jauh"
+   ],
+   "gap": 0.05,
+   "pitch": 0.04,
+   "bus": "Weapon",
+   "volume": 0.42,
+   "full": 25,
+   "range": 190,
+   "voices": 4,
+   "weight": 0.6
+  },
+  {
+   "key": "mg_f2",
+   "near": [
+    "mg_f2"
+   ],
+   "far": [
+    "mg_f2_jauh"
+   ],
+   "loop": true,
+   "hold": 0.45,
+   "gap": 0,
+   "pitch": 0.03,
+   "tail": "mg_f2_ekor",
+   "starts": [
+    0.0,
+    1.398,
+    2.403,
+    4.207
+   ],
+   "bus": "Weapon",
+   "volume": 0.44,
+   "full": 25,
+   "range": 190,
+   "voices": 4,
+   "weight": 0.6
+  },
+  {
+   "key": "mg_f2_ekor",
+   "near": [
+    "mg_f2_ekor"
+   ],
+   "far": [
+    "mg_f2_ekor_jauh"
+   ],
+   "gap": 0.05,
+   "pitch": 0.04,
+   "bus": "Weapon",
+   "volume": 0.44,
+   "full": 25,
+   "range": 190,
+   "voices": 4,
+   "weight": 0.6
+  },
+  {
+   "key": "mg_berat",
+   "near": [
+    "mg_berat"
+   ],
+   "far": [
+    "mg_berat_jauh"
+   ],
+   "loop": true,
+   "hold": 0.34,
+   "gap": 0,
+   "pitch": 0.03,
+   "tail": "mg_berat_ekor",
+   "starts": [
+    0.0,
+    1.337,
+    3.128,
+    4.247
+   ],
+   "bus": "Weapon",
+   "volume": 0.55,
+   "full": 30,
+   "range": 230,
+   "voices": 3,
+   "weight": 0.7
+  },
+  {
+   "key": "mg_berat_ekor",
+   "near": [
+    "mg_berat_ekor"
+   ],
+   "far": [
+    "mg_berat_ekor_jauh"
+   ],
+   "gap": 0.05,
+   "pitch": 0.04,
+   "bus": "Weapon",
+   "volume": 0.55,
+   "full": 30,
+   "range": 230,
+   "voices": 3,
+   "weight": 0.7
+  },
+  {
+   "key": "mg_robek",
+   "near": [
+    "mg_robek"
+   ],
+   "far": [
+    "mg_robek_jauh"
+   ],
+   "loop": true,
+   "hold": 0.3,
+   "gap": 0,
+   "pitch": 0.03,
+   "tail": "mg_robek_ekor",
+   "starts": [
+    0.0,
+    1.191,
+    2.806,
+    3.757
+   ],
+   "bus": "Weapon",
+   "volume": 0.5,
+   "full": 28,
+   "range": 210,
+   "voices": 2,
+   "weight": 0.7
+  },
+  {
+   "key": "mg_robek_ekor",
+   "near": [
+    "mg_robek_ekor"
+   ],
+   "far": [
+    "mg_robek_ekor_jauh"
+   ],
+   "gap": 0.05,
+   "pitch": 0.04,
+   "bus": "Weapon",
+   "volume": 0.5,
+   "full": 28,
+   "range": 210,
+   "voices": 2,
+   "weight": 0.7
+  },
+  {
+   "key": "gatling",
+   "near": [
+    "gatling"
+   ],
+   "far": [
+    "gatling_jauh"
+   ],
+   "loop": true,
+   "hold": 0.24,
+   "gap": 0,
+   "pitch": 0.03,
+   "tail": "gatling_ekor",
+   "starts": [
+    0,
+    0.7,
+    1.5,
+    2.2
+   ],
+   "bus": "Weapon",
+   "volume": 0.58,
+   "full": 32,
+   "range": 236,
+   "voices": 3,
+   "weight": 0.8
+  },
+  {
+   "key": "gatling_ekor",
+   "near": [
+    "gatling_ekor"
+   ],
+   "far": [
+    "gatling_ekor_jauh"
+   ],
+   "gap": 0.05,
+   "pitch": 0.04,
+   "bus": "Weapon",
+   "volume": 0.58,
+   "full": 32,
+   "range": 236,
+   "voices": 3,
+   "weight": 0.8
+  },
+  {
+   "key": "mesin_kecil_diam",
+   "near": [
+    "mesin_kecil_diam"
+   ],
+   "far": [],
+   "bus": "Motion",
+   "volume": 0.035,
+   "full": 10,
+   "range": 45,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "mesin_kecil_jalan",
+   "near": [
+    "mesin_kecil_jalan"
+   ],
+   "far": [],
+   "bus": "Motion",
+   "volume": 0.08,
+   "full": 16,
+   "range": 85,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "mesin_sedang_diam",
+   "near": [
+    "mesin_sedang_diam"
+   ],
+   "far": [],
+   "bus": "Motion",
+   "volume": 0.04,
+   "full": 11,
+   "range": 50,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "mesin_sedang_jalan",
+   "near": [
+    "mesin_sedang_jalan"
+   ],
+   "far": [],
+   "bus": "Motion",
+   "volume": 0.09,
+   "full": 18,
+   "range": 95,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "mesin_besar_diam",
+   "near": [
+    "mesin_besar_diam"
+   ],
+   "far": [],
+   "bus": "Motion",
+   "volume": 0.045,
+   "full": 12,
+   "range": 55,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "mesin_besar_jalan",
+   "near": [
+    "mesin_besar_jalan"
+   ],
+   "far": [],
+   "bus": "Motion",
+   "volume": 0.1,
+   "full": 20,
+   "range": 110,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "pompa",
+   "near": [
+    "pompa"
+   ],
+   "far": [],
+   "bus": "Works",
+   "volume": 0.16,
+   "full": 13,
+   "range": 70,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "ekstraktor",
+   "near": [
+    "ekstraktor"
+   ],
+   "far": [],
+   "bus": "Works",
+   "volume": 0.16,
+   "full": 13,
+   "range": 70,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "konverter",
+   "near": [
+    "konverter"
+   ],
+   "far": [],
+   "bus": "Works",
+   "volume": 0.1,
+   "full": 12,
+   "range": 60,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "radar",
+   "near": [
+    "radar"
+   ],
+   "far": [],
+   "bus": "Works",
+   "volume": 0.13,
+   "full": 12,
+   "range": 65,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "inti",
+   "near": [
+    "inti"
+   ],
+   "far": [],
+   "bus": "Works",
+   "volume": 0.13,
+   "full": 14,
+   "range": 75,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "pabrik",
+   "near": [
+    "pabrik"
+   ],
+   "far": [],
+   "bus": "Works",
+   "volume": 0.22,
+   "full": 16,
+   "range": 90,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "pabrik_t2",
+   "near": [
+    "pabrik_t2"
+   ],
+   "far": [],
+   "bus": "Works",
+   "volume": 0.24,
+   "full": 18,
+   "range": 100,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "las_bangun",
+   "near": [
+    "las_bangun"
+   ],
+   "far": [],
+   "bus": "Works",
+   "volume": 0.3,
+   "full": 15,
+   "range": 90,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "suasana_hutan",
+   "near": [
+    "suasana_hutan"
+   ],
+   "far": [],
+   "bus": "Ambience",
+   "volume": 0.5,
+   "full": 30,
+   "range": 200,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "suasana_lembah",
+   "near": [
+    "suasana_lembah"
+   ],
+   "far": [],
+   "bus": "Ambience",
+   "volume": 0.5,
+   "full": 30,
+   "range": 200,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "suasana_kering",
+   "near": [
+    "suasana_kering"
+   ],
+   "far": [],
+   "bus": "Ambience",
+   "volume": 0.5,
+   "full": 30,
+   "range": 200,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "suasana_tinggi",
+   "near": [
+    "suasana_tinggi"
+   ],
+   "far": [],
+   "bus": "Ambience",
+   "volume": 0.45,
+   "full": 30,
+   "range": 200,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  },
+  {
+   "key": "gemuruh_perang",
+   "near": [
+    "gemuruh_perang"
+   ],
+   "far": [],
+   "bus": "Ambience",
+   "volume": 0.55,
+   "full": 30,
+   "range": 200,
+   "loop": true,
+   "gap": 0,
+   "pitch": 0,
+   "voices": 8,
+   "weight": 1
+  }
+ ],
+ "weapons": [
+  {
+   "weapon": "rts_robot_infanteri_1",
+   "fire": "senapan",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_infanteri_2",
+   "fire": "regu_otomatis",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_infanteri_f2_1",
+   "fire": "smg_f2",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_elite_raider_f1_1",
+   "fire": "smg_f1",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_roket_2",
+   "fire": "karabin",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_roket_f2_2",
+   "fire": "karabin",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_anti_swarm_1",
+   "fire": "mg_robek",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_anti_swarm_f2",
+   "fire": "mg_berat",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_penyerbu_f2_mg",
+   "fire": "mg_berat",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_raider",
+   "fire": "senapan_berat",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_raider_f2",
+   "fire": "senapan_berat",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_mg_t2_f1",
+   "fire": "gatling",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_skirmisher_1",
+   "fire": "senapan_runduk",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_skirmisher_f2",
+   "fire": "senapan_runduk",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_sniper_t2_f1",
+   "fire": "laser_penembak",
+   "fire2": "",
+   "hit": "laser"
+  },
+  {
+   "weapon": "rts_elite_anti_tank_f1_1",
+   "fire": "granat",
+   "fire2": "",
+   "hit": "granat"
+  },
+  {
+   "weapon": "rts_robot_roket_1",
+   "fire": "bazooka",
+   "fire2": "",
+   "hit": "roket"
+  },
+  {
+   "weapon": "rts_robot_roket_f2_1",
+   "fire": "bazooka",
+   "fire2": "",
+   "hit": "roket"
+  },
+  {
+   "weapon": "rts_riot_tank",
+   "fire": "meriam_otomatis",
+   "fire2": "",
+   "hit": "ringan"
+  },
+  {
+   "weapon": "rts_robot_assault_t2_f2_meriam",
+   "fire": "meriam_otomatis_berat",
+   "fire2": "",
+   "hit": "ringan"
+  },
+  {
+   "weapon": "rts_tank_ringan",
+   "fire": "meriam_ringan",
+   "fire2": "meriam_ringan_f2",
+   "hit": "ringan"
+  },
+  {
+   "weapon": "rts_riot_tank_f2",
+   "fire": "meriam_ringan_f2",
+   "fire2": "",
+   "hit": "ringan"
+  },
+  {
+   "weapon": "rts_meriam_menara",
+   "fire": "meriam_ringan",
+   "fire2": "meriam_ringan_f2",
+   "hit": "ringan"
+  },
+  {
+   "weapon": "rts_meriam_medium",
+   "fire": "meriam_sedang",
+   "fire2": "meriam_sedang_f2",
+   "hit": "sedang"
+  },
+  {
+   "weapon": "rts_robot_assault_t2_f1",
+   "fire": "meriam_sedang",
+   "fire2": "",
+   "hit": "sedang"
+  },
+  {
+   "weapon": "rts_tank_mbt_t2_f1_belakang",
+   "fire": "meriam_sedang",
+   "fire2": "",
+   "hit": "sedang"
+  },
+  {
+   "weapon": "rts_medium_tank_f2_cannon",
+   "fire": "meriam_sedang_f2",
+   "fire2": "",
+   "hit": "sedang"
+  },
+  {
+   "weapon": "rts_heavy_tank_f1_cannon",
+   "fire": "meriam_berat",
+   "fire2": "",
+   "hit": "berat"
+  },
+  {
+   "weapon": "rts_meriam_berat_f2",
+   "fire": "meriam_berat_f2",
+   "fire2": "",
+   "hit": "berat"
+  },
+  {
+   "weapon": "rts_robot_penyerbu",
+   "fire": "meriam_berat",
+   "fire2": "",
+   "hit": "berat"
+  },
+  {
+   "weapon": "rts_medium_tank_destroyer",
+   "fire": "meriam_berat",
+   "fire2": "meriam_berat_f2",
+   "hit": "berat"
+  },
+  {
+   "weapon": "rts_tank_mbt_t2_f1_meriam_kembar",
+   "fire": "meriam_super",
+   "fire2": "",
+   "hit": "super"
+  },
+  {
+   "weapon": "rts_tank_mbt_t2_f2_meriam",
+   "fire": "meriam_super_f2",
+   "fire2": "",
+   "hit": "super"
+  },
+  {
+   "weapon": "rts_tank_destroyer_t2_f1_meriam",
+   "fire": "meriam_pemusnah",
+   "fire2": "",
+   "hit": "super"
+  },
+  {
+   "weapon": "rts_artileri_ringan",
+   "fire": "artileri_ringan",
+   "fire2": "",
+   "hit": "artileri"
+  },
+  {
+   "weapon": "rts_robot_artileri",
+   "fire": "artileri_ringan",
+   "fire2": "",
+   "hit": "artileri"
+  },
+  {
+   "weapon": "rts_medium_artileri",
+   "fire": "artileri_sedang",
+   "fire2": "",
+   "hit": "artileri"
+  },
+  {
+   "weapon": "rts_medium_artileri_f2",
+   "fire": "artileri_sedang",
+   "fire2": "",
+   "hit": "artileri"
+  },
+  {
+   "weapon": "rts_robot_artileri_f2",
+   "fire": "roket_kecil",
+   "fire2": "",
+   "hit": "roket_kecil"
+  },
+  {
+   "weapon": "rts_robot_penyerbu_f2_roket",
+   "fire": "roket_kecil",
+   "fire2": "",
+   "hit": "roket_kecil"
+  },
+  {
+   "weapon": "rts_robot_assault_t2_f2_roket",
+   "fire": "roket_kecil",
+   "fire2": "",
+   "hit": "roket_kecil"
+  },
+  {
+   "weapon": "rts_tank_mbt_t2_f2_roket",
+   "fire": "roket_kecil",
+   "fire2": "",
+   "hit": "roket_kecil"
+  },
+  {
+   "weapon": "rts_artileri_roket_t2_f1",
+   "fire": "roket_berat",
+   "fire2": "",
+   "hit": "roket_berat"
+  },
+  {
+   "weapon": "rts_artileri_roket_t2_f2",
+   "fire": "roket_berat_f2",
+   "fire2": "",
+   "hit": "roket_berat"
+  },
+  {
+   "weapon": "rts_meriam_berat",
+   "fire": "meriam_berat",
+   "fire2": "",
+   "hit": "berat"
+  },
+  {
+   "weapon": "rts_robot_anti_swarm",
+   "fire": "mg_robek",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_infanteri",
+   "fire": "senapan",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_roket",
+   "fire": "bazooka",
+   "fire2": "",
+   "hit": "roket"
+  },
+  {
+   "weapon": "rts_robot_roket_f2",
+   "fire": "bazooka",
+   "fire2": "",
+   "hit": "roket"
+  },
+  {
+   "weapon": "rts_robot_skirmisher",
+   "fire": "senapan_runduk",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_heavy_tank_mg",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_heavy_tank_smg",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_medium_tank_mg",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_medium_tank_smg",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_pengintai",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_pengintai_smg",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_riot_tank_smg",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_tank_ringan_mg",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_tank_destroyer_t2_f1_mg",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_tank_mbt_t2_f1_mg",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_artileri_roket_t2_f1_smg",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
+  }
+ ],
+ "units": [
+  {
+   "unit": "pengintai",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_ringan",
+   "select": "pilih_kendaraan",
+   "size": 0.75
+  },
+  {
+   "unit": "pengintai_f2",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_ringan",
+   "select": "pilih_kendaraan",
+   "size": 0.8
+  },
+  {
+   "unit": "tank_ringan",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_ringan",
+   "select": "pilih_kendaraan",
+   "size": 0.85
+  },
+  {
+   "unit": "tank_ringan_f2",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_ringan",
+   "select": "pilih_kendaraan",
+   "size": 0.85
+  },
+  {
+   "unit": "riot_tank",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_ringan",
+   "select": "pilih_kendaraan",
+   "size": 0.9
+  },
+  {
+   "unit": "riot_tank_f2",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_ringan",
+   "select": "pilih_kendaraan",
+   "size": 0.9
+  },
+  {
+   "unit": "artileri_ringan",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_ringan",
+   "select": "pilih_kendaraan",
+   "size": 0.85
+  },
+  {
+   "unit": "artileri_ringan_f2",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_ringan",
+   "select": "pilih_kendaraan",
+   "size": 0.85
+  },
+  {
+   "unit": "medium_tank",
+   "idle": "mesin_sedang_diam",
+   "move": "mesin_sedang_jalan",
+   "work": "",
+   "death": "mati_sedang",
+   "select": "pilih_kendaraan",
+   "size": 1.0
+  },
+  {
+   "unit": "medium_tank_f2",
+   "idle": "mesin_sedang_diam",
+   "move": "mesin_sedang_jalan",
+   "work": "",
+   "death": "mati_sedang",
+   "select": "pilih_kendaraan",
+   "size": 1.0
+  },
+  {
+   "unit": "medium_tank_destroyer",
+   "idle": "mesin_sedang_diam",
+   "move": "mesin_sedang_jalan",
+   "work": "",
+   "death": "mati_sedang",
+   "select": "pilih_kendaraan",
+   "size": 1.0
+  },
+  {
+   "unit": "medium_tank_destroyer_f2",
+   "idle": "mesin_sedang_diam",
+   "move": "mesin_sedang_jalan",
+   "work": "",
+   "death": "mati_sedang",
+   "select": "pilih_kendaraan",
+   "size": 1.0
+  },
+  {
+   "unit": "medium_artileri",
+   "idle": "mesin_sedang_diam",
+   "move": "mesin_sedang_jalan",
+   "work": "",
+   "death": "mati_sedang",
+   "select": "pilih_kendaraan",
+   "size": 0.95
+  },
+  {
+   "unit": "medium_artileri_f2",
+   "idle": "mesin_sedang_diam",
+   "move": "mesin_sedang_jalan",
+   "work": "",
+   "death": "mati_sedang",
+   "select": "pilih_kendaraan",
+   "size": 0.95
+  },
+  {
+   "unit": "heavy_tank",
+   "idle": "mesin_besar_diam",
+   "move": "mesin_besar_jalan",
+   "work": "",
+   "death": "mati_berat",
+   "select": "pilih_kendaraan",
+   "size": 1.1
+  },
+  {
+   "unit": "heavy_tank_f2",
+   "idle": "mesin_besar_diam",
+   "move": "mesin_besar_jalan",
+   "work": "",
+   "death": "mati_berat",
+   "select": "pilih_kendaraan",
+   "size": 1.1
+  },
+  {
+   "unit": "artileri_roket_t2_f1",
+   "idle": "mesin_besar_diam",
+   "move": "mesin_besar_jalan",
+   "work": "",
+   "death": "mati_berat",
+   "select": "pilih_kendaraan",
+   "size": 1.1
+  },
+  {
+   "unit": "artileri_roket_t2_f2",
+   "idle": "mesin_besar_diam",
+   "move": "mesin_besar_jalan",
+   "work": "",
+   "death": "mati_berat",
+   "select": "pilih_kendaraan",
+   "size": 1.1
+  },
+  {
+   "unit": "tank_destroyer_t2_f1",
+   "idle": "mesin_besar_diam",
+   "move": "mesin_besar_jalan",
+   "work": "",
+   "death": "mati_energi",
+   "select": "pilih_kendaraan",
+   "size": 1.2
+  },
+  {
+   "unit": "tank_mbt_t2_f1",
+   "idle": "mesin_besar_diam",
+   "move": "mesin_besar_jalan",
+   "work": "",
+   "death": "mati_energi",
+   "select": "pilih_kendaraan",
+   "size": 1.3
+  },
+  {
+   "unit": "tank_mbt_t2_f2",
+   "idle": "mesin_besar_diam",
+   "move": "mesin_besar_jalan",
+   "work": "",
+   "death": "mati_super",
+   "select": "pilih_kendaraan",
+   "size": 1.3
+  },
+  {
+   "unit": "tank_insinyur_f2",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_ringan",
+   "select": "pilih_kendaraan",
+   "size": 0.8
+  },
+  {
+   "unit": "robot_insinyur",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_robot",
+   "select": "pilih_robot",
+   "size": 0.7
+  },
+  {
+   "unit": "robot_raider",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_robot",
+   "select": "pilih_robot",
+   "size": 0.85
+  },
+  {
+   "unit": "robot_raider_f2",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_robot",
+   "select": "pilih_robot",
+   "size": 0.85
+  },
+  {
+   "unit": "robot_anti_swarm_f2",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_robot",
+   "select": "pilih_robot",
+   "size": 0.9
+  },
+  {
+   "unit": "robot_artileri",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_robot",
+   "select": "pilih_robot",
+   "size": 0.9
+  },
+  {
+   "unit": "robot_artileri_f2",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_robot",
+   "select": "pilih_robot",
+   "size": 0.9
+  },
+  {
+   "unit": "robot_penyerbu",
+   "idle": "mesin_besar_diam",
+   "move": "mesin_besar_jalan",
+   "work": "",
+   "death": "mati_robot_berat",
+   "select": "pilih_robot",
+   "size": 1.0
+  },
+  {
+   "unit": "robot_penyerbu_f2",
+   "idle": "mesin_besar_diam",
+   "move": "mesin_besar_jalan",
+   "work": "",
+   "death": "mati_robot_berat",
+   "select": "pilih_robot",
+   "size": 1.0
+  },
+  {
+   "unit": "robot_mg_t2_f1",
+   "idle": "mesin_besar_diam",
+   "move": "mesin_besar_jalan",
+   "work": "",
+   "death": "mati_robot_berat",
+   "select": "pilih_robot",
+   "size": 1.0
+  },
+  {
+   "unit": "robot_sniper_t2_f1",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
+   "work": "",
+   "death": "mati_robot_berat",
+   "select": "pilih_robot",
+   "size": 1.0
+  },
+  {
+   "unit": "robot_assault_t2_f1",
+   "idle": "mesin_besar_diam",
+   "move": "mesin_besar_jalan",
+   "work": "",
+   "death": "mati_robot_berat",
+   "select": "pilih_robot",
+   "size": 1.2
+  },
+  {
+   "unit": "robot_assault_t2_f2",
+   "idle": "mesin_besar_diam",
+   "move": "mesin_besar_jalan",
+   "work": "",
+   "death": "mati_robot_berat",
+   "select": "pilih_robot",
+   "size": 1.2
+  },
+  {
+   "unit": "robot_infanteri",
+   "idle": "",
+   "move": "",
+   "work": "",
+   "death": "mati_prajurit",
+   "select": "pilih_regu",
+   "size": 1.0
+  },
+  {
+   "unit": "robot_infanteri_f2",
+   "idle": "",
+   "move": "",
+   "work": "",
+   "death": "mati_prajurit",
+   "select": "pilih_regu",
+   "size": 1.0
+  },
+  {
+   "unit": "robot_roket",
+   "idle": "",
+   "move": "",
+   "work": "",
+   "death": "mati_prajurit",
+   "select": "pilih_regu",
+   "size": 1.0
+  },
+  {
+   "unit": "robot_roket_f2",
+   "idle": "",
+   "move": "",
+   "work": "",
+   "death": "mati_prajurit",
+   "select": "pilih_regu",
+   "size": 1.0
+  },
+  {
+   "unit": "robot_anti_swarm",
+   "idle": "",
+   "move": "",
+   "work": "",
+   "death": "mati_prajurit",
+   "select": "pilih_regu",
+   "size": 0.95
+  },
+  {
+   "unit": "elite_raider_f1",
+   "idle": "",
+   "move": "",
+   "work": "",
+   "death": "mati_prajurit",
+   "select": "pilih_regu",
+   "size": 1.0
+  },
+  {
+   "unit": "elite_anti_tank_f1",
+   "idle": "",
+   "move": "",
+   "work": "",
+   "death": "mati_prajurit",
+   "select": "pilih_regu",
+   "size": 1.0
+  },
+  {
+   "unit": "robot_skirmisher",
+   "idle": "",
+   "move": "",
+   "work": "",
+   "death": "mati_prajurit",
+   "select": "pilih_regu",
+   "size": 0.6
+  },
+  {
+   "unit": "robot_skirmisher_f2",
+   "idle": "",
+   "move": "",
+   "work": "",
+   "death": "mati_prajurit",
+   "select": "pilih_regu",
+   "size": 0.5
+  },
+  {
+   "unit": "ekstraktor_besi",
+   "idle": "",
+   "move": "",
+   "work": "ekstraktor",
+   "death": "mati_bangunan",
+   "select": "pilih_bangunan",
+   "size": 0.9
+  },
+  {
+   "unit": "pompa_minyak",
+   "idle": "",
+   "move": "",
+   "work": "pompa",
+   "death": "mati_bangunan",
+   "select": "pilih_bangunan",
+   "size": 0.9
+  },
+  {
+   "unit": "konverter_besi",
+   "idle": "",
+   "move": "",
+   "work": "konverter",
+   "death": "mati_bangunan",
+   "select": "pilih_bangunan",
+   "size": 0.9
+  },
+  {
+   "unit": "konverter_besi_f2",
+   "idle": "",
+   "move": "",
+   "work": "konverter",
+   "death": "mati_bangunan",
+   "select": "pilih_bangunan",
+   "size": 0.9
+  },
+  {
+   "unit": "radar",
+   "idle": "",
+   "move": "",
+   "work": "radar",
+   "death": "mati_bangunan",
+   "select": "pilih_bangunan",
+   "size": 0.8
+  },
+  {
+   "unit": "menara_pertahanan",
+   "idle": "",
+   "move": "",
+   "work": "",
+   "death": "mati_bangunan",
+   "select": "pilih_bangunan",
+   "size": 0.9
+  },
+  {
+   "unit": "menara_pertahanan_f2",
+   "idle": "",
+   "move": "",
+   "work": "",
+   "death": "mati_bangunan",
+   "select": "pilih_bangunan",
+   "size": 0.9
+  },
+  {
+   "unit": "inti_komando",
+   "idle": "",
+   "move": "",
+   "work": "inti",
+   "death": "mati_inti",
+   "select": "pilih_bangunan",
+   "size": 1.2
+  },
+  {
+   "unit": "inti_komando_f2",
+   "idle": "",
+   "move": "",
+   "work": "inti",
+   "death": "mati_inti",
+   "select": "pilih_bangunan",
+   "size": 1.2
+  },
+  {
+   "unit": "pabrik_kendaraan",
+   "idle": "",
+   "move": "",
+   "work": "pabrik",
+   "death": "mati_bangunan_besar",
+   "select": "pilih_bangunan",
+   "size": 1.1
+  },
+  {
+   "unit": "pabrik_kendaraan_f2",
+   "idle": "",
+   "move": "",
+   "work": "pabrik",
+   "death": "mati_bangunan_besar",
+   "select": "pilih_bangunan",
+   "size": 1.1
+  },
+  {
+   "unit": "pabrik_robot",
+   "idle": "",
+   "move": "",
+   "work": "pabrik",
+   "death": "mati_bangunan_besar",
+   "select": "pilih_bangunan",
+   "size": 1.1
+  },
+  {
+   "unit": "pabrik_robot_f2",
+   "idle": "",
+   "move": "",
+   "work": "pabrik",
+   "death": "mati_bangunan_besar",
+   "select": "pilih_bangunan",
+   "size": 1.1
+  },
+  {
+   "unit": "pabrik_t2_kendaraan",
+   "idle": "",
+   "move": "",
+   "work": "pabrik_t2",
+   "death": "mati_bangunan_besar",
+   "select": "pilih_bangunan",
+   "size": 1.2
+  },
+  {
+   "unit": "pabrik_t2_kendaraan_f2",
+   "idle": "",
+   "move": "",
+   "work": "pabrik_t2",
+   "death": "mati_bangunan_besar",
+   "select": "pilih_bangunan",
+   "size": 1.2
+  },
+  {
+   "unit": "pabrik_t2_robot",
+   "idle": "",
+   "move": "",
+   "work": "pabrik_t2",
+   "death": "mati_bangunan_besar",
+   "select": "pilih_bangunan",
+   "size": 1.2
+  },
+  {
+   "unit": "pabrik_t2_robot_f2",
+   "idle": "",
+   "move": "",
+   "work": "pabrik_t2",
+   "death": "mati_bangunan_besar",
+   "select": "pilih_bangunan",
+   "size": 1.2
+  }
+ ],
+ "places": [
+  {
+   "map": "",
+   "low": "suasana_hutan",
+   "high": "suasana_tinggi",
+   "dry": "",
+   "dryFrom": 0,
+   "dryTo": 0,
+   "spots": [
+    "gagak",
+    "burung",
+    "angin_hembus",
+    "dentum_jauh",
+    "dentum_jauh",
+    "tembak_jauh"
+   ]
+  },
+  {
+   "map": "puncakedit",
+   "low": "suasana_hutan",
+   "high": "suasana_tinggi",
+   "dry": "",
+   "dryFrom": 0,
+   "dryTo": 0,
+   "spots": [
+    "gagak",
+    "burung",
+    "burung",
+    "burung",
+    "angin_hembus",
+    "dentum_jauh",
+    "dentum_jauh",
+    "tembak_jauh"
+   ]
+  },
+  {
+   "map": "sunderingpass",
+   "low": "suasana_lembah",
+   "high": "suasana_tinggi",
+   "dry": "suasana_kering",
+   "dryFrom": 120,
+   "dryTo": -160,
+   "spots": [
+    "gagak",
+    "burung",
+    "angin_hembus",
+    "angin_hembus",
+    "dentum_jauh",
+    "dentum_jauh",
+    "tembak_jauh"
+   ]
+  }
+ ]
+}

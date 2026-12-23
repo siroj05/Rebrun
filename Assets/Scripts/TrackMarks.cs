@@ -1,5 +1,7 @@
-using System.Linq;
 using System.Collections.Generic;
+using Unity.Burst;
+using Unity.Collections;
+using Unity.Jobs;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -21,13 +23,31 @@ namespace Rts.Ui
 
         private struct Point
         {
-            internal Vector3 Position, Side;
+            internal Vector3 Position, Left, Right;   // centre, and the two finished vertices on the ground
             internal float Born, Distance;
+        }
+
+        // List<Point> with its array open for block copies.
+        private sealed class PointList
+        {
+            internal Point[] Items = new Point[4];
+            internal int Count;
+            internal ref Point this[int index] => ref Items[index];
+            internal void Add(in Point point)
+            {
+                if (Count == Items.Length) System.Array.Resize(ref Items, Count * 2);
+                Items[Count++] = point;
+            }
+            internal void RemoveFirst(int n)
+            {
+                Count -= n;
+                System.Array.Copy(Items, n, Items, 0, Count);
+            }
         }
 
         private sealed class Strip
         {
-            internal readonly List<Point> Points = new();
+            internal readonly PointList Points = new();
             internal float Width;
             internal bool Open = true, Stamp;
         }
@@ -47,10 +67,12 @@ namespace Rts.Ui
         private MeshRenderer view;
         private readonly List<Strip> strips = new(), stamps = new();
         private readonly Dictionary<int, Vehicle> vehicles = new();
-        private readonly List<Vector3> vertices = new();
-        private readonly List<Vector2> uvs = new(), born = new();
-        private readonly List<Color> colors = new();
-        private readonly List<int> triangles = new();
+        private NativeArray<Point> points;
+        private NativeList<Ribbon> ribbons;
+        private NativeArray<Vector3> vertices;
+        private NativeArray<Vector2> uvs, born;
+        private NativeArray<Color> colors;
+        private NativeArray<int> triangles;
         private readonly List<int> stale = new();
         private bool dirty;
         private float rebuiltAt;
@@ -67,6 +89,7 @@ namespace Rts.Ui
             marks.material = new Material(shader) { name = "Track marks" };
             marks.mesh = new Mesh { name = "Track marks", indexFormat = IndexFormat.UInt32 };
             marks.mesh.MarkDynamic();
+            marks.ribbons = new NativeList<Ribbon>(1024, Allocator.Persistent);
             host.AddComponent<MeshFilter>().sharedMesh = marks.mesh;
             marks.view = host.AddComponent<MeshRenderer>();
             marks.view.sharedMaterial = marks.material;
@@ -176,15 +199,25 @@ namespace Rts.Ui
         private void Lay(Strip strip, Vector3 at, Vector3 side)
         {
             var points = strip.Points;
-            float distance = points.Count == 0 ? 0f
-                : points[^1].Distance + Vector3.Distance(points[^1].Position, at);
-            points.Add(new Point { Position = at, Side = side, Born = Time.time, Distance = distance });
-            if (points.Count > MaxPointsPerStrip) points.RemoveAt(0);
+            float distance = 0f;
+            if (points.Count > 0)
+            {
+                ref var last = ref points[points.Count - 1];
+                distance = last.Distance + Vector3.Distance(last.Position, at);
+            }
+            Vector3 left = at + side * (-strip.Width * .5f), right = at + side * (strip.Width * .5f);
+            left.y = terrain.SurfaceHeight(left) + Lift;
+            right.y = terrain.SurfaceHeight(right) + Lift;
+            points.Add(new Point { Position = at, Left = left, Right = right, Born = Time.time, Distance = distance });
+            if (points.Count > MaxPointsPerStrip) points.RemoveFirst(1);
         }
+
+        private static readonly Unity.Profiling.ProfilerMarker Mark = new("RTS.MarkMesh");
 
         private void LateUpdate()
         {
             if (mesh == null) return;
+            using var marker = Mark.Auto();
             Shader.SetGlobalFloat(NowId, Time.time);
             // Vehicles not reported this frame (destroyed or hidden) end their ribbons; the marks stay and fade.
             stale.Clear();
@@ -198,7 +231,7 @@ namespace Rts.Ui
                 var points = strips[i].Points;
                 int expired = 0;
                 while (expired < points.Count && points[expired].Born < oldest) expired++;
-                if (expired > 0) { points.RemoveRange(0, expired); dirty = true; }
+                if (expired > 0) { points.RemoveFirst(expired); dirty = true; }
                 if (points.Count == 0 && !strips[i].Open) strips.RemoveAt(i);
             }
             int old = 0;
@@ -211,44 +244,98 @@ namespace Rts.Ui
         {
             dirty = false;
             rebuiltAt = Time.time;
-            vertices.Clear(); uvs.Clear(); born.Clear(); colors.Clear(); triangles.Clear();
-            foreach (var strip in strips.Concat(stamps))
+            int count = 0;
+            ribbons.Clear();
+            Gather(strips, ref count);
+            Gather(stamps, ref count);
+            if (count == 0) { mesh.Clear(); view.enabled = false; return; }
+            int indices = (count - ribbons.Length) * 6;
+            Ensure(ref vertices, count * 2);
+            Ensure(ref uvs, count * 2);
+            Ensure(ref born, count * 2);
+            Ensure(ref colors, count * 2);
+            Ensure(ref triangles, indices);
+            new BuildMarks
             {
-                var points = strip.Points;
-                if (points.Count < 2) continue;
-                int start = vertices.Count;
-                float half = strip.Width * .5f;
-                for (int i = 0; i < points.Count; i++)
+                Points = points, Ribbons = ribbons.AsArray(), Tint = Tint,
+                Vertices = vertices, Uvs = uvs, Born = born, Colors = colors, Triangles = triangles
+            }.Run();
+            mesh.Clear();
+            mesh.SetVertices(vertices, 0, count * 2);
+            mesh.SetUVs(0, uvs, 0, count * 2);
+            mesh.SetUVs(1, born, 0, count * 2);
+            mesh.SetColors(colors, 0, count * 2);
+            mesh.SetIndices(triangles, 0, indices, MeshTopology.Triangles, 0, false);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 16384f);
+            view.enabled = count > 0;
+        }
+
+        private void Gather(List<Strip> from, ref int count)
+        {
+            foreach (var strip in from)
+            {
+                int n = strip.Points.Count;
+                if (n < 2) continue;
+                if (points.Length < count + n)
                 {
-                    var p = points[i];
-                    for (int s = 0; s < 2; s++)
+                    var larger = new NativeArray<Point>(Mathf.Max(4096, (count + n) * 2), Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                    if (count > 0) NativeArray<Point>.Copy(points, larger, count);
+                    if (points.IsCreated) points.Dispose();
+                    points = larger;
+                }
+                NativeArray<Point>.Copy(strip.Points.Items, 0, points, count, n);
+                ribbons.Add(new Ribbon { Start = count, Count = n, Stamp = strip.Stamp ? 1 : 0 });
+                count += n;
+            }
+        }
+
+        private static void Ensure<T>(ref NativeArray<T> array, int length) where T : struct
+        {
+            if (array.IsCreated && array.Length >= length) return;
+            if (array.IsCreated) array.Dispose();
+            array = new NativeArray<T>(Mathf.Max(8192, length * 2), Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+        }
+
+        private struct Ribbon { internal int Start, Count, Stamp; }
+
+        [BurstCompile]
+        private struct BuildMarks : IJob
+        {
+            [ReadOnly] public NativeArray<Point> Points;
+            [ReadOnly] public NativeArray<Ribbon> Ribbons;
+            public Color Tint;
+            [WriteOnly] public NativeArray<Vector3> Vertices;
+            [WriteOnly] public NativeArray<Vector2> Uvs, Born;
+            [WriteOnly] public NativeArray<Color> Colors;
+            [WriteOnly] public NativeArray<int> Triangles;
+
+            public void Execute()
+            {
+                int t = 0;
+                for (int r = 0; r < Ribbons.Length; r++)
+                {
+                    var ribbon = Ribbons[r];
+                    int start = ribbon.Start * 2;
+                    for (int i = 0; i < ribbon.Count; i++)
                     {
-                        Vector3 v = p.Position + p.Side * (s == 0 ? -half : half);
-                        v.y = terrain.SurfaceHeight(v) + Lift;
-                        vertices.Add(v);
-                        uvs.Add(new Vector2(p.Distance, s));
-                        born.Add(new Vector2(p.Born, 0f));
+                        var p = Points[ribbon.Start + i];
                         // Ribbon ends taper in so a mark does not start or stop with a hard edge.
-                        float ends = strip.Stamp ? (i == 1 ? 1f : .55f)
-                            : Mathf.Min(1f, Mathf.Min(i, points.Count - 1 - i) / 3f + .25f);
+                        float ends = ribbon.Stamp == 1 ? (i == 1 ? 1f : .55f)
+                            : Mathf.Min(1f, Mathf.Min(i, ribbon.Count - 1 - i) / 3f + .25f);
                         var color = Tint;
                         color.a *= ends;
-                        colors.Add(color);
+                        int v = start + i * 2;
+                        Vertices[v] = p.Left; Vertices[v + 1] = p.Right;
+                        Uvs[v] = new Vector2(p.Distance, 0f); Uvs[v + 1] = new Vector2(p.Distance, 1f);
+                        Born[v] = Born[v + 1] = new Vector2(p.Born, 0f);
+                        Colors[v] = Colors[v + 1] = color;
+                        if (i == 0) continue;
+                        int k = v - 2;
+                        Triangles[t++] = k; Triangles[t++] = k + 1; Triangles[t++] = k + 3;
+                        Triangles[t++] = k; Triangles[t++] = k + 3; Triangles[t++] = k + 2;
                     }
-                    if (i == 0) continue;
-                    int k = start + (i - 1) * 2;
-                    triangles.Add(k); triangles.Add(k + 1); triangles.Add(k + 3);
-                    triangles.Add(k); triangles.Add(k + 3); triangles.Add(k + 2);
                 }
             }
-            mesh.Clear();
-            mesh.SetVertices(vertices);
-            mesh.SetUVs(0, uvs);
-            mesh.SetUVs(1, born);
-            mesh.SetColors(colors);
-            mesh.SetTriangles(triangles, 0);
-            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 16384f);
-            view.enabled = vertices.Count > 0;
         }
 
         internal int PointCount
@@ -264,6 +351,13 @@ namespace Rts.Ui
 
         private void OnDestroy()
         {
+            if (points.IsCreated) points.Dispose();
+            if (ribbons.IsCreated) ribbons.Dispose();
+            if (vertices.IsCreated) vertices.Dispose();
+            if (uvs.IsCreated) uvs.Dispose();
+            if (born.IsCreated) born.Dispose();
+            if (colors.IsCreated) colors.Dispose();
+            if (triangles.IsCreated) triangles.Dispose();
             if (mesh != null) Destroy(mesh);
             if (material != null) Destroy(material);
         }

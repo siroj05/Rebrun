@@ -6,6 +6,7 @@ Shader "RTS/V3 Unit"
         _Mask("Emission and reflectivity", 2D) = "black" {}
         _Team("Team", Color) = (.23,.6,1,1)
         _Char("Charred (death debris)", Range(0, 1)) = 0
+        _Pbr("Mask G = roughness, B = metallic", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -29,6 +30,7 @@ Shader "RTS/V3 Unit"
             CBUFFER_START(UnityPerMaterial)
                 half4 _Team;
                 half _Char;
+                half _Pbr;
             CBUFFER_END
             struct Attributes { float4 pos:POSITION; float3 normal:NORMAL; float2 uv:TEXCOORD0; };
             struct Varyings { float4 pos:SV_POSITION; float3 world:TEXCOORD0; half3 normal:TEXCOORD1; float2 uv:TEXCOORD2; };
@@ -56,6 +58,11 @@ Shader "RTS/V3 Unit"
                 // Recoil stores reflection strength in G. Keep diffuse paint and drive the specular highlight.
                 surface.specular = lerp(.035h, .14h, mask.g);
                 surface.smoothness = lerp(lerp(.32h, .56h, mask.g), .18h, _Char);
+                // Blender's roughness and metallic (Medium Tank F2, "1:1 sama yang di blender").
+                half3 metalTint = lerp(.04h, surface.albedo, mask.b);
+                surface.specular = lerp(surface.specular, metalTint, _Pbr);
+                surface.albedo *= 1 - mask.b * _Pbr;
+                surface.smoothness = lerp(surface.smoothness, lerp(1 - mask.g, .18h, _Char), _Pbr);
                 surface.occlusion = 1;
                 surface.alpha = 1;
                 InputData input = (InputData)0;
@@ -72,7 +79,57 @@ Shader "RTS/V3 Unit"
             }
             ENDHLSL
         }
-        UsePass "Universal Render Pipeline/Lit/ShadowCaster"
-        UsePass "Universal Render Pipeline/Lit/DepthOnly"
+        // Same output as URP Lit's ShadowCaster and DepthOnly. UsePass brought Lit's own material buffer, which made
+        // the shader incompatible with the SRP Batcher: every unit piece was a full draw setup (2026-12-22).
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode"="ShadowCaster" }
+            ZWrite On ZTest LEqual ColorMask 0 Cull Off
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
+            CBUFFER_START(UnityPerMaterial)
+                half4 _Team;
+                half _Char;
+                half _Pbr;
+            CBUFFER_END
+            float3 _LightDirection;
+            float3 _LightPosition;
+            float4 Vert(float4 pos:POSITION, float3 normal:NORMAL):SV_POSITION
+            {
+                float3 world = TransformObjectToWorld(pos.xyz);
+                float3 normalWS = TransformObjectToWorldNormal(normal);
+            #if _CASTING_PUNCTUAL_LIGHT_SHADOW
+                float3 light = normalize(_LightPosition - world);
+            #else
+                float3 light = _LightDirection;
+            #endif
+                return ApplyShadowClamping(TransformWorldToHClip(ApplyShadowBias(world, normalWS, light)));
+            }
+            half4 Frag():SV_Target { return 0; }
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode"="DepthOnly" }
+            ZWrite On ColorMask R Cull Off
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            CBUFFER_START(UnityPerMaterial)
+                half4 _Team;
+                half _Char;
+                half _Pbr;
+            CBUFFER_END
+            float4 Vert(float4 pos:POSITION):SV_POSITION { return TransformObjectToHClip(pos.xyz); }
+            half Frag(float4 pos:SV_POSITION):SV_Target { return pos.z; }
+            ENDHLSL
+        }
     }
 }

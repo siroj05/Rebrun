@@ -114,7 +114,9 @@ function script.AimWeapon(n, heading, pitch)
     local distance, off = bearing()
     if not distance or math.abs(off) > straight then return false end
     StartThread(lowerLater)
-    setPod(raise)
+    -- The rockets leave at the launch angle over the horizon, so the pod takes out the hull's own tilt on a slope.
+    local front = sp.GetUnitVectors(unitID)
+    setPod(math.max(math.rad(5), math.min(math.rad(45), raise - math.asin(front[2]))))
     WaitForTurn(pod, x_axis)
     return true
 end

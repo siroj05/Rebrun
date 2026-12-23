@@ -252,7 +252,7 @@ namespace Rts.Ui
             var mouse = MouseV3();
             float petaW = 156f * Mathf.Min(1f, match.MapWidth / Mathf.Max(1f, match.MapDepth));
             float petaH = 156f * Mathf.Min(1f, match.MapDepth / Mathf.Max(1f, match.MapWidth));
-            resources = new Rect(w - 204, h - 50, 204, 50);
+            resources = new Rect(w - 204, h - 76, 204, 76);
             mapPanel = new Rect(0, h - 188, 176, 188);
             score = new Rect((w - 300) / 2, h - 42, 300, 42);
             mapArea = new Rect(10 + (156 - petaW) / 2, h - 178 + (156 - petaH) / 2, petaW, petaH);
@@ -509,11 +509,23 @@ namespace Rts.Ui
                 "{0}: +{1:0.0} income · -{2:0.0} usage · net {3:+0.0;-0.0}/s · {4} in stock", name, income, usage, net, Number(stock)));
         }
 
+        // Unit cap (user 2026-12-22): a squad of 6 takes 6 seats. Red when the cap is reached.
+        private void Seats(Faction2Match.HudState hud, float x, float y)
+        {
+            const float t = 24;
+            Box(x, y, 116, t, BlokKeluar);
+            Text("Units", x + 10, y + 7, 11, Redup, "", 100);
+            Box(x + 116, y, 88, t, BlokStok);
+            Title($"{Number(hud.Seats)} / {Number(hud.SeatCap)}", x + 124, y + 5, 15, hud.Seats >= hud.SeatCap ? Merah : Tinta, "", 76);
+            Action(x, y, 204, t, _ => { }, $"Units: {Number(hud.Seats)} of {Number(hud.SeatCap)} · every trooper in a squad counts as one");
+        }
+
         private void DrawResources(Faction2Match.HudState hud, Rect r)
         {
-            Stock("Iron", hud.IronStock, hud.IronIn, hud.IronOut, true, r.x, r.y + 26);
-            Stock("Energy", hud.EnergyStock, hud.EnergyIn, hud.EnergyOut, false, r.x, r.y);
-            Box(r.x, r.y + 24, r.width, 2, new Color(.03f, .04f, .05f, .92f));
+            Stock("Iron", hud.IronStock, hud.IronIn, hud.IronOut, true, r.x, r.y + 52);
+            Stock("Energy", hud.EnergyStock, hud.EnergyIn, hud.EnergyOut, false, r.x, r.y + 26);
+            Seats(hud, r.x, r.y);
+            for (int i = 0; i < 2; i++) Box(r.x, r.y + 24 + 26 * i, r.width, 2, new Color(.03f, .04f, .05f, .92f));
             Solid(r);
         }
 
@@ -728,6 +740,7 @@ namespace Rts.Ui
             foreach (var hit in hits)
             {
                 if (!Inside(hit.Area, mouse)) continue;
+                if (hit.Act != null) GameAudio.Ui("ui_klik");
                 hit.Act?.Invoke(button);
                 break;
             }

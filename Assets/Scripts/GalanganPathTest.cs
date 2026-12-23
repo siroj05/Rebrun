@@ -244,6 +244,11 @@ namespace Rts.Ui
             UpdateCamera();
         }
 
+        // The point the player looks at (BattleAudio hears from here).
+        internal Vector3 CameraFocus => cameraTarget;
+
+        internal void TestScale(float scale) { cameraScale = scale; zoomGoal = -1f; UpdateCamera(); }   // editor check
+
         internal void Focus(Vector3 location)
         {
             cameraTarget = location;
@@ -1205,8 +1210,11 @@ namespace Rts.Ui
             return pan.sqrMagnitude > 1f ? pan.normalized : pan;
         }
 
+        internal static bool TestLockCamera;   // editor check: the mouse must not move the measured view
+
         private void ReadCameraInput()
         {
+            if (TestLockCamera) return;
             var keyboard = Keyboard.current;
             var mouse = Mouse.current;
             {
@@ -1452,7 +1460,7 @@ namespace Rts.Ui
             var splat1 = Resources.Load<Texture2D>(path + "Splat1");
             var splat2 = Resources.Load<Texture2D>(path + "Splat2");
             if (splat1 == null || splat2 == null) return false;
-            var material = MapKit.TerrainMaterial(splat1, splat2);
+            var material = MapKit.TerrainMaterial(splat1, splat2, mapKey);
             if (material == null) return false;
             assets.Add(material);
             var chunks = new MapTerrainChunks(transform, terrainData.width, terrainData.depth, terrainData.grid,

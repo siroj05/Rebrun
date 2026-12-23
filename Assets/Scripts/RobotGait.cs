@@ -88,6 +88,8 @@ namespace Rts.Ui
 
         private static string RoleOf(string name)
         {
+            // Sniper Mech F1 camouflage nets (ghillie_paha_*, ghillie_laras): decoration riding a segment, not a bone.
+            if (name.StartsWith("ghillie")) return "upper";
             if (name.Contains("piston")) return name.Contains("housing") ? "piston_h" : "piston_b";
             if (name.Contains("paha")) return name.StartsWith("poros") ? "hip" : "thigh";
             if (name.Contains("lutut")) return "knee";
@@ -236,7 +238,10 @@ namespace Rts.Ui
         // Slopes (user: "mainin elevasinya kalau ada tanjakan"): the hull tilts with part of the slope, each leg is
         // re-solved (two bones, the clip's own knee bend) so its foot reaches the ground under it, and the sole lies
         // on the ground. On flat ground this changes nothing.
-        [Serializable] private sealed class ClipPiece { public string name; public float[] rest, pos, rot; }
+        // attach (optional): a leg piece other than thigh / shin / foot (hip joint, knee guard, piston, ankle, toe; Gatling
+        // Walker F1, 2026-12-20) plays its clip pose too, riding that IK segment ("thigh", "shin", "foot") or the hull
+        // ("pelvis") of its own side. On flat ground the IK equals the clip, so every piece plays the Blender pose 1:1.
+        [Serializable] private sealed class ClipPiece { public string name, attach; public float[] rest, pos, rot; }
         [Serializable] private sealed class ClipData { public float stride, speed; public int samples; public float[] dist; public ClipPiece[] pieces; }
 
         private sealed class ClipTrack
@@ -252,7 +257,20 @@ namespace Rts.Ui
         {
             internal ClipTrack Thigh, Shin, Foot;
             internal float Upper, Lower;
+            internal string Side;
+            // This frame's solved segments (model space), for the attached pieces.
+            internal Vector3 HipAt, KneeAt, AnkleAt;
+            internal Quaternion ThighRot, ShinRot, FootRot;
         }
+
+        private sealed class ClipExtra
+        {
+            internal ClipTrack Track;
+            internal ClipLeg Leg;     // null: rides the hull
+            internal string Attach;
+        }
+
+        private readonly List<ClipExtra> clipExtras = new();
 
         private const float BodyTilt = .6f;
         private ClipData clip;
@@ -274,6 +292,7 @@ namespace Rts.Ui
                 for (int i = 0; i < data.samples; i++) data.dist[i] = data.stride * i / data.samples;
             }
             var made = new List<ClipTrack>();
+            var attachOf = new Dictionary<ClipTrack, string>();
             foreach (var c in data.pieces)
             {
                 var piece = pieces.Find(p => p.Name == c.name);
@@ -291,12 +310,13 @@ namespace Rts.Ui
                     t.Rotation[i] = new Quaternion(c.rot[4 * i], c.rot[4 * i + 1], c.rot[4 * i + 2], c.rot[4 * i + 3]);
                 }
                 made.Add(t);
+                if (!string.IsNullOrEmpty(c.attach)) attachOf[t] = c.attach;
             }
             var legTracks = new List<ClipLeg>();
             foreach (var leg in legs)
             {
                 ClipTrack Of(List<Piece> group, string role) => made.Find(t => group.Contains(t.Piece) && t.Piece.Role == role);
-                var l = new ClipLeg { Thigh = Of(leg.Thigh, "thigh"), Shin = Of(leg.Shin, "shin"), Foot = Of(leg.Foot, "foot") };
+                var l = new ClipLeg { Thigh = Of(leg.Thigh, "thigh"), Shin = Of(leg.Shin, "shin"), Foot = Of(leg.Foot, "foot"), Side = leg.Side };
                 if (l.Thigh == null || l.Shin == null || l.Foot == null) return false;
                 l.Upper = (l.Shin.RestPosition - l.Thigh.RestPosition).magnitude;
                 l.Lower = (l.Foot.RestPosition - l.Shin.RestPosition).magnitude;
@@ -309,6 +329,15 @@ namespace Rts.Ui
             tracks.Remove(pelvisTrack);
             clipLegs.Clear();
             clipLegs.AddRange(legTracks);
+            clipExtras.Clear();
+            foreach (var t in tracks)
+            {
+                if (!attachOf.TryGetValue(t, out var attach) || legTracks.Exists(l => l.Thigh == t || l.Shin == t || l.Foot == t))
+                    continue;
+                var leg = attach == "pelvis" ? null : legTracks.Find(l => l.Side == t.Piece.Side);
+                if (attach != "pelvis" && leg == null) return false;
+                clipExtras.Add(new ClipExtra { Track = t, Leg = leg, Attach = attach });
+            }
             owned.Clear();
             foreach (var t in tracks) owned.Add(t.Piece.Part);
             return true;
@@ -322,7 +351,7 @@ namespace Rts.Ui
             return Quaternion.Inverse(transform.rotation) * new Vector3(-dx, 2f * e, -dz).normalized;
         }
 
-        private void ClipPresent(float deltaTime)
+        private void ClipPresent(float deltaTime, bool draw)
         {
             Vector3 position = transform.position, moved = position - lastPosition;
             moved.y = 0f;
@@ -340,6 +369,17 @@ namespace Rts.Ui
             bool moving = speed > .08f || Mathf.Abs(yawRate) > 10f;
             // The demo starts and stops a walk in about 0.4 s.
             weight = Mathf.MoveTowards(weight, moving ? 1f : 0f, deltaTime / .4f);
+            if (draw) ClipPose(deltaTime);
+            else clipStale = true;
+        }
+
+        private bool clipStale;   // not posed lately: hull tilt and height start at their targets
+
+        private void ClipPose(float deltaTime)
+        {
+            Vector3 position = transform.position;
+            bool snap = clipStale;
+            clipStale = false;
             float w = weight * weight * (3f - 2f * weight);
 
             // Sample index from the distance table (pose by distance, like the demo).
@@ -356,7 +396,7 @@ namespace Rts.Ui
 
             // Hull tilt: part of the ground slope under the body, smoothed.
             Quaternion full = Quaternion.FromToRotation(Vector3.up, LocalNormal(position, 1.2f * metres));
-            tilt = Quaternion.Slerp(tilt, Quaternion.Slerp(Quaternion.identity, full, BodyTilt), 1f - Mathf.Exp(-6f * deltaTime));
+            tilt = Quaternion.Slerp(tilt, Quaternion.Slerp(Quaternion.identity, full, BodyTilt), snap ? 1f : 1f - Mathf.Exp(-6f * deltaTime));
             Vector3 pivot = pelvisTrack != null ? pelvisTrack.RestPosition : new Vector3(0f, hipHeight, 0f);
             Vector3 Body(Vector3 p) => pivot + tilt * (p - pivot) + Vector3.down * sink;
 
@@ -374,7 +414,7 @@ namespace Rts.Ui
                 drop = Mathf.Max(drop, (targets[i] - hip).magnitude - .99f * (l.Upper + l.Lower));
             }
             // Lower the hull when a leg cannot reach (steep slopes), back up when it can.
-            sink = Mathf.Lerp(sink, Mathf.Max(0f, drop), 1f - Mathf.Exp(-12f * deltaTime));
+            sink = Mathf.Lerp(sink, Mathf.Max(0f, drop), snap ? 1f : 1f - Mathf.Exp(-12f * deltaTime));
 
             for (int i = 0; i < clipLegs.Count; i++)
             {
@@ -399,6 +439,32 @@ namespace Rts.Ui
                 l.Thigh.Piece.Part.SetLocalPositionAndRotation(hip, thigh * l.Thigh.Piece.RestRotation);
                 l.Shin.Piece.Part.SetLocalPositionAndRotation(knee, shin * l.Shin.Piece.RestRotation);
                 l.Foot.Piece.Part.SetLocalPositionAndRotation(ankle, sole * Rot(l.Foot) * l.Foot.Piece.RestRotation);
+                (l.HipAt, l.KneeAt, l.AnkleAt, l.ThighRot, l.ShinRot, l.FootRot) = (hip, knee, ankle, thigh, shin, sole * Rot(l.Foot));
+            }
+
+            // Attached leg pieces: their clip pose carried by the segment's change from clip to solved pose.
+            foreach (var e in clipExtras)
+            {
+                Vector3 at3 = Pos(e.Track);
+                Quaternion rot3 = Rot(e.Track);
+                if (e.Leg == null)
+                {
+                    at3 = Body(at3);
+                    rot3 = tilt * rot3;
+                }
+                else
+                {
+                    var (segment, at, solved) = e.Attach switch
+                    {
+                        "foot" => (e.Leg.Foot, e.Leg.AnkleAt, e.Leg.FootRot),
+                        "shin" => (e.Leg.Shin, e.Leg.KneeAt, e.Leg.ShinRot),
+                        _ => (e.Leg.Thigh, e.Leg.HipAt, e.Leg.ThighRot)
+                    };
+                    Quaternion carry = solved * Quaternion.Inverse(Rot(segment));
+                    at3 = at + carry * (at3 - Pos(segment));
+                    rot3 = carry * rot3;
+                }
+                e.Track.Piece.Part.SetLocalPositionAndRotation(at3, rot3 * e.Track.Piece.RestRotation);
             }
 
             // Everything else (pelvis, turret, pods, muzzles) keeps Recoil's pose and rides the pelvis motion and tilt.
@@ -463,13 +529,14 @@ namespace Rts.Ui
         }
 
         /// <summary>Called every frame after Recoil's piece poses are applied.</summary>
-        internal void Present(float deltaTime)
+        /// <param name="draw">False out of view: the walk and its footprints go on, the pieces are not moved.</param>
+        internal void Present(float deltaTime, bool draw = true)
         {
             if (!active || deltaTime <= 0f) return;
             if (!started) Begin();
             if (clip != null)
             {
-                ClipPresent(deltaTime);
+                ClipPresent(deltaTime, draw);
                 return;
             }
             // Body motion from the (interpolated) model transform.
@@ -492,8 +559,16 @@ namespace Rts.Ui
                 accumulator -= Tick;
                 Simulate();
             }
-            Pose();
+            if (draw) Pose();
             if (Landings.Count > 16) Landings.RemoveRange(0, Landings.Count - 16);
+        }
+
+        /// <summary>Back in view between two Presents: pose the pieces for the current state.</summary>
+        internal void Redraw()
+        {
+            if (!active || !started) return;
+            if (clip != null) ClipPose(0f);
+            else Pose();
         }
 
         private void Simulate()

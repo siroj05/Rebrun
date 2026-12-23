@@ -27,7 +27,7 @@ namespace Rts.Ui
         internal int SplatHeight => Depth * SplatPerMeter;
         internal float[] Heights;
         internal Color32[] Splat1, Splat2;
-        internal readonly Vector2?[] Starts = new Vector2?[4];
+        internal readonly Vector2?[] Starts = new Vector2?[8];   // team order: west 0, 2, 4, 6; east 1, 3, 5, 7
         internal readonly List<Vector2> Iron = new();
         internal List<FloraInstance> Flora = new();
         internal int Seed;
@@ -87,7 +87,7 @@ namespace Rts.Ui
             if (map.Heights == null || map.Heights.Length != map.Columns * map.Rows)
                 throw new InvalidDataException($"Map {key}: heights do not match {map.Width} x {map.Depth} m.");
             var starts = Pairs(text, "starts");
-            for (int i = 0; i < Mathf.Min(4, starts.Count); i++) map.Starts[i] = starts[i];
+            for (int i = 0; i < Mathf.Min(map.Starts.Length, starts.Count); i++) map.Starts[i] = starts[i];
             map.Iron.AddRange(Pairs(text, "iron"));
             map.Splat1 = ReadSplat(Path.Combine(map.Folder, "Splat1.png"), map.SplatWidth, map.SplatHeight, true);
             map.Splat2 = ReadSplat(Path.Combine(map.Folder, "Splat2.png"), map.SplatWidth, map.SplatHeight, false);
@@ -183,7 +183,9 @@ namespace Rts.Ui
             return sum == 0 ? 0f : value / (float)sum;
         }
 
-        internal int StartCount => Starts[2].HasValue && Starts[3].HasValue ? 4 : 2;
+        // 1v1, 2v2 or 4v4: starts 3-4 make a 2v2, starts 5-8 together a 4v4.
+        internal int StartCount => !Starts[2].HasValue || !Starts[3].HasValue ? 2
+            : Starts[4].HasValue && Starts[5].HasValue && Starts[6].HasValue && Starts[7].HasValue ? 8 : 4;
 
         // ---------------------------------------------------------------- saving
 
@@ -355,10 +357,10 @@ namespace Rts.Ui
             var catalog = JsonUtility.FromJson<CatalogFile>(File.ReadAllText(path));
             var maps = new List<CatalogMap>(catalog.maps);
             maps.RemoveAll(m => m.key == Key);
-            // The menu lists slots team by team: west starts (teams 0, 2) first, then east (1, 3).
-            int[] order = StartCount == 4 ? new[] { 0, 2, 1, 3 } : new[] { 0, 1 };
+            // The menu lists slots team by team: west starts (even teams) first, then east (odd teams).
             var starts = new List<Vector2>();
-            foreach (int i in order) starts.Add(Card(Starts[i] ?? Vector2.zero));
+            for (int i = 0; i < StartCount; i += 2) starts.Add(Card(Starts[i] ?? Vector2.zero));
+            for (int i = 1; i < StartCount; i += 2) starts.Add(Card(Starts[i] ?? Vector2.zero));
             var iron = new List<Vector2>();
             foreach (var p in Iron) iron.Add(Card(p));
             maps.Add(new CatalogMap

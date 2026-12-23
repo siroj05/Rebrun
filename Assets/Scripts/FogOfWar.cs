@@ -21,6 +21,7 @@ namespace Rts.Ui
         private byte[] pixels;
         private int columns, rows;
         private bool settled = true;
+        private float cellSize = 1f;
 
         internal FogOfWar(float westX, float southZ)
         {
@@ -32,6 +33,7 @@ namespace Rts.Ui
         {
             int c = int.Parse(p[1]), r = int.Parse(p[2]);
             float cell = float.Parse(p[3], System.Globalization.CultureInfo.InvariantCulture) / 8f;
+            cellSize = cell;
             string data = p[4];
             if (data.Length < c * r) return;
             if (texture == null || c != columns || r != rows)
@@ -54,6 +56,15 @@ namespace Rts.Ui
                 target[i] = data[i] == '2' ? InSight : data[i] == '1' ? Radar : Unseen;
             settled = false;
             Shader.SetGlobalFloat(OnId, 1f);
+        }
+
+        // True where our units see the ground right now (also before the first grid arrives).
+        internal bool InSightAt(Vector3 point)
+        {
+            if (target == null) return true;
+            int c = Mathf.Clamp((int)((point.x - westX) / cellSize), 0, columns - 1);
+            int r = Mathf.Clamp((int)((point.z - southZ) / cellSize), 0, rows - 1);
+            return target[r * columns + c] >= InSight;
         }
 
         internal void Update(float deltaTime)

@@ -78,6 +78,7 @@ namespace Rts.Ui
             internal Clip Current, Previous;
             internal float Time, PreviousTime, BlendStart = -1f;
             internal bool Alive = true;
+            internal bool Unposed;                 // out of view: the pieces still hold an older pose
         }
 
         // Wedge for any squad size (metres, x right, z forward): rows of 1, 2, 3, ... troopers, the squad leader alone
@@ -85,7 +86,8 @@ namespace Rts.Ui
         // rows first, the leader last.
         private const float Spacing = 3.6f, RowDepth = 3.0f;   // wider since 2026-12-13 (was 2.6 x 2.1)
 
-        internal static Vector3[] Slots(int count)
+        // wide: formation scale per squad (customParams.regu_lebar; Elite F1 troopers are ~1.5x taller, user 2026-12-20).
+        internal static Vector3[] Slots(int count, float wide = 1f)
         {
             var slots = new Vector3[Mathf.Max(1, count)];
             int index = 0;
@@ -93,7 +95,7 @@ namespace Rts.Ui
             {
                 int inRow = Mathf.Min(row + 1, slots.Length - index);
                 for (int k = 0; k < inRow; k++)
-                    slots[index++] = new Vector3((k - (inRow - 1) * .5f) * Spacing, 0f, -row * RowDepth);
+                    slots[index++] = new Vector3((k - (inRow - 1) * .5f) * Spacing * wide, 0f, -row * RowDepth * wide);
             }
             // Centre the shape on the unit.
             Vector3 mean = Vector3.zero;
@@ -104,9 +106,9 @@ namespace Rts.Ui
         }
 
         /// <summary>Ground area of the formation: centre (x, z) and size, for the click box and the ring.</summary>
-        internal static Rect Footprint(int count)
+        internal static Rect Footprint(int count, float wide = 1f)
         {
-            var slots = Slots(count);
+            var slots = Slots(count, wide);
             float minX = 0f, maxX = 0f, minZ = float.MaxValue, maxZ = float.MinValue;
             foreach (var slot in slots)
             {
@@ -145,7 +147,7 @@ namespace Rts.Ui
         private Action<Vector3, int> onTrooperKilled;
         private Vector3 lastAnchor, squadVelocity;
         private float heading, clock, lastHp = -1f;
-        private string roster;
+        private string roster, facing;
         private int salvo, softened;
         private float lastShot = -10f, nextStatus, statusReal;
         private bool orphaned, started, wasHidden;
@@ -161,6 +163,24 @@ namespace Rts.Ui
         /// <summary>Test hook: every trooper's drawn position, NaN for the fallen.</summary>
         internal Vector3[] TestPositions() =>
             troopers.ConvertAll(t => t.Alive ? t.Position : new Vector3(float.NaN, 0f, float.NaN)).ToArray();
+
+        private float bodySize = 1f;   // Elite troopers are 1.5x taller (customParams.regu_lebar)
+
+        /// <summary>Distance along the ray to the nearest living trooper it touches. Loose squads (2026-12-22) also stand
+        /// outside the squad's click box and through one another.</summary>
+        internal bool Raycast(Ray ray, out float distance)
+        {
+            distance = float.MaxValue;
+            float radius = 1.1f * bodySize;
+            foreach (var t in troopers)
+            {
+                if (!t.Alive || t.Root == null) continue;
+                Vector3 to = t.Root.position + Vector3.up * bodySize - ray.origin;
+                float along = Vector3.Dot(to, ray.direction);
+                if (along > 0f && along < distance && (ray.direction * along - to).sqrMagnitude < radius * radius) distance = along;
+            }
+            return distance < float.MaxValue;
+        }
 
         /// <summary>Test hook: a living trooper stands inside a building's box.</summary>
         internal bool AnyInside()
@@ -178,10 +198,12 @@ namespace Rts.Ui
 
         /// <summary>One model key and prefab per slot (mixed squads: user 2026-12-12). Slot order = formation order.</summary>
         internal bool Configure(string[] slotKeys, GameObject[] slotPrefabs, Transform unitModel, Func<Vector3, float> ground,
-            Func<Vector3, bool> obstacle, MaterialPropertyBlock team, int seed, Action<Vector3, int> killed = null)
+            Func<Vector3, bool> obstacle, Func<Material, Material> team, int seed, Action<Vector3, int> killed = null,
+            float wide = 1f)
         {
             int size = slotKeys.Length;
-            var slots = Slots(size);
+            bodySize = wide;
+            var slots = Slots(size, wide);
             blocked = obstacle;
             onTrooperKilled = killed;
             anchor = unitModel;
@@ -218,7 +240,8 @@ namespace Rts.Ui
                 body.name = $"Trooper {i} ({kit.Key})";
                 body.SetActive(true);
                 if (!Skin(body, slotPrefabs[i], team))
-                    foreach (var renderer in body.GetComponentsInChildren<MeshRenderer>()) renderer.SetPropertyBlock(team);
+                    foreach (var renderer in body.GetComponentsInChildren<MeshRenderer>())
+                        renderer.sharedMaterials = Array.ConvertAll(renderer.sharedMaterials, m => team(m));
                 var trooper = new Trooper
                 {
                     K = kit, Root = body.transform, Slot = slots[i], Parts = new Transform[kit.Set.Pieces.Length],
@@ -334,11 +357,12 @@ namespace Rts.Ui
             merged.bindposes = bindposes.ToArray();
             merged.RecalculateBounds();
             merged.RecalculateTangents();
+            merged.RecalculateUVDistributionMetrics();   // mipmap streaming
             var result = new Merged { Mesh = merged, Bones = bones.ToArray(), Materials = order.ToArray(), Shadows = shadows };
             return MergedCache[prefab] = result;
         }
 
-        private static bool Skin(GameObject body, GameObject prefab, MaterialPropertyBlock team)
+        private static bool Skin(GameObject body, GameObject prefab, Func<Material, Material> team)
         {
             var merged = Merge(prefab);
             if (merged == null) return false;
@@ -355,13 +379,12 @@ namespace Rts.Ui
             skin.sharedMesh = merged.Mesh;
             skin.bones = bones;
             skin.rootBone = root;
-            skin.sharedMaterials = merged.Materials;
+            skin.sharedMaterials = Array.ConvertAll(merged.Materials, m => team(m));
             skin.shadowCastingMode = merged.Shadows;
             skin.quality = SkinQuality.Bone1;
             skin.updateWhenOffscreen = false;
             var b = merged.Mesh.bounds;
             skin.localBounds = new Bounds(b.center, b.size + Vector3.one * 8f);   // exploding armor fragments scatter ~3-4 m
-            skin.SetPropertyBlock(team);
             foreach (var renderer in body.GetComponentsInChildren<MeshRenderer>(true)) renderer.enabled = false;
             return true;
         }
@@ -420,6 +443,8 @@ namespace Rts.Ui
         /// points at its target, so the body drawn here turns the same way (user 2026-12-12).</summary>
         internal void Facing(string steps)
         {
+            if (steps == facing) return;
+            facing = steps;
             var parts = steps.Split(',');
             for (int i = 0; i < parts.Length && i < troopers.Count; i++)
                 if (int.TryParse(parts[i], out int step)) troopers[i].RecoilYaw = step * 3f;
@@ -557,6 +582,7 @@ namespace Rts.Ui
                 }
             }
             if (shooter == null) { Log("shot with no living trooper"); return false; }
+            if (shooter.Unposed) ApplyPose(shooter);   // the round leaves the real barrel, in view or not
             float yaw = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
             // Everyone holds the aim stance; only the shooter turns to its line of fire and kicks, once per round
             // (user 2026-12-12: all troopers shook while one round came out).
@@ -574,7 +600,7 @@ namespace Rts.Ui
             var barrel = shooter.Muzzle;
             if (shooter.Muzzle2 != null && (shooter.Barrel++ & 1) == 1) barrel = shooter.Muzzle2;
             muzzle = barrel != null ? barrel.position : shooter.Root.position + Vector3.up * 1.4f;
-            Log($"shot stream={salvo} trooper={trooperIndex}({(explicitSlot >= 0 ? "exact" : "near")}) yaw={yaw:0} recoilStart=({source.x:0.0},{source.z:0.0}) " +
+            if (SquadLog.Enabled) Log($"shot stream={salvo} trooper={trooperIndex}({(explicitSlot >= 0 ? "exact" : "near")}) yaw={yaw:0} recoilStart=({source.x:0.0},{source.z:0.0}) " +
                 $"trooperOff={Mathf.Sqrt(best):0.00}m muzzle=({muzzle.x:0.0},{muzzle.y:0.0},{muzzle.z:0.0}) clip={shooter.Current?.Name}" +
                 (shooter.Muzzle == null ? " NO-MUZZLE" : "") + (Mathf.Sqrt(best) > 1.5f ? " FAR-FROM-SLOT" : ""));
             return true;
@@ -588,8 +614,37 @@ namespace Rts.Ui
 
         internal static readonly System.Diagnostics.Stopwatch TestTime = new();   // editor check: time in LateUpdate
 
+        /// <summary>Match camera: troopers well outside its view keep their state but do not move their ~20 pieces.</summary>
+        internal static Camera View;
+        internal static bool TestOldCost;   // editor check: the cost before 2026-12-22, for comparison
+        private static readonly Plane[] viewPlanes = new Plane[6];
+        private static int viewFrame = -1;
+        private const float ViewMargin = 45f;   // metres: long shadows and thrown pieces still land inside the view
+
+        internal static void RefreshView()
+        {
+            if (View != null) GeometryUtility.CalculateFrustumPlanes(View, viewPlanes);
+        }
+
+        /// <summary>Against the planes of the last RefreshView.</summary>
+        internal static bool InView(Vector3 at)
+        {
+            if (View == null || TestOldCost) return true;
+            for (int i = 0; i < 6; i++) if (viewPlanes[i].GetDistanceToPoint(at) < -ViewMargin) return false;
+            return true;
+        }
+
+        private static bool Drawn(Vector3 at)
+        {
+            if (viewFrame != Time.frameCount) { viewFrame = Time.frameCount; RefreshView(); }
+            return InView(at);
+        }
+
+        private static readonly Unity.Profiling.ProfilerMarker MarkSquads = new("RTS.Squads"), MarkPose = new("RTS.SquadPose");
+
         private void LateUpdate()
         {
+            using var marker = MarkSquads.Auto();
             TestTime.Start();
             try { Step(); }
             finally { TestTime.Stop(); }
@@ -658,7 +713,9 @@ namespace Rts.Ui
             }
             bool shown = anchor.gameObject.activeInHierarchy && !Hidden;
             if (Hidden != wasHidden) { Log(Hidden ? "hidden (being built)" : "shown (finished)"); wasHidden = Hidden; }
-            foreach (var t in troopers) t.Root.gameObject.SetActive(shown);
+            // A body that has finished sinking stays off (it was switched on and off again every frame).
+            foreach (var t in troopers)
+                t.Root.gameObject.SetActive(shown && (TestOldCost || t.Alive || clock - t.DiedAt <= CorpseTime + SinkTime));
             Vector3 centre = anchor.position;
             Vector3 moved = centre - lastAnchor;
             lastAnchor = centre;
@@ -672,7 +729,7 @@ namespace Rts.Ui
             heading = Mathf.MoveTowardsAngle(heading, target, 240f * dt);
             Vector3 future = centre + squadVelocity * Predict;
             foreach (var t in troopers) Present(t, dt, future, speed, heading);
-            if (statusReal >= nextStatus) { nextStatus = statusReal + 2f; Status(centre, speed); }
+            if (SquadLog.Enabled && statusReal >= nextStatus) { nextStatus = statusReal + 2f; Status(centre, speed); }
         }
 
         // Every 2 s: squad speed/heading and, per trooper, clip, speed and distance from its slot.
@@ -740,7 +797,8 @@ namespace Rts.Ui
                 t.Position += step;
             }
             float moving = t.Velocity.magnitude;
-            if (squadSpeed > .5f)
+            // Gait numbers for the squad log only; the building test is a physics query per trooper per frame.
+            if (SquadLog.Enabled && squadSpeed > .5f)
             {
                 t.MoveSamples++;
                 if (moving < squadSpeed * .5f) t.Stalls++;
@@ -757,12 +815,15 @@ namespace Rts.Ui
             float face = firing ? t.FireYaw : moving > .25f ? Mathf.Atan2(t.Velocity.x, t.Velocity.z) * Mathf.Rad2Deg : t.Yaw;
             if (!firing && moving <= .25f && squadSpeed <= .2f) face = Mathf.MoveTowardsAngle(t.Yaw, squadYaw, 40f * dt);
             if (!float.IsNaN(t.RecoilYaw)) face = t.RecoilYaw;   // Recoil decides where each barrel points
-            t.Yaw = Mathf.MoveTowardsAngle(t.Yaw, face, (float.IsNaN(t.RecoilYaw) ? (firing ? 300f : 220f) : 450f) * dt);
+            // Recoil sends yaws in 3-degree steps: a trooper that is not shooting follows them softly, or a weaving walk ticks.
+            float rate = float.IsNaN(t.RecoilYaw) ? (firing ? 300f : 220f) : firing || ownFire ? 450f
+                : Mathf.Clamp(Mathf.Abs(Mathf.DeltaAngle(t.Yaw, face)) * 12f, 25f, 450f);
+            t.Yaw = Mathf.MoveTowardsAngle(t.Yaw, face, rate * dt);
             if (squadSpeed > .5f && !float.IsNaN(t.LastYaw))
             {
-                float rate = Mathf.Abs(Mathf.DeltaAngle(t.LastYaw, t.Yaw)) / dt;
-                t.TurnSum += rate;
-                t.TurnMax = Mathf.Max(t.TurnMax, rate);
+                float turned = Mathf.Abs(Mathf.DeltaAngle(t.LastYaw, t.Yaw)) / dt;
+                t.TurnSum += turned;
+                t.TurnMax = Mathf.Max(t.TurnMax, turned);
             }
             t.LastYaw = t.Yaw;
 
@@ -865,22 +926,46 @@ namespace Rts.Ui
         private void Play(Trooper t, Clip clip)
         {
             if (t.Current == clip) return;
-            Log($"trooper {troopers.IndexOf(t)} clip {t.Current?.Name ?? "-"} -> {clip?.Name} speed={t.Velocity.magnitude:0.00}");
+            if (SquadLog.Enabled) Log($"trooper {troopers.IndexOf(t)} clip {t.Current?.Name ?? "-"} -> {clip?.Name} speed={t.Velocity.magnitude:0.00}");
             t.Previous = t.Current;
             t.PreviousTime = t.Time;
             t.BlendStart = clock;
             t.Current = clip;
             // Walk, run and walk-and-fire share the foot timing (cycle starts on the same foot): keep the phase.
-            bool gait = IsGait(t, clip) && IsGait(t, t.Previous);
-            t.Time = gait ? Phase(t.Previous, t.PreviousTime) * clip.Length : 0f;
+            // From a standstill everybody starts on another step, or the squad marches in time (user 2026-12-22: "kaku").
+            bool gait = IsGait(t, clip);
+            t.Time = !gait ? 0f : IsGait(t, t.Previous) ? Phase(t.Previous, t.PreviousTime) * clip.Length
+                : (float)random.NextDouble() * clip.Length;
         }
 
         private static bool IsGait(Trooper t, Clip clip) => clip != null && (clip == t.K.Walk || clip == t.K.Run || clip == t.K.WalkFire);
 
         private static float Phase(Clip clip, float time) => clip.Length <= 0f ? 0f : Mathf.Repeat(time, clip.Length) / clip.Length;
 
+        private bool covered;
+        private Renderer[] skins;
+
+        /// <summary>The squad's strategic icon hides it (far zoom): draw no troopers, keep their state running.</summary>
+        internal void Cover(bool cover)
+        {
+            if (covered == cover) return;
+            covered = cover;
+            skins ??= GetComponentsInChildren<Renderer>(true);
+            foreach (var skin in skins) if (skin != null) skin.forceRenderingOff = cover;
+            if (!cover) foreach (var t in troopers) if (t.Unposed && Drawn(t.Position)) ApplyPose(t);
+        }
+
         private void Pose(Trooper t)
         {
+            t.Unposed = covered || !Drawn(t.Position);
+            if (!t.Unposed) { ApplyPose(t); return; }
+            if (t.Previous != null && (t.BlendStart < 0f || clock - t.BlendStart >= BlendTime)) t.Previous = null;
+        }
+
+        private void ApplyPose(Trooper t)
+        {
+            using var marker = MarkPose.Auto();
+            t.Unposed = false;
             float blend = t.Previous == null || t.BlendStart < 0f ? 1f : Mathf.Clamp01((clock - t.BlendStart) / BlendTime);
             for (int p = 0; p < t.Parts.Length; p++)
             {

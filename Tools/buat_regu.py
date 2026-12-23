@@ -71,7 +71,22 @@ def textures(paket, stem, picture):
 TRIM = {"infanteri-anti-swarm-f1": {"fire": (15, 4)}}
 
 
+# Ground speed per clip where the model's own Blender record beats the foot-origin estimate: the Elite F1 troopers
+# (user 2026-12-20) roll heel to toe on separate pieces, so the telapak origin under-reads; their roots carry
+# run_speed_mps 6.875 and a 2.056 m walk cycle over 36 frames (PIVOT.md, audit max_slip_stance 2e-6 m).
+SPEED = {stem: {"walk": 2.056 * 30 / 36, "walk_fire": 2.056 * 30 / 36, "run": 6.875}
+         for stem in ("elite-smg-f1", "elite-gl-f1")}
+
+
 def trim_clips(path, stem):
+    speeds = SPEED.get(stem)
+    if speeds:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for clip in data["clips"]:
+            if clip["name"] in speeds:
+                clip["speed"] = round(speeds[clip["name"]], 4)
+                clip["stride"] = round(clip["speed"] * (clip["frames"] - 1) / clip["fps"], 4)
+        path.write_text(json.dumps(data), encoding="utf-8")
     cuts = TRIM.get(stem)
     if not cuts:
         return

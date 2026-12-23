@@ -11,6 +11,7 @@ namespace Rts.Ui
     internal static class MapKit
     {
         internal const string Folder = "MapKit/";
+        internal const string SunderingPassKey = "sunderingpass";
         internal const int LayerCount = 8;
         internal const int CliffLayer = 6, RoadLayer = 3;
 
@@ -54,11 +55,18 @@ namespace Rts.Ui
             return new Color(target[0], target[1], target[2]);
         }
 
-        internal static Material TerrainMaterial(Texture splat1, Texture splat2)
+        internal static void SetTerrainStyle(Material material, string mapKey)
+        {
+            if (material.HasProperty("_SunderingSand"))
+                material.SetFloat("_SunderingSand", mapKey == SunderingPassKey ? 1f : 0f);
+        }
+
+        internal static Material TerrainMaterial(Texture splat1, Texture splat2, string mapKey)
         {
             var shader = Resources.Load<Shader>(Folder + "MapTerrain");
             if (shader == null || !shader.isSupported || Layers.Length != LayerCount) return null;
             var material = new Material(shader) { name = "Map terrain" };
+            SetTerrainStyle(material, mapKey);
             material.SetTexture("_Splat1", splat1);
             material.SetTexture("_Splat2", splat2);
             foreach (var layer in Layers)
@@ -447,8 +455,11 @@ namespace Rts.Ui
                     cell.Packed[t] = cell.ByType[t]?.ToArray();
         }
 
+        private static readonly Unity.Profiling.ProfilerMarker MarkKit = new("RTS.Trees");
+
         private void LateUpdate()
         {
+            using var marker = MarkKit.Auto();
             if (dirty) Rebuild();
             if (!Visible) return;
             var camera = view?.Invoke();

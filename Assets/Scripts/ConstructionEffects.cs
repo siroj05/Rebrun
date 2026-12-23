@@ -39,7 +39,10 @@ namespace Rts.Ui
             internal Vector3 End;
             // Sweep phase per beam, and the up-down sweep of repair/reclaim scans.
             internal float Phase = Random.Range(0f, 6.28f), Height;
-            internal bool Alive;
+            internal bool Alive, Skipped;
+            // Builders with two aimed arms: one laser per arm, each on its own half of the work.
+            internal BuilderArms Arms;
+            internal Vector3[] Ends;
         }
 
         private Camera view;
@@ -124,6 +127,7 @@ namespace Rts.Ui
                 copy.SetTexture("_BaseMap", source.GetTexture("_BaseMap"));
                 copy.SetTexture("_Mask", source.GetTexture("_Mask"));
                 copy.SetColor("_Team", source.GetColor("_Team"));
+                copy.SetFloat("_Pbr", source.GetFloat("_Pbr"));
                 buildMaterials[source] = copy;
             }
             return copy;
@@ -150,14 +154,15 @@ namespace Rts.Ui
                 if (site.Model == null) { finished.Add(site.Model); continue; }
                 // Recoil progress arrives in steps (per snapshot, or in jumps when assisted): glide to it.
                 site.Shown = Mathf.MoveTowards(site.Shown, site.Target, Mathf.Max(.02f, Mathf.Abs(site.Target - site.Shown) * 4f) * deltaTime);
-                site.Bounds = ModelBounds(site);
+                bool drawn = SquadTroopers.InView(site.Model.position);
+                if (drawn) site.Bounds = ModelBounds(site);
                 if (site.Target >= .999f && site.Shown >= .999f)
                 {
                     if (site.Flash < 0f) site.Flash = 0f;
                     site.Flash += deltaTime / FlashSeconds;
                 }
                 float flash = site.Flash < 0f ? 0f : 1f - site.Flash;
-                foreach (var renderer in site.Renderers)
+                if (drawn) foreach (var renderer in site.Renderers)
                 {
                     if (renderer == null) continue;
                     renderer.GetPropertyBlock(block);
@@ -175,6 +180,7 @@ namespace Rts.Ui
                         if (site.Renderers[i] == null) continue;
                         site.Renderers[i].sharedMaterials = site.Original[i];
                         site.Renderers[i].shadowCastingMode = ShadowCastingMode.On;
+                        site.Renderers[i].SetPropertyBlock(null);   // back into the SRP Batcher
                     }
                 }
                 sites.Remove(model);
@@ -189,6 +195,13 @@ namespace Rts.Ui
             foreach (var beam in beams.Values) beam.Alive = false;
         }
 
+        // Check hook: ends of the lasers of a builder with aimed arms, null when it has none.
+        internal Vector3[] TestLaserEnds(Transform builder)
+        {
+            foreach (var pair in beams) if (pair.Key.Item1 == builder) return pair.Value.Ends;
+            return null;
+        }
+
         internal void AddBeam(Transform builder, Transform target, Work kind)
         {
             if (builder == null || target == null) return;
@@ -196,6 +209,11 @@ namespace Rts.Ui
             {
                 beam = beams[(builder, target)] = new Beam { Origin = NanoPiece(builder), Target = target };
                 beam.End = ScanFace(beam, builder.position).Centre;
+                if (builder.TryGetComponent(out beam.Arms))
+                {
+                    beam.Ends = new Vector3[beam.Arms.Count];
+                    System.Array.Fill(beam.Ends, beam.End);
+                }
             }
             beam.Kind = kind;
             beam.Alive = true;
@@ -273,14 +291,18 @@ namespace Rts.Ui
                 if (beam.Origin == null || beam.Target == null || !beam.Origin.gameObject.activeInHierarchy
                     || !beam.Target.gameObject.activeInHierarchy) continue;
                 Vector3 start = beam.Origin.position;
+                bool wasSkipped = beam.Skipped;
+                beam.Skipped = !SquadTroopers.InView(start) && !SquadTroopers.InView(beam.Target.position);
+                if (beam.Skipped) continue;
                 // Scanner fan (Subnautica-style): a translucent wedge from the nano piece to a short scan line on
                 // the work that sweeps back and forth: along the weld line on a site in progress, over the hull
                 // for repair and reclaim.
                 var (centre, along, spread) = ScanFace(beam, start);
+                if (beam.Arms != null) { DrawArms(beam, centre, along, spread, wasSkipped, now, deltaTime, eye, perPixel); continue; }
                 float sweep = Mathf.Sin(now * 1.7f + beam.Phase) * spread;
                 Vector3 aim = centre + along * sweep;
                 if (!sites.ContainsKey(beam.Target)) aim.y += Mathf.Sin(now * 1.1f + beam.Phase * 2f) * beam.Height;
-                beam.End = Vector3.Lerp(beam.End, aim, 1f - Mathf.Exp(-10f * deltaTime));
+                beam.End = wasSkipped ? aim : Vector3.Lerp(beam.End, aim, 1f - Mathf.Exp(-10f * deltaTime));
                 Color color = beam.Kind == Work.Reclaim ? ReclaimBeam : BuildBeam;
                 float distance = Vector3.Distance(eye, beam.End);
                 float half = Mathf.Clamp(spread * .45f, .7f, 2.6f);
@@ -299,6 +321,37 @@ namespace Rts.Ui
             mesh.SetTriangles(triangles, 0);
             mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 16384f);
             beamRenderer.enabled = vertices.Count > 0;
+        }
+
+        // One laser per arm: the arm points its barrel at its own half of the work and the fan starts once it is lined up.
+        private void DrawArms(Beam beam, Vector3 centre, Vector3 along, float spread, bool jump, float now, float deltaTime, Vector3 eye, float perPixel)
+        {
+            // Half the width of the work, measured from its pivot to the nearer side: a barrel or crane sticking out on one
+            // side must not pull a laser into the air beside the building.
+            float shift = Vector3.Dot(beam.Target.position - centre, along);
+            float face = Mathf.Max(.5f, spread / .6f - Mathf.Abs(shift));
+            centre += along * shift;
+            float top = sites.TryGetValue(beam.Target, out var site) ? site.Bounds.max.y - .3f : centre.y + beam.Height;
+            Color color = beam.Kind == Work.Reclaim ? ReclaimBeam : BuildBeam;
+            for (int i = 0; i < beam.Ends.Length; i++)
+            {
+                float offset = beam.Arms.Side(i, along) * face * (.45f + .3f * Mathf.Sin(now * 1.7f + beam.Phase + i * 1.3f));
+                Vector3 aim = centre + along * offset;
+                if (site == null) aim.y += Mathf.Sin(now * 1.1f + beam.Phase * 2f + i) * beam.Height;
+                offset = Mathf.Clamp(offset + beam.Arms.CabClearance(i, aim, along), -face * .95f, face * .95f);
+                aim = new Vector3(centre.x + along.x * offset, aim.y, centre.z + along.z * offset);
+                // Still behind the cab: work higher up on the blueprint, over the roof.
+                aim.y = Mathf.Max(aim.y, Mathf.Min(top, aim.y + beam.Arms.RoofClearance(i, aim)));
+                Vector3 end = beam.Ends[i] = jump ? aim : Vector3.Lerp(beam.Ends[i], aim, 1f - Mathf.Exp(-10f * deltaTime));
+                if (!beam.Arms.Aim(i, end, deltaTime)) continue;
+                Vector3 start = beam.Arms.Tip(i);
+                float half = Mathf.Clamp(face * .2f, .35f, 1.5f);
+                Fan(start, end - along * half, end + along * half, color);
+                Fan(start, end - Vector3.up * half * .35f, end + Vector3.up * half * .35f, color * .45f);
+                float glow = Mathf.Max(.3f, 7f * Vector3.Distance(eye, end) * perPixel);
+                Sprite(start, glow * 1.2f, color, eye);
+                Sprite(end, glow * 1.2f, color * .6f, eye);
+            }
         }
 
         // Wedge from the apex to the segment left-right, in rows so "across" interpolates cleanly to the tip.
@@ -337,9 +390,13 @@ namespace Rts.Ui
             triangles.Add(start); triangles.Add(start + 2); triangles.Add(start + 3);
         }
 
+        private static readonly Unity.Profiling.ProfilerMarker Mark = new("RTS.Construction");
+
         private void LateUpdate()
         {
+            using var marker = Mark.Auto();
             float deltaTime = Time.deltaTime;
+            SquadTroopers.RefreshView();
             UpdateSites(deltaTime);
             DrawBeams(deltaTime);
         }

@@ -19,7 +19,11 @@ namespace Rts.Ui
         private const int Tile = 64;
         private const float SlopeLimit = 28f; // Recoil movedefs (rts-pc-v3 gamedata), vehicles and robots
         private const float StartClear = 36f, DepositClear = 12f;
-        private static readonly Color[] TeamColors = { new(.25f, .65f, 1f), new(1f, .24f, .18f), new(.10f, .80f, .72f), new(1f, .56f, .14f) };
+        private static readonly Color[] TeamColors =
+        {
+            new(.25f, .65f, 1f), new(1f, .24f, .18f), new(.10f, .80f, .72f), new(1f, .56f, .14f),
+            new(.98f, .84f, .22f), new(.62f, .40f, .98f), new(1f, .45f, .72f), new(.93f, .94f, .96f)
+        };
         private static readonly string[] ToolNames = { "Tinggi", "Cat", "Flora", "Start", "Deposit" };
         private static readonly string[] HeightNames = { "Naik", "Turun", "Halus", "Ratakan", "Set", "Kasar" };
         private static readonly string[] SymmetryNames = { "Bebas", "Putar 180°", "Cermin X", "Cermin Z" };
@@ -169,7 +173,7 @@ namespace Rts.Ui
             validated = false;
             splatTexture1 = SplatTexture(map.Splat1, "Splat1");
             splatTexture2 = SplatTexture(map.Splat2, "Splat2");
-            terrainMaterial = MapKit.TerrainMaterial(splatTexture1, splatTexture2);
+            terrainMaterial = MapKit.TerrainMaterial(splatTexture1, splatTexture2, map.Key);
             if (terrainMaterial == null)
             {
                 status = "Shader MapTerrain tidak ada / tidak didukung.";
@@ -230,6 +234,7 @@ namespace Rts.Ui
             }
             confirm = null;
             map.Key = key;
+            MapKit.SetTerrainStyle(terrainMaterial, map.Key);
             map.Title = SafeTitle(titleField);
             titleField = map.Title;
             if (!map.Starts[0].HasValue || !map.Starts[1].HasValue)
@@ -948,7 +953,7 @@ namespace Rts.Ui
             if (markers != null) Destroy(markers);
             markers = new GameObject("Editor markers");
             markers.transform.SetParent(transform, false);
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < map.Starts.Length; i++)
             {
                 if (!map.Starts[i].HasValue) continue;
                 var p = map.Starts[i].Value;
@@ -990,8 +995,12 @@ namespace Rts.Ui
             var blockers = new List<(float X, float Z, float R)>(map.Blockers());
             if (!map.Starts[0].HasValue || !map.Starts[1].HasValue) Add("Start 1 dan 2 wajib ada.", Vector2.zero, true);
             if (map.Starts[2].HasValue != map.Starts[3].HasValue) Add("Start 3 dan 4 harus berpasangan (2v2).", Vector2.zero, true);
+            int extra = 0;
+            for (int i = 4; i < 8; i++) if (map.Starts[i].HasValue) extra++;
+            if (extra is > 0 and < 4) Add("Start 5 sampai 8 harus lengkap semua (4v4).", Vector2.zero, true);
+            if (extra > 0 && !map.Starts[2].HasValue) Add("4v4 butuh start 3 dan 4 juga.", Vector2.zero, true);
             if (map.Iron.Count == 0) Add("Belum ada deposit besi.", Vector2.zero, true);
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < map.Starts.Length; i++)
             {
                 if (!map.Starts[i].HasValue) continue;
                 var p = map.Starts[i].Value;
@@ -1176,20 +1185,29 @@ namespace Rts.Ui
                     GUILayout.Label($"Pohon menghalangi unit di Recoil. Start ({StartClear:0} m) dan deposit ({DepositClear:0} m) dijaga kosong.");
                     break;
                 case Tool.Start:
-                    GUILayout.BeginHorizontal();
-                    for (int i = 0; i < 4; i++)
+                    for (int row = 0; row < 2; row++)
                     {
-                        var old = GUI.color;
-                        GUI.color = TeamColors[i];
-                        if (GUILayout.Toggle(startSlot == i, $"Start {i + 1}", GUI.skin.button)) startSlot = i;
-                        GUI.color = old;
+                        GUILayout.BeginHorizontal();
+                        for (int i = row * 4; i < row * 4 + 4; i++)
+                        {
+                            var old = GUI.color;
+                            GUI.color = TeamColors[i];
+                            if (GUILayout.Toggle(startSlot == i, $"Start {i + 1}", GUI.skin.button)) startSlot = i;
+                            GUI.color = old;
+                        }
+                        GUILayout.EndHorizontal();
                     }
-                    GUILayout.EndHorizontal();
-                    GUILayout.Label("Tim 1: start 1 & 3, Tim 2: start 2 & 4. Simetri menaruh pasangannya (1↔2, 3↔4).");
-                    if (GUILayout.Button("Hapus start 3 & 4 (jadi 1v1)"))
+                    GUILayout.Label("Tim 1: start ganjil (1, 3, 5, 7), Tim 2: start genap (2, 4, 6, 8). Simetri menaruh pasangannya (1↔2, 3↔4, ...).");
+                    if (GUILayout.Button("Hapus start 5-8 (jadi 2v2)"))
                     {
                         PushUndo(new Step { Starts = (Vector2?[])map.Starts.Clone() });
-                        map.Starts[2] = map.Starts[3] = null;
+                        for (int i = 4; i < 8; i++) map.Starts[i] = null;
+                        RebuildMarkers();
+                    }
+                    if (GUILayout.Button("Hapus start 3-8 (jadi 1v1)"))
+                    {
+                        PushUndo(new Step { Starts = (Vector2?[])map.Starts.Clone() });
+                        for (int i = 2; i < 8; i++) map.Starts[i] = null;
                         RebuildMarkers();
                     }
                     break;

@@ -129,6 +129,17 @@ namespace Rts.Ui
             view3d.enabled = vertices.Count > 0;
         }
 
+        // True when icons are fully shown and this unit's icon is at least as large on screen as its model
+        // (size = the model's longest side in metres).
+        internal bool Covers(Vector3 position, int type, float size)
+        {
+            if (atlas == null || mesh == null || view == null || view.orthographicSize < FadeEnd) return false;
+            var eye = view.transform;
+            float depth = Vector3.Dot(position + Vector3.up * 2f - eye.position, eye.forward);
+            float perPixel = 2f * Mathf.Tan(view.fieldOfView * .5f * Mathf.Deg2Rad) / Mathf.Max(1, view.pixelHeight);
+            return depth > view.nearClipPlane && size <= BasePixels * atlas.sizes[type] * depth * perPixel;
+        }
+
         // Index into the last Draw list of the icon under a screen point, or -1 (icons must be mostly shown).
         internal int Hit(Vector2 screen)
         {

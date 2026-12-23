@@ -14,9 +14,6 @@ namespace Rts.Ui
     {
         private Material scoutBlast, scoutMark;
         private Mesh dent;
-        private AudioClip scoutHitClip, scoutBoomClip;
-        private readonly List<AudioSource> scoutVoices = new();
-        private float nextScoutHitSound;
         private readonly Dictionary<Mesh, (Vector3[] points, int[] triangles)> scoutGeometry = new();
         private readonly (Transform part, Vector3 point, Vector3 normal, float size)[] dents = new (Transform, Vector3, Vector3, float)[48];
         private int dentIndex;
@@ -50,8 +47,6 @@ namespace Rts.Ui
         private void InitializeScoutFx()
         {
             scoutBlast = AtlasMaterial("scout-hancur", 8, 8);
-            scoutHitClip = Resources.Load<AudioClip>(Assets + "scout-hit");
-            scoutBoomClip = Resources.Load<AudioClip>(Assets + "scout-boom");
             CreateSparkMesh();
 
             scoutMark = MaterialOf(0);
@@ -175,11 +170,6 @@ namespace Rts.Ui
             for (int i = 0; i < 4; ++i)
                 Emit(cloud, origin, normal * Range(r, .4f, 1.2f) + Wind * .67f, .39f * power,
                     Range(r, .4f, .79f), WithAlpha(BlackSmoke, .52f));
-            if (clock >= nextScoutHitSound)
-            {
-                ScoutSound(scoutHitClip, point, .37f);
-                nextScoutHitSound = clock + .072f;
-            }
 #if UNITY_EDITOR
             ScoutHits++;
             ScoutContact = point;
@@ -289,7 +279,6 @@ namespace Rts.Ui
                 .034f * root, .18f * root, .7f, 1.85f, Steel, Vector3.zero, .09f, 0);
             Spray(sparks, r, pos + Vector3.up * .2f, Mathf.RoundToInt(80 * Mathf.Clamp(s, .6f, 2f)), .45f, 5 * root,
                 .025f, .06f, .6f, 1.34f, Hot, Vector3.zero, .52f, 0);
-            ScoutSound(scoutBoomClip, pos, .84f * Mathf.Clamp(root, .8f, 1.25f));
 #if UNITY_EDITOR
             ScoutDeaths++;
             ScoutAge = 0f;
@@ -600,36 +589,6 @@ namespace Rts.Ui
             streakMesh.SetVertices(streakVertices, 0, 4*n);
             streakMesh.SetColors(streakColors, 0, 4*n);
             streakMesh.SetTriangles(streakTris, 0, n*6, 0);
-        }
-
-        private void ScoutSound(AudioClip clip, Vector3 point, float volume)
-        {
-            if (clip == null || paused) return;
-            var view = terrain.View.WorldToViewportPoint(point);
-            if (view.z <= 0) return;
-            float edge = Mathf.Max(Mathf.Abs(view.x - .5f), Mathf.Abs(view.y - .5f));
-            float gain = volume * Mathf.Clamp01((.77f - edge) / .33f) * Mathf.Clamp01(50f / view.z);
-            if (gain < .01f) return;
-            AudioSource voice = scoutVoices.Find(a => !a.isPlaying);
-            if (voice == null)
-            {
-                if (scoutVoices.Count >= 8) return;
-                if (scoutVoices.Count == 0 && FindAnyObjectByType<AudioListener>() == null)
-                    terrain.View.gameObject.AddComponent<AudioListener>();
-                voice = gameObject.AddComponent<AudioSource>();
-                voice.playOnAwake = false;
-                scoutVoices.Add(voice);
-            }
-            voice.clip = clip;
-            voice.volume = gain;
-            voice.panStereo = Mathf.Clamp((view.x - .5f) * 1.42f, -.8f, .8f);
-            voice.Play();
-        }
-
-        private void PauseScoutAudio(bool pause)
-        {
-            foreach (var voice in scoutVoices)
-                if (pause) voice.Pause(); else voice.UnPause();
         }
     }
 }

@@ -21,6 +21,7 @@ local previousPieces = {}
 local previousCycle = {}
 local previousRoster = {}
 local previousFacing = {}
+local forgetPieces            -- defined next to pieces()
 -- Units in sight at the previous snapshot. The trooper roster (in-LOS rules param) is resent whenever a squad comes
 -- back into sight, so Unity never keeps troopers that fell in the fog (user 2026-12-20: squad "rontok semua").
 local losBefore, losNow = {}, {}
@@ -90,6 +91,26 @@ local function driveRig(id, def)
         if wheel.kemudi then parts[wheel.kemudi] = true end
         send(table.concat({"TIRERIG", id, wheel.roda, wheel.kemudi or "", wheel.radius, wheel.x, wheel.z, wheel.batas or 0}, "|"))
     end
+    -- Parts Unity keeps turning on their carrier (radar dish of the Medium Tank F2): SPINRIG|unit|carrier|parts|deg/s.
+    if rig.putar_terus then
+        for _, name in ipairs(rig.putar_terus.bagian) do parts[name] = true end
+        send(table.concat({"SPINRIG", id, rig.putar_terus.induk, table.concat(rig.putar_terus.bagian, ","), rig.putar_terus.derajat}, "|"))
+    end
+    -- Construction arms Unity aims at the work (Engineer F2): ARMRIG|unit|arm;arm (turntable,hinge,head,barrel,tip)|rest
+    -- angle|cab edge x|z|parts fixed to the hull|cab inner x|roof y|front z.
+    local arms = rig.lengan_bangun
+    if arms then
+        local list = {}
+        for i, arm in ipairs(arms.lengan) do
+            list[i] = table.concat(arm, ",")
+            for _, name in ipairs(arm) do parts[name] = true end
+        end
+        for _, name in ipairs(arms.ikut) do parts[name] = true end
+        send(table.concat({"ARMRIG", id, table.concat(list, ";"), arms.sudut, arms.kabin.x, arms.kabin.z, table.concat(arms.ikut, ","),
+            arms.kabin.dalam, arms.kabin.atap, arms.kabin.depan}, "|"))
+    end
+    -- Parts that rock with the hull and keep their native aim (Medium Artillery F2, gun in a slot): HULLRIG|unit|parts.
+    if rig.ikut then send(table.concat({"HULLRIG", id, table.concat(rig.ikut, ",")}, "|")) end
     if rig.langkah then
         for name, poses in pairs(rig.langkah.pose) do
             -- Anti-Swarm's hips also carry the torso and gun. Keep that shared
@@ -157,7 +178,8 @@ local function catalog()
         local cp = def.customParams or {}
         send(table.concat({"DEF", id, def.name, title, def.speed, def.metalCost, def.energyCost,
             table.concat(options, ","), range, minimum, def.sightDistance or 0, def.radarDistance or 0,
-            def.iconType or "default", tonumber(cp.regu) or 0, cp.regu_jenis or "", cp.regu_model or "", cp.solo_infantry or ""}, "|"))
+            def.iconType or "default", tonumber(cp.regu) or 0, cp.regu_jenis or "", cp.regu_model or "", cp.solo_infantry or "",
+            cp.regu_lebar or "", def.radarDistanceJam or def.jammerRadius or 0}, "|"))
         driveRig(id, def)
         send(hudData.Card(def))
         for _, option in ipairs(options) do add(option) end
@@ -167,6 +189,12 @@ local function catalog()
         if def.name == "inti_komando_f2" or def.name == "inti_komando" or def.customParams.fraksi == "2"
             or def.customParams.regu then add(id) end
         if def.name == "ekstraktor_besi" then ironDef = id end
+    end
+    -- Weapon names for the sound bank (Assets/Resources/Audio/bank.json): a shot only carries the weapon's number.
+    for id, def in pairs(WeaponDefs) do
+        local cp = def.customParams or {}
+        send(string.format("WEAPON|%d|%s|%.3f|%d|%.3f|%.1f|%s", id, def.name, def.reload or 1, def.salvoSize or 1,
+            def.salvoDelay or 0, def.damages and def.damages[0] or 0, cp.fx_unity or cp.fx_jejak or ""))
     end
 end
 
@@ -206,7 +234,7 @@ local function apply(line)
         unityMotion = rest == "UNITY"
         last = -1
         for id in pairs(previousPieces) do
-            if driveParts[sp.GetUnitDefID(id)] then previousPieces[id] = nil end
+            if driveParts[sp.GetUnitDefID(id)] then forgetPieces(id) end
         end
         send("POSEMODE|" .. rest)
         return
@@ -415,7 +443,18 @@ local function apply(line)
     end
 end
 
-local function pieces(unit, def, seen)
+-- Forked engine (D:/code/GAME DEV/recoil-fork): the same PIECE lines built in C++, byte for byte.
+-- comparePieces (diagnostic, set by Tools/prepare_recoil_live.py) runs both and counts differences.
+local nativePieces = sp.ExperimentalUnitPieces
+local comparePieces = false
+local pieceChecks, pieceMismatch, piecePrinted = 0, 0, -1
+local nativeHidden = {}
+function forgetPieces(unit)
+    previousPieces[unit] = nil
+    if nativePieces then sp.ExperimentalForgetPieces(unit) end
+end
+
+local function luaPieces(unit, def, seen, emit)
     local previous = previousPieces[unit] or {}
     previousPieces[unit], seen[unit] = previous, true
     local names = pieceNames[def]
@@ -445,12 +484,43 @@ local function pieces(unit, def, seen)
                         -x/8, y/8, z/8, -g, h, i, -d, e, f, hidden)
                     if previous[index] ~= pose then
                         previous[index] = pose
-                        send("PIECE|" .. unit .. "|" .. name .. "|" .. pose)
+                        emit("PIECE|" .. unit .. "|" .. name .. "|" .. pose)
                     end
                 end
             end
         end
     end
+end
+
+local function pieces(unit, def, seen)
+    if not nativePieces then return luaPieces(unit, def, seen, send) end
+    if not nativeHidden[def] then
+        local names = {}
+        for name in pairs(driveParts[def] or {}) do names[#names + 1] = name end
+        sp.ExperimentalHidePieces(def, names)
+        nativeHidden[def] = true
+    end
+    local lines = sp.ExperimentalUnitPieces(unit, unityMotion and true or false)
+    if comparePieces then
+        local expected = {}
+        luaPieces(unit, def, seen, function(line) expected[#expected + 1] = line end)
+        local want = table.concat(expected, "\n")
+        pieceChecks = pieceChecks + 1
+        if want ~= (lines or "") then
+            pieceMismatch = pieceMismatch + 1
+            if pieceMismatch <= 5 then
+                Spring.Echo("DIAGPIECEDIFF unit=" .. unit .. "\nLUA: " .. want:sub(1, 300) .. "\nC++: " .. (lines or ""):sub(1, 300))
+            end
+        end
+        if sp.GetGameFrame() % 900 == 0 and piecePrinted ~= sp.GetGameFrame() then
+            piecePrinted = sp.GetGameFrame()
+            Spring.Echo(string.format("DIAGPIECECMP f=%d checks=%d mismatch=%d", sp.GetGameFrame(), pieceChecks, pieceMismatch))
+        end
+        if #expected > 0 then send(want) end
+        return
+    end
+    previousPieces[unit], seen[unit] = previousPieces[unit] or {}, true
+    if lines then send(lines) end
 end
 
 -- Fog of war grid from Recoil's own LOS and radar (terrain-aware), every half second:
@@ -489,9 +559,42 @@ end
 
 -- Read the actual simulation pieces in the same snapshot as the unit centre.
 local squadPieces = {}
+local squadCount = {}        -- def -> trooper count, false = not a squad
+local nativeSquad = sp.ExperimentalSquadOffsets   -- forked engine: same text, built in C++
+local squadChecks, squadMismatch, squadPrinted = 0, 0, -1
 local function squadOffsets(unit, id, x, z)
-    local count = tonumber(UnitDefs[id].customParams.regu)
+    local count = squadCount[id]
+    if count == nil then count = tonumber(UnitDefs[id].customParams.regu) or false; squadCount[id] = count end
     if not count then return "" end
+    if nativeSquad then
+        local text = nativeSquad(unit, count, x, z)
+        if not comparePieces then
+            if text then return text end
+        else
+            local placed, want = sp.GetUnitRulesParam(unit, "regu_pos"), nil
+            if type(placed) == "string" and placed ~= "" then
+                local out, n = {}, 0
+                for a, b in placed:gmatch("([%-%d%.]+),([%-%d%.]+)") do
+                    n = n + 1
+                    out[n] = string.format("%.3f,%.3f", (tonumber(a) - x) / 8, (tonumber(b) - z) / 8)
+                end
+                if n == count then want = table.concat(out, ",") end
+            end
+            squadChecks = squadChecks + 1
+            if want ~= text then
+                squadMismatch = squadMismatch + 1
+                if squadMismatch <= 5 then
+                    Spring.Echo("DIAGSQUADDIFF unit=" .. unit .. "\nLUA: " .. tostring(want) .. "\nC++: " .. tostring(text))
+                end
+            end
+            local f = sp.GetGameFrame()
+            if f % 900 == 0 and squadPrinted ~= f then
+                squadPrinted = f
+                Spring.Echo(string.format("DIAGSQUADCMP f=%d checks=%d mismatch=%d", f, squadChecks, squadMismatch))
+            end
+            if want then return want end
+        end
+    end
     -- Trooper world positions from Tools/recoil_regu.lua (regu_pos): exact, unlike the pieces, which turn with the
     -- unit after the squad gadget placed them.
     local placed = sp.GetUnitRulesParam(unit, "regu_pos")
@@ -584,7 +687,7 @@ local function snapshot(frame)
         end
     end
     for unit in pairs(previousPieces) do
-        if not seen[unit] then previousPieces[unit], previousCycle[unit], previousRoster[unit] = nil, nil, nil; previousFacing[unit] = nil end
+        if not seen[unit] then forgetPieces(unit); previousCycle[unit], previousRoster[unit] = nil, nil; previousFacing[unit] = nil end
     end
     for unit, c in pairs(previousUnit) do
         if c.frame ~= frame then previousUnit[unit] = nil end

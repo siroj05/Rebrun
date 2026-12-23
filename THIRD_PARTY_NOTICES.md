@@ -29,6 +29,22 @@ The in-match HUD uses Barlow Medium and Barlow Condensed Bold (Copyright 2017 Th
 https://github.com/jpt/barlow), licensed under the SIL Open Font License 1.1. The licence text ships next to the
 fonts (`Assets/Resources/RtsUi/Hud/Fonts/OFL.txt`); like other art files they are not in this repository.
 
+## Sound effects (CC0 and public domain)
+
+Every sound effect is built by `Tools/suara/` from free recordings; the clips are art files and are not in this
+repository. No recording needs attribution, but thanks are due:
+
+- USC Gold, Red and Sunset Editorial sound effects libraries, CC0 1.0:
+  https://archive.org/details/sound-effect-libraries-red-gold-sunset-editorial
+- The Free Firearm Sound Effects Library by Still North Media, CC0 1.0:
+  https://archive.org/details/the-free-firearm-sound-effects-library-by-still-north-media
+- FSD50K (only its CC0 1.0 clips, uploaded to Freesound by qubodup, ldezem, ReadeOnly, kingsrow, Adam_N, williew705,
+  13FPanska_Sychra_Petr, Bidone, HolyMatt123, isbeorn, islandan, j1987, kyles, Lizardhood, lmbubec, mephisto_egmont,
+  nielstii, scoffo, StormKat32, trouxel, waxsocks, weaveofkev and Zovex):
+  https://zenodo.org/records/4060432
+- Nature recordings of Rocky Mountain National Park, U.S. National Park Service, public domain:
+  https://www.nps.gov/romo/learn/photosmultimedia/soundlibrary.htm
+
 ## Art assets
 
 Models, textures, sounds and fonts are not in this repository and are distributed separately.

@@ -9,6 +9,7 @@ Shader "RTS/Combat Effects"
         _Grid("Atlas Grid", Vector) = (1,1,0,0)
         _Tile("Atlas Frame", Float) = 0
         _Glow("HDR glow (lets hot effects reach bloom)", Float) = 1
+        _TintRgb("Atlas: multiply by the tint colour (0 = alpha only)", Float) = 0
     }
     SubShader
     {
@@ -27,7 +28,7 @@ Shader "RTS/Combat Effects"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
             CBUFFER_START(UnityPerMaterial)
                 float4 _MainTex_TexelSize, _Color, _Grid;
-                float _Mode, _Tile, _Glint, _Glow;
+                float _Mode, _Tile, _Glint, _Glow, _TintRgb;
             CBUFFER_END
 
             struct Attributes
@@ -99,7 +100,8 @@ Shader "RTS/Combat Effects"
                     float tile = floor(_Tile);
                     half4 sampled = lerp(Atlas(tile, i.uv), Atlas(min(tile + 1, _Grid.x * _Grid.y - 1), i.uv), frac(_Tile))
                         * i.color.a;
-                    sampled.rgb *= _Glow;
+                    // Elite Raider F1 red SMG flash (user 2026-12-20): the baked white-hot flash takes the tint colour.
+                    sampled.rgb *= lerp(half3(1, 1, 1), i.color.rgb, _TintRgb) * _Glow;
                     return sampled;
                 }
                 half alpha = i.color.a;

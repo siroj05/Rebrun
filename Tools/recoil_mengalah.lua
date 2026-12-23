@@ -11,6 +11,9 @@ function gadget:GetInfo()
     return {name = "Experimental right of way", desc = "Allied ground units give way instead of shoving", layer = 903, enabled = true}
 end
 if not gadgetHandler:IsSyncedCode() then return end
+-- The forked engine has its own road rules for this (recoil-fork/patch/ExperimentalTraffic.inl, switched on in
+-- gamedata/modrules.lua by prepare_recoil_live.py). This gadget is only for an engine without them.
+if Spring.ExperimentalTraffic and Spring.ExperimentalTraffic() then return false end
 
 local sp = Spring
 local CHECK = 3            -- frames between checks

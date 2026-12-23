@@ -12,7 +12,18 @@ import shutil
 import sys
 
 from prepare_recoil_live import prepare
-from test_recoil_paths import ENGINE, PROJECT, WORK, map_dimensions
+from test_recoil_paths import ENGINE, FORK_ENGINE, PROJECT, WORK, map_dimensions
+
+# GPL (user decision 2026-12-21, option A): the release ships our Recoil fork, so its source must be public. Fill in
+# the public repository of the fork (branch experimental) before packaging it; the script refuses otherwise.
+FORK_SOURCE_URL = ""
+SOURCE_NOTICE = """This game runs on a modified build of the Recoil engine (spring-headless.exe and its files in this folder).
+Recoil is free software under the GNU General Public License v2 or later; see doc/ for the license texts and AUTHORS.
+
+Source code of this modified engine (branch "experimental"):
+    {url}
+Upstream Recoil: https://github.com/beyond-all-reason/RecoilEngine
+"""
 
 OUT = PROJECT / "Assets/StreamingAssets/Recoil"
 ENGINE_FOLDERS = ("base", "fonts", "AI/Interfaces", "AI/Skirmish/NullAI", "doc")  # doc: GPL texts, AUTHORS
@@ -38,6 +49,9 @@ def main(keys):
     if OUT.exists():
         shutil.rmtree(OUT)
     OUT.mkdir(parents=True)
+    fork = ENGINE.resolve() == FORK_ENGINE.resolve()
+    if fork and not FORK_SOURCE_URL:
+        raise SystemExit("The fork engine is GPL: set FORK_SOURCE_URL (public repository of recoil-fork) first.")
     # Engine: the headless binary, its DLLs and the data folders the session copies used.
     shutil.copy2(ENGINE / "spring-headless.exe", OUT)
     shutil.copy2(ENGINE / "README-SDL.txt", OUT)
@@ -46,6 +60,8 @@ def main(keys):
     for folder in ENGINE_FOLDERS:
         shutil.copytree(ENGINE / folder, OUT / folder)
     (OUT / "maps").mkdir()
+    if fork:
+        (OUT / "RECOIL-SOURCE.txt").write_text(SOURCE_NOTICE.format(url=FORK_SOURCE_URL), encoding="utf-8")
 
     scenarios, catalogue = {}, {}
     for index, key in enumerate(keys):

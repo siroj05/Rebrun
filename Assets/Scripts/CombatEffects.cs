@@ -27,9 +27,18 @@ namespace Rts.Ui
         private static readonly Color ShellYellow = new(1f, .82f, .32f, 1);
         // Rocket Artillery T2 F1 front SMGs (fx_unity "smg_biru"): white-blue dash (user 2026-12-15).
         private static readonly Color SmgBlue = new(.78f, .9f, 1f, 1);
+        // Elite Raider Squad F1 SMGs (fx_unity "smg_merah"): glowing red dash (user 2026-12-20: "warna merah menyala").
+        private static readonly Color SmgRed = new(1f, .14f, .06f, 1);
         private static readonly AnimationCurve TaperWidth =
             new(new Keyframe(0, .22f), new Keyframe(.13f, 1), new Keyframe(1, .015f));
         private static readonly AnimationCurve DashWidth = new(new Keyframe(0, 1), new Keyframe(1, 1));
+        // Grenade (fx_unity "granat", Elite F1 launchers): a round glowing ball, not a dash (user 2026-12-20: "tracernya
+        // bentuk bola jangan panjang"). The camera-facing line is as long as it is wide with a circular width profile.
+        private static readonly AnimationCurve BallWidth = new(new Keyframe(0, .05f), new Keyframe(.07f, .51f),
+            new Keyframe(.18f, .77f), new Keyframe(.33f, .94f), new Keyframe(.5f, 1), new Keyframe(.67f, .94f),
+            new Keyframe(.82f, .77f), new Keyframe(.93f, .51f), new Keyframe(1, .05f));
+        private const float GrenadeBall = .42f;   // ball diameter (m) at the default zoom
+        private static readonly Color GrenadeGlow = new(1f, .62f, .22f, 1);
         // Per style: length (m), halo width, core width, smoke life. Shells (cannon, small gun, artillery) are drawn as
         // one short yellowish dash (user 2026-12-11: "bentuknya - aja warna kekuningan"); only rockets keep the halo.
         private static readonly Vector4[] TracerWidths =
@@ -93,6 +102,8 @@ namespace Rts.Ui
             internal int Style, Frame;    // Frame: the Recoil frame of the sample
             internal bool Dash;   // Core currently carries the flat dash width curve
             internal bool Blue;   // smg_biru: white-blue instead of the yellow shell dash
+            internal bool Red;    // smg_merah: glowing red instead of the yellow shell dash
+            internal bool Ball, BallCurve;   // granat: drawn as a round ball; BallCurve: Core carries BallWidth
             internal bool FromMuzzle;     // never drawn behind Origin (the barrel)
             internal Vector3 Origin;
             internal float MaxLength;
@@ -162,6 +173,7 @@ namespace Rts.Ui
             internal Vector3 Origin, Forward, Right;
             internal float Born, Scale, SmokeAlpha;
             internal int Variation;
+            internal Color Tint;
             internal MeshRenderer ApiQuad, AsapQuad;
             internal bool Active;
         }
@@ -176,6 +188,10 @@ namespace Rts.Ui
         private const int MaxRifleFx = 48, MaxCasings = 128;
         private const float RifleFlameGlow = 1.55f;
         private static readonly Color RifleFlameTint = new(1f, .78f, .38f, 1f);
+        // Elite Raider F1 SMGs (smg_merah): red muzzle flash, light and sparks (user 2026-12-20: "efek nembaknya merah").
+        private static readonly Color RifleRedTint = new(1f, .2f, .1f, 1f);
+        private static readonly Color RifleRedLight = new(1f, .16f, .07f);
+        private static readonly Color RedSpark = new(1f, .12f, .05f, 1);
         private RifleData rifleData;
         private Material[] rifleApiPages, rifleAsapPages;
         private readonly List<RifleFx> rifleEffects = new();
@@ -1286,7 +1302,6 @@ namespace Rts.Ui
         internal void Pause(bool value)
         {
             paused = value;
-            PauseScoutAudio(value);
             foreach (var particles in new[] { cloud, trailSmoke, fire, sparks, debris })
             {
                 if (value) particles.Pause();
@@ -1323,7 +1338,7 @@ namespace Rts.Ui
 
         private static int Style(string type) => type switch
         {
-            "kecil" => 1, "artileri" => 2, "roket" => 3, "roket_kecil" => 4, "roket_t2" => 5, "bazooka" => 6, "roket_pod" => 7, "artileri_roket_f2" => 8, "roket_t2_f2" => 9, "smg_biru" => 1, _ => 0
+            "kecil" => 1, "artileri" => 2, "roket" => 3, "roket_kecil" => 4, "roket_t2" => 5, "bazooka" => 6, "roket_pod" => 7, "artileri_roket_f2" => 8, "roket_t2_f2" => 9, "smg_biru" => 1, "smg_merah" => 1, "granat" => 0, _ => 0
         };
 
         internal void Projectile(Vector3 point, Vector3 velocity, int id = -1, string type = "", float scale = 1f)
@@ -1430,6 +1445,14 @@ namespace Rts.Ui
             trace.MeshScale = meshScale;
             trace.Style = style;
             trace.Blue = type == "smg_biru";
+            trace.Red = type == "smg_merah";
+            trace.Ball = type == "granat";
+            if (trace.Ball)
+            {
+                trace.MaxLength = trace.Length = GrenadeBall * widen;
+                trace.CoreWidth = GrenadeBall * widen;
+                trace.FromMuzzle = false;   // the whole ball shows as soon as it leaves the barrel
+            }
             Draw(trace);
         }
 
@@ -1621,12 +1644,24 @@ namespace Rts.Ui
                 if (trace.PodMissileRenderer != null) trace.PodMissileRenderer.enabled = false;
                 if (trace.ArtF2RocketRenderer != null) trace.ArtF2RocketRenderer.enabled = false;
                 if (trace.F2T2RocketRenderer != null) trace.F2T2RocketRenderer.enabled = false;
-                if (!trace.Dash) { trace.Core.widthCurve = DashWidth; trace.Dash = true; }
-                Color dash = trace.Blue ? SmgBlue : ShellYellow;
+                if (!trace.Dash || trace.BallCurve != trace.Ball)
+                {
+                    trace.Core.widthCurve = trace.Ball ? BallWidth : DashWidth;
+                    trace.Dash = true;
+                    trace.BallCurve = trace.Ball;
+                }
+                if (trace.Ball)
+                {
+                    // Centred on the round: half the ball ahead of the sample point, half behind.
+                    DrawTrace(trace.Core, point + trace.Direction * trace.Length * .5f, trace.Direction, trace.Length,
+                        trace.CoreWidth, GrenadeGlow, GrenadeGlow);
+                    return;
+                }
+                Color dash = trace.Blue ? SmgBlue : trace.Red ? SmgRed : ShellYellow;
                 DrawTrace(trace.Core, point, trace.Direction, trace.Length, trace.CoreWidth, dash, dash);
                 return;
             }
-            if (trace.Dash) { trace.Core.widthCurve = TaperWidth; trace.Dash = false; }
+            if (trace.Dash) { trace.Core.widthCurve = TaperWidth; trace.Dash = false; trace.BallCurve = false; }
             if (trace.Style == 5 && trace.RocketRenderer != null)
             {
                 if (trace.BazookaRenderer != null) trace.BazookaRenderer.enabled = false;
@@ -1910,13 +1945,14 @@ namespace Rts.Ui
             if (type == 1 && rifleData != null)
             {
                 // Baked Blender rifle VFX (star-prong muzzle flash, sunlit volumetric gunsmoke, amber light, 3D casings).
-                bool blueSmg = style == "smg_biru";
+                bool blueSmg = style is "smg_biru" or "smg_merah";
                 float rifleScale = blueSmg ? .95f : Mathf.Clamp(Mathf.Max(.42f, scale) / .42f * 1.15f, 1.05f, 1.65f);
                 var rr = new Random(seed);
-                SpawnRifleFx(point, direction, rifleScale, seed, smoke);
-                IlluminateRifle(point + direction * (.25f * rifleScale), rifleScale);
+                bool redSmg = style == "smg_merah";
+                SpawnRifleFx(point, direction, rifleScale, seed, smoke, redSmg ? RifleRedTint : RifleFlameTint);
+                IlluminateRifle(point + direction * (.25f * rifleScale), rifleScale, redSmg ? RifleRedLight : new Color(1f, .60f, .16f));
                 Spray(sparks, rr, point + direction * (.08f * rifleScale), 5, 4.8f, 12.0f,
-                    .018f * rifleScale, .034f * rifleScale, .06f, .15f, Hot, direction, -.12f, 2.8f, 4.6f);
+                    .018f * rifleScale, .034f * rifleScale, .06f, .15f, redSmg ? RedSpark : Hot, direction, -.12f, 2.8f, 4.6f);
                 SpawnCasing(point, direction, rifleScale, rr);
                 return;
             }
@@ -2205,7 +2241,7 @@ namespace Rts.Ui
             flash.Source.enabled = true;
         }
 
-        private void IlluminateRifle(Vector3 position, float rifleScale)
+        private void IlluminateRifle(Vector3 position, float rifleScale, Color colour)
         {
             LaunchLight flash = lights.Find(light => !light.Source.enabled);
             if (flash == null && lights.Count < MaxLaunchLights)
@@ -2229,14 +2265,14 @@ namespace Rts.Ui
             flash.TerrainGlow = true;
             flash.Lifetime = .12f;
             flash.Peak = 22f * rifleScale;
-            flash.Source.color = new Color(1f, .60f, .16f);
+            flash.Source.color = colour;
             flash.Source.transform.position = position;
             flash.Source.range = 6.0f * rifleScale;
             flash.Source.intensity = flash.Peak;
             flash.Source.enabled = true;
         }
 
-        private void SpawnRifleFx(Vector3 point, Vector3 direction, float rifleScale, int seed, float smoke)
+        private void SpawnRifleFx(Vector3 point, Vector3 direction, float rifleScale, int seed, float smoke, Color tint)
         {
             testRifleShots++;
             RifleFx fx = rifleEffects.Find(v => !v.Active);
@@ -2271,6 +2307,7 @@ namespace Rts.Ui
             fx.Scale = rifleScale;
             fx.SmokeAlpha = Mathf.Clamp(.76f + smoke * .24f, .76f, .96f);
             fx.Variation = Math.Abs(seed) % rifleData.rows;
+            fx.Tint = tint;
             fx.Active = true;
         }
 
@@ -2304,7 +2341,8 @@ namespace Rts.Ui
                     alive = true;
                     PositionRifleQuad(fx.ApiQuad, camera, fx.Origin, rifleData.api[index], side, drawScale, .45f);
                     fx.ApiQuad.sharedMaterial = rifleApiPages[index];
-                    rifleTileValues.SetColor("_Color", RifleFlameTint);
+                    rifleTileValues.SetColor("_Color", fx.Tint);
+                    rifleTileValues.SetFloat("_TintRgb", fx.Tint == RifleRedTint ? 1f : 0f);
                     rifleTileValues.SetFloat("_Glow", RifleFlameGlow);
                     rifleTileValues.SetFloat("_Tile", fx.Variation * rifleData.cols + apiAge * (rifleData.cols - 1));
                     fx.ApiQuad.SetPropertyBlock(rifleTileValues);
@@ -2319,6 +2357,7 @@ namespace Rts.Ui
                     PositionRifleQuad(fx.AsapQuad, camera, fx.Origin, rifleData.asap[index], side, fx.Scale * Mathf.Lerp(1f, zoomBoost, .5f), .32f);
                     fx.AsapQuad.sharedMaterial = rifleAsapPages[index];
                     rifleTileValues.SetColor("_Color", new Color(1f, 1f, 1f, fx.SmokeAlpha));
+                    rifleTileValues.SetFloat("_TintRgb", 0f);
                     rifleTileValues.SetFloat("_Glow", 1.48f);
                     rifleTileValues.SetFloat("_Tile", asapAge * (asapTiles - 1));
                     fx.AsapQuad.SetPropertyBlock(rifleTileValues);
@@ -2784,6 +2823,7 @@ namespace Rts.Ui
                     PositionRifleQuad(fx.AsapQuad, camera, fx.Origin, td.asap[index], side, fx.Scale, asapExtra);
                     fx.AsapQuad.sharedMaterial = asapPages[index];
                     rifleTileValues.SetColor("_Color", new Color(1f, 1f, 1f, fx.SmokeAlpha));
+                    rifleTileValues.SetFloat("_TintRgb", 0f);
                     rifleTileValues.SetFloat("_Glow", 1.48f);
                     rifleTileValues.SetFloat("_Tile", asapAge * (asapTiles - 1));
                     fx.AsapQuad.SetPropertyBlock(rifleTileValues);
@@ -3246,9 +3286,12 @@ namespace Rts.Ui
         // LateUpdate advances the clock before drawing. Keep the first flash visible even on a slow frame.
         private float ImpactStart => clock + (paused ? 0 : Mathf.Max(0, Mathf.Min(.1f, Time.unscaledDeltaTime) - 1f / 30f));
 
+        private static readonly Unity.Profiling.ProfilerMarker MarkLate = new("RTS.CombatFx");
+
         private void LateUpdate()
         {
             if (terrain == null) return;
+            using var marker = MarkLate.Auto();
             float dt = paused ? 0f : Mathf.Min(.1f, Time.unscaledDeltaTime);
             clock += dt;
             int count = 0;

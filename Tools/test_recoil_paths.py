@@ -17,7 +17,11 @@ from PIL import Image
 
 PROJECT = Path(__file__).resolve().parents[1]
 V3 = PROJECT.parent / "rts-pc-v3"
-ENGINE = V3 / ".deps/recoil/2026.09.03"
+# Engine: our Recoil fork (recoil-fork/engine, GPL: squad movement in C++, user decision 2026-12-21), else the
+# official 2026.09.03 build. EXPERIMENTAL_RECOIL_ENGINE: another engine folder (comparisons).
+FORK_ENGINE = PROJECT.parent / "recoil-fork/engine"
+ENGINE = Path(os.environ["EXPERIMENTAL_RECOIL_ENGINE"]) if os.environ.get("EXPERIMENTAL_RECOIL_ENGINE") \
+    else FORK_ENGINE if (FORK_ENGINE / "spring-headless.exe").is_file() else V3 / ".deps/recoil/2026.09.03"
 COMPILER = V3 / ".deps/pymapconv/0.6.3"
 WORK = PROJECT / "Logs/Pathfinding"
 ASSETS = PROJECT / "Assets/Resources/PathTest"
@@ -134,17 +138,30 @@ end
 """
 
 
+def compiled_size(meters):
+    # SMF maps are whole multiples of 128 squares (1 m = 1 square = 8 elmos). Larger editor maps (Sundering Pass,
+    # 3000 m) are padded on the +X/+Z side with blocked ground, so Unity's x + width/2 conversion stays the same.
+    return -(-meters // 128) * 128
+
+
 def map_dimensions(config):
+    """(width, compiled depth, playable depth) in metres; the compiled width is map_width()."""
     if "width" in config:
-        return config["width"], config["depth"], config["depth"]
+        return config["width"], compiled_size(config["depth"]), config["depth"]
     return (*MAP_SIZE, PLAYABLE_HEIGHT)
+
+
+def map_width(config):
+    return compiled_size(config["width"]) if "width" in config else MAP_SIZE[0]
 
 
 def raster_mask(config, closed):
     w, h, playable = map_dimensions(config)
-    y, x = np.mgrid[1-playable//2:h-playable//2:2, 1-w//2:w//2:2]
-    result = np.zeros((h//2, w//2), np.uint8)
+    full = map_width(config)
+    y, x = np.mgrid[1-playable//2:h-playable//2:2, 1-w//2:full-w//2:2]
+    result = np.zeros((h//2, full//2), np.uint8)
     result[y >= playable//2] = 1
+    result[x >= w//2] = 1
     for b in config["blockers"] + ([BARRIER] if closed else []):
         result[(abs(x-b["x"]) < b["width"]/2) & (abs(y-b["y"]) < b["depth"]/2)] = 1
     x0, y0 = x[0, 0], y[0, 0]
@@ -167,18 +184,27 @@ def compile_map(config, dest=None, ground=None):
     (dest / "resources").mkdir(exist_ok=True)
     for f in ("nvdxt.exe", "resources/geovent.bmp"):
         shutil.copy2(COMPILER / f, dest / f)
-    width, height, playable = map_dimensions(config)
-    # Preserve original 2m vertices and interpolate the intervals between them.
-    src = np.array(config["heights"]).reshape(playable//2+1, width//2+1)
-    heights = np.array([np.interp(np.arange(width+1), np.arange(0,width+1,2), row) for row in src])
+    source_width, height, playable = map_dimensions(config)
+    width = map_width(config)
+    # Preserve original 2m vertices and interpolate the intervals between them (padding repeats the edge).
+    src = np.array(config["heights"]).reshape(playable//2+1, source_width//2+1)
+    heights = np.array([np.interp(np.arange(width+1), np.arange(0,source_width+1,2), row) for row in src])
     heights = np.array([np.interp(np.arange(height+1), np.arange(0,playable+1,2), row) for row in heights.T]).T * 8
     # A constant datum shift avoids Recoil treating slightly low ground as water.
     low, high = 0, 256 if "width" in config else 96
+    # The height range must hold the highest ground: Sundering Pass reaches 44.7 m and a fixed 256-elmo range (31 m)
+    # flattened its ridges in Recoil, so units and shots up there flew metres under Unity's ground (user 2026-12-21:
+    # "di permukaan tinggi ... pelurunya pada meluncur kebawah permukaan"). Maps that fit keep 256 (same compile).
+    top = float(heights.max()) + 8
+    while top > high - 8:
+        high += 128
     np.rint((heights+8)*65535/(high-low)).clip(0,65535).astype("<u2").tofile(dest/"height.raw")
     # The diagnostic map only needs a valid surface texture. Unity uses the 2K+ Blender export.
-    image = Image.open(ground or ASSETS/"Ground.png").convert("RGB").transpose(Image.Transpose.FLIP_TOP_BOTTOM)
     preview = Image.new("RGB", (width*8,height*8), (53,59,42))
-    preview.paste(image.resize((width*8,playable*8)), (0,0))
+    if width <= 2048:
+        # Headless Recoil never draws it; maps over 2 km keep the flat colour (a 24k texture is ~2 GB in memory).
+        image = Image.open(ground or ASSETS/"Ground.png").convert("RGB").transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        preview.paste(image.resize((source_width*8,playable*8)), (0,0))
     preview.save(dest/"ground.bmp")
     preview.resize((1024,1024)).save(dest/"minimap.bmp")
     Image.fromarray(raster_mask(config, False)).convert("RGB").save(dest/"type.bmp")
@@ -192,7 +218,7 @@ def compile_map(config, dest=None, ground=None):
         subprocess.run([COMPILER/"pymapconv.exe","-t","ground.bmp","-a","height.raw","-y","type.bmp",
                         "-m","metal.bmp","-k","features.lua","-r","grass.bmp","-p","minimap.bmp",
                         "-o","galangan.smf","-n",str(low),"-x",str(high),"-q","1"],
-                       cwd=dest, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=300)
+                       cwd=dest, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=300 * max(1, (width * height) >> 20))
     assert "All Done!" in (dest/"compile.log").read_text(errors="replace"), "See compiler/compile.log"
     return dest
 
@@ -200,8 +226,8 @@ def compile_map(config, dest=None, ground=None):
 def package_map(dest, output, config, closed, name=None):
     smf = bytearray((dest/"galangan.smf").read_bytes())
     width, height = struct.unpack_from("<ii", smf,24)
-    _, _, playable = map_dimensions(config)
-    assert (width,height) == map_dimensions(config)[:2], (width,height)
+    source_width, _, playable = map_dimensions(config)
+    assert (width,height) == (map_width(config), map_dimensions(config)[1]), (width,height)
     type_offset, = struct.unpack_from("<i",smf,56)
     mask = raster_mask(config,closed)
     # The blocked-cell grid (blockers, trees, rocks) is written here on every launch, so changing only
@@ -211,7 +237,7 @@ def package_map(dest, output, config, closed, name=None):
     name = name or "Galangan QTPFS " + ("Closed" if closed else "Open")
     starts = config.get("starts") if "width" in config else [START, GOAL]
     team_defs = ",".join(
-        "[%d]={startPos={x=%d,z=%d}}" % (i, (x + width/2)*8, (z + playable/2)*8)
+        "[%d]={startPos={x=%d,z=%d}}" % (i, (x + source_width/2)*8, (z + playable/2)*8)
         for i, (x, z) in enumerate(starts)
     )
     info = """return {

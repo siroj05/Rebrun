@@ -40,6 +40,7 @@ Shader "RTS/Map Terrain"
         _L7P("L7 params", Vector) = (4, 0, 1, 0)
         _L7T("L7 tint", Vector) = (1, 1, 1, 0.1)
         // x: auto cliff layer on/off, y: layer index, z/w: up.y where it starts / is complete.
+        _SunderingSand("Sundering Pass sand", Float) = 0
         _Cliff("Auto cliff", Vector) = (1, 6, 0.93, 0.85)
         // Editor overlays. _Slope: x on, y cos(limit). _Brush: x, z, radius, on.
         _Slope("Slope overlay", Vector) = (0, 0.8829, 0, 0)
@@ -188,6 +189,7 @@ Shader "RTS/Map Terrain"
             float4 _L0T, _L1T, _L2T, _L3T, _L4T, _L5T, _L6T, _L7T;
             // Layer target colour (linear) and photo contrast around it (1 = photo as is).
             float4 _L0C, _L1C, _L2C, _L3C, _L4C, _L5C, _L6C, _L7C;
+            float _SunderingSand;
             float4 _Cliff, _Slope, _Brush, _BrushColor;
 
             struct Attributes { float4 positionOS : POSITION; half3 normalOS : NORMAL; float2 uv : TEXCOORD0; };
@@ -254,11 +256,49 @@ Shader "RTS/Map Terrain"
             }
             #define SAMPLE_TILE(tex, smp, plane, dx, dy, size, degrees)                 SAMPLE_TEXTURE2D_GRAD(tex, smp, Tile(plane, size, degrees), TileGrad(dx, size, degrees), TileGrad(dy, size, degrees))
 
+            // Offsets are keyed to the vertices of a triangular grid. Neighbouring triangles
+            // share offsets at the edge, and the same samples drive both albedo and normals.
+            void SunderingSediment(TEXTURE2D_PARAM(col, smp), TEXTURE2D(nor), float4 prm,
+                                   float2 world, float2 dx, float2 dy, out half3 color, out half3 normal)
+            {
+                float2 uv = Tile(world, prm.x, prm.y);
+                float2 gx = TileGrad(dx, prm.x, prm.y);
+                float2 gy = TileGrad(dy, prm.x, prm.y);
+                float2 st = float2(uv.x - uv.y * 0.57735027, uv.y * 1.15470054);
+                float2 cell = floor(st), f = frac(st);
+                float z = 1.0 - f.x - f.y;
+                float2 corner = cell + (z < 0 ? 1.0 : 0.0);
+                float3 w = z < 0 ? float3(-z, 1 - f.y, 1 - f.x) : float3(z, f.x, f.y);
+                w *= w;
+                w /= dot(w, float3(1, 1, 1));
+                float2 a = uv + Hash2(corner);
+                float2 b = uv + Hash2(cell + float2(1, 0));
+                float2 c = uv + Hash2(cell + float2(0, 1));
+                color = SAMPLE_TEXTURE2D_GRAD(col, smp, a, gx, gy).rgb * w.x
+                      + SAMPLE_TEXTURE2D_GRAD(col, smp, b, gx, gy).rgb * w.y
+                      + SAMPLE_TEXTURE2D_GRAD(col, smp, c, gx, gy).rgb * w.z;
+                normal = normalize(UnpackNormalScale(SAMPLE_TEXTURE2D_GRAD(nor, smp, a, gx, gy), prm.z) * w.x
+                                 + UnpackNormalScale(SAMPLE_TEXTURE2D_GRAD(nor, smp, b, gx, gy), prm.z) * w.y
+                                 + UnpackNormalScale(SAMPLE_TEXTURE2D_GRAD(nor, smp, c, gx, gy), prm.z) * w.z);
+
+                // Broad bands of windblown sediment remain visible beyond the detail texture's mip range.
+                float2 drift = float2(world.x + 0.37 * world.y, world.y - 0.37 * world.x);
+                drift.y += 74.0 * Gradient(world * 0.0035 + 18.1);
+                float ridge = Noise(drift * float2(0.46, 1.05) + 41.3, 0.011);
+                float silt = Noise(drift * float2(0.4, 1.7) + ridge * 23, 0.025);
+                float wash = smoothstep(0.19, 0.81, ridge * 0.71 + silt * 0.29);
+                color *= lerp(half3(0.84, 0.74, 0.64), half3(1.26, 1.23, 1.17), wash);
+            }
+
             // One kit layer: the photo at two scales and rotations (no visible tiling), or box projection.
-            void SampleLayer(TEXTURE2D_PARAM(col, smp), TEXTURE2D(nor), float4 prm, float3 p, float3 dx, float3 dy,
+            void SampleLayer(int layer, TEXTURE2D_PARAM(col, smp), TEXTURE2D(nor), float4 prm, float3 p, float3 dx, float3 dy,
                              half3 up, float blend, out half3 color, out half3 normal)
             {
-                if (prm.w > 0.5)
+                [branch] if ((layer == 4 || layer == 5) && _SunderingSand > 0.5)
+                {
+                    SunderingSediment(TEXTURE2D_ARGS(col, smp), nor, prm, p.xz, dx.xz, dy.xz, color, normal);
+                }
+                else if (prm.w > 0.5)
                 {
                     half3 w = pow(abs(up), 4.0);
                     w /= (w.x + w.y + w.z);
@@ -282,7 +322,7 @@ Shader "RTS/Map Terrain"
                 [branch] if (weight > 0.004) \
                 { \
                     half3 c, n; \
-                    SampleLayer(TEXTURE2D_ARGS(_L##i, sampler_linear_repeat), _L##i##N, _L##i##P, p, dpx, dpy, up, blend, c, n); \
+                    SampleLayer(i, TEXTURE2D_ARGS(_L##i, sampler_linear_repeat), _L##i##N, _L##i##P, p, dpx, dpy, up, blend, c, n); \
                     half3 lc = c * _L##i##T.rgb; \
                     lc = _L##i##C.rgb * pow(max(lc / max(_L##i##C.rgb, 1e-3), 0), _L##i##C.w); \
                     albedo += lc * weight; \

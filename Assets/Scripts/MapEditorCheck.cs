@@ -19,7 +19,7 @@ namespace Rts.Ui
     /// editor-check-report.txt next to the request, then quits Unity if the request asks for it.
     /// </summary>
     [InitializeOnLoad]
-    internal sealed class MapEditorCheck : MonoBehaviour
+    internal sealed partial class MapEditorCheck : MonoBehaviour
     {
         [Serializable] private sealed class Request { public string stage = "all"; public bool quit = true; public string map = ""; public string unit = ""; }
 
@@ -70,9 +70,15 @@ namespace Rts.Ui
 
         private IEnumerator Start()
         {
+            // The checks read the squad logs; normal play leaves them off (SquadLog).
+            if (Environment.GetEnvironmentVariable("EXPERIMENTAL_REGU_LOG") != "0")
+            {
+                Environment.SetEnvironmentVariable("EXPERIMENTAL_REGU_LOG", "1");
+                SquadLog.Enabled = true;
+            }
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "poseinfanteri")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             if (request.stage is "diag") yield return Diagnose();
             if (request.stage is "look" or "visual") yield return Looks();
@@ -82,6 +88,7 @@ namespace Rts.Ui
             if (request.stage is "shots") yield return ShotsRun();
             if (request.stage is "t2shells" && ui != null) yield return HeavyShellsRun(ui);
             if (request.stage is "artileriroket" && ui != null) yield return RocketArtilleryRun(ui);
+            if (request.stage is "arc" && ui != null) yield return ArtilleryArcRun(ui);
             if (request.stage is "efeksenapan" && ui != null) yield return RifleFxRun(ui);
             if (request.stage is "efekbazooka" && ui != null) yield return BazookaFxRun(ui);
             if (request.stage is "efekroketpod" && ui != null) yield return PodRocketFxRun(ui);
@@ -89,6 +96,7 @@ namespace Rts.Ui
             if (request.stage is "efekbenturan" && ui != null) yield return ImpactFxRun(ui);
             if (request.stage is "efekmeriam" && ui != null) yield return CannonFxRun(ui);
             if (request.stage is "poseinfanteri" && ui != null) yield return InfantryPoseRun(ui);
+            if (request.stage is "suara" or "suara1" or "suara2" && ui != null) yield return SoundRun(ui);
             if (request.stage is "anginpohon") yield return TreeWindRun();
             if (request.stage is "kamuflase" && ui != null) yield return CamoRun(ui);
             if (request.stage is "rombongan" && ui != null) yield return GroupRun(ui);
@@ -116,21 +124,41 @@ namespace Rts.Ui
             if (request.stage is "reguslot" && ui != null) yield return SlotHoldRun(ui);
             if (request.stage is "regucampur" && ui != null) yield return MixedSquadRun(ui);
             if (request.stage is "riottank" && ui != null) yield return RiotTankRun(ui);
+            if (request.stage is "mediumf2") yield return MediumF2Run();
+            if (request.stage is "destroyerf2") yield return DestroyerF2Run();
+            if (request.stage is "scoutf2") yield return ScoutF2Run();
+            if (request.stage is "mipmap") yield return MipmapRun();
+            if (request.stage is "engineerf2") yield return EngineerF2Run();
+            if (request.stage is "stripf2") yield return StripF2Run();
+            if (request.stage is "artilleryf2") yield return ArtilleryF2Run();
             if (request.stage is "mediumtank" && ui != null) yield return RiotTankRun(ui, "medium_tank", "mg", "medium-f1");
             if (request.stage is "heavytank" && ui != null) yield return RiotTankRun(ui, "heavy_tank", "mg", "heavy-f1");
             // Tech 2 tank F1 with the user's Super Heavy model (2026-12-19): second part = front right MG station.
             if (request.stage is "lighttank" && ui != null) yield return RiotTankRun(ui, "tank_ringan", "smg", "light-f1");
+            // Gatling Walker F1 (2026-12-20): torso badan, left gun senapan_kiri, Blender run clip.
+            if (request.stage is "gatling" && ui != null) yield return RiotTankRun(ui, "robot_mg_t2_f1", "senapan_kiri", "gatling-f1", "badan");
+            if (request.stage is "sniper" && ui != null) yield return SniperRun();
+            // Elite squads F1 Tech 2 (2026-12-20): run, fight, then one trooper breaks apart close up.
+            if (request.stage is "eliteraider" && ui != null) yield return EliteRun("elite_raider_f1", "robot_infanteri_f2", "elite-raider");
+            if (request.stage is "eliteat" && ui != null) yield return EliteRun("elite_anti_tank_f1", "tank_mbt_t2_f2", "elite-at");
+            // Heavy Tank Destroyer F1 T2 (2026-12-20): casemate gun, the stopped hull turns to the target; 3 team colours.
+            if (request.stage is "td" && ui != null) yield return TankDestroyerRun();
+            // Scale line-up (user 2026-12-21: "jejerin di game skalanya segede apa?").
+            if (request.stage is "jejer" && ui != null) yield return LineUpRun();
             if (request.stage is "superheavy" && ui != null) yield return RiotTankRun(ui, "tank_mbt_t2_f1", "mg_kanan", "superheavy-f1");
             // Rear gun (user 2026-12-19: "uji ulang, gua mau liat tracer nya"): enemy behind, a burst of captures.
             if (request.stage is "superheavyrear" && ui != null) yield return RiotTankRun(ui, "tank_mbt_t2_f1", "belakang", "superheavy-rear");
             // Scout F1 with the user's tracked model (2026-12-19): turret gun plus the hull gun (piece smg).
             if (request.stage is "scout" && ui != null) yield return RiotTankRun(ui, "pengintai", "smg", "scout-f1");
             if (request.stage is "regubelok" && ui != null) yield return TurnSquadRun(ui);
+            if (request.stage is "regujalan" && ui != null) yield return LooseWalkRun(ui);
             if (request.stage is "regupalung" && ui != null) yield return TrenchSquadRun(ui);
             if (request.stage is "regu4" && ui != null) yield return FourSquadsRun(ui);
             if (request.stage is "regubanyak" && ui != null) yield return ManySquadsRun(ui);
             if (request.stage is "regumundur" && ui != null) yield return RetreatRun(ui);
             if (request.stage is "airegu" && ui != null) yield return AiSquadsRun(ui);
+            if (request.stage is "ait2" && ui != null) yield return AiTech2Run(ui);
+            if (request.stage is "ai4v4" && ui != null) yield return AiFourVsFourRun();
             if (request.stage is "mainmenu" && ui != null)
                 foreach (var page in new[] { "main", "settings", "credits", "skirmish" })
                 {
@@ -773,7 +801,7 @@ namespace Rts.Ui
         // and the hull machine gun (weapon 2, front arc) must turn and the squad must lose troopers. Shots: driving,
         // firing. Also run for the Medium Tank F1 (user model 2026-12-17): second part "mg" is the cupola gun on the
         // turret, so its turn is measured in world space (it also turns with the turret).
-        private IEnumerator RiotTankRun(RtsInterface ui, string key = "riot_tank", string second = "smg", string tag = "riot-f1")
+        private IEnumerator RiotTankRun(RtsInterface ui, string key = "riot_tank", string second = "smg", string tag = "riot-f1", string turretName = "turret")
         {
             bool onTurret = second == "mg";
             // Created directly (not through the menu's UI scheduler, which did not tick in this editor session).
@@ -813,7 +841,7 @@ namespace Rts.Ui
                 ? match.GetComponentsInChildren<Transform>(true).Where(t => t.name == name)
                     .OrderBy(t => Vector3.Distance(t.position, match.TestPosition(tank))).FirstOrDefault()
                 : null;
-            var turret = Part("turret");
+            var turret = Part(turretName);
             var smg = Part(second);
             if (turret == null || smg == null) throw new InvalidOperationException($"{key} model lacks turret/{second} parts");
             var turretRest = turret.localRotation;
@@ -834,6 +862,7 @@ namespace Rts.Ui
             yield return new WaitForSecondsRealtime(.3f);
             yield return Capture(world.View, tag + "-jalan.png");
             Note($"RIOT drove {Vector3.Distance(start, match.TestPosition(tank)):0.0} m in 3 s");
+            Note($"RIOT gait: {match.TestGaitInfo()}");
             Spawn("robot_infanteri_f2", 1, enemyAt);
             int enemies0 = 0;
             float turretMax = 0f, smgMax = 0f;
@@ -894,6 +923,1098 @@ namespace Rts.Ui
             // Notes, not throws: an exception inside this coroutine leaves the editor open (it never quits).
             if (turretMax < 5f) Note("ERROR Riot tank turret never turned");
             if (smgMax < 3f) Note($"ERROR {key} {second} never turned");
+        }
+
+        // Medium Tank F2 "138" (2026-12-22): close-ups against the Blender render, drive in a curve (wheels, steering,
+        // radar), then an enemy off to the side: turret, alternating barrels and their kick.
+        private IEnumerator MediumF2Run()
+        {
+            const string key = "medium_tank_f2", tag = "medium-f2";
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
+            catch (Exception exception) { throw new InvalidOperationException("Medium F2 test could not start: " + exception.Message); }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            if (!match.Loaded) throw new InvalidOperationException("Medium F2 test could not load: " + match.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var tankAt = new Vector3(-362f, 0f, -129.5f);
+            void Spawn(string k, int team, Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                Vector2 screen = world.View.WorldToScreenPoint(point);
+                match.ArmSpawn(match.SandboxCatalog().First(entry => entry.Key == k).Id, team, 1);
+                match.Click(screen, false, false);
+                match.Click(screen, true, false);
+            }
+            Pose(world.View, world.SurfaceHeight, tankAt, 40f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            Spawn(key, 0, tankAt);
+            yield return new WaitForSecondsRealtime(1.5f);
+            var ids = match.TestIds(key).ToArray();
+            if (ids.Length != 1) { Note($"ERROR MEDF2 spawned {ids.Length}"); yield break; }
+            int tank = ids[0];
+            var model = match.TestModel(tank);
+            Transform Part(string name) => model.GetComponentsInChildren<Transform>(true).First(t => t.name == name);
+            Note($"MEDF2 triangles {model.GetComponentsInChildren<MeshFilter>(true).Sum(f => f.sharedMesh == null ? 0 : f.sharedMesh.triangles.Length / 3)}, "
+                + $"texture {model.GetComponentInChildren<MeshRenderer>().sharedMaterial.GetTexture("_BaseMap").width} {((Texture2D)model.GetComponentInChildren<MeshRenderer>().sharedMaterial.GetTexture("_BaseMap")).format} + {((Texture2D)model.GetComponentInChildren<MeshRenderer>().sharedMaterial.GetTexture("_Mask")).format}, pbr {model.GetComponentInChildren<MeshRenderer>().sharedMaterial.GetFloat("_Pbr")}");
+            foreach (string name in new[] { "roda_kiri_01", "roda_kanan_02", "turret", "laras_kiri", "moncong", "radar_elevasi" })
+                Note($"MEDF2 {name} at {model.InverseTransformPoint(Part(name).position):F3}");
+            float yaw0 = model.eulerAngles.y;
+            var shots = new[] { ("depan", 7.5f, 24f, 128f), ("samping", 8f, 12f, 90f), ("belakang", 8f, 28f, 320f), ("rts", 32f, 55f, 150f) };
+            match.SetPaused(true);
+            foreach (var (name, distance, pitch, yaw) in shots)
+            {
+                Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), distance, pitch, yaw0 + yaw);
+                yield return new WaitForSecondsRealtime(.6f);
+                yield return Capture(world.View, $"{tag}-{name}.png");
+            }
+            match.SetPaused(false);
+            Transform wheel = Part("roda_kiri_01"), steer = Part("kemudi_kiri"), radar = Part("radar_putar"), dish = Part("radar_elevasi"), turret = Part("turret");
+            Vector3 start = match.TestPosition(tank), last = start;
+            float steerMax = 0f, speedMax = 0f, dishGap = 0f, dishRest = Vector3.Distance(dish.position, radar.position);
+            float radar0 = radar.localEulerAngles.y, wheelTurn = 0f;
+            var wheelLast = wheel.localRotation;
+            match.TestMove(tankAt + new Vector3(24f, 0f, 14f), new[] { tank });
+            bool photographed = false;
+            float begun = Time.realtimeSinceStartup, clock = begun;
+            while (Time.realtimeSinceStartup < begun + 5f)
+            {
+                yield return new WaitForSecondsRealtime(.1f);
+                var now = match.TestPosition(tank);
+                speedMax = Mathf.Max(speedMax, Vector3.Distance(now, last) / (Time.realtimeSinceStartup - clock));
+                (last, clock) = (now, Time.realtimeSinceStartup);
+                steerMax = Mathf.Max(steerMax, Mathf.Abs(Mathf.DeltaAngle(0f, steer.localEulerAngles.y)));
+                wheelTurn += Quaternion.Angle(wheelLast, wheel.localRotation);
+                wheelLast = wheel.localRotation;
+                dishGap = Mathf.Max(dishGap, Mathf.Abs(Vector3.Distance(dish.position, radar.position) - dishRest));
+                if (!photographed && Time.realtimeSinceStartup > begun + 1.2f)
+                {
+                    photographed = true;
+                    match.SetPaused(true);
+                    yield return new WaitForSecondsRealtime(.3f);
+                    Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), 9f, 30f, model.eulerAngles.y + 128f);
+                    yield return new WaitForSecondsRealtime(.3f);
+                    yield return Capture(world.View, tag + "-jalan.png");
+                    match.SetPaused(false);
+                }
+            }
+            Note($"MEDF2 drove {Vector3.Distance(start, last):0.0} m, top {speedMax:0.0} m/s, steering {steerMax:0.0} deg, wheel turned {wheelTurn:0} deg, "
+                + $"radar {Mathf.DeltaAngle(radar0, radar.localEulerAngles.y):0} deg, dish gap {dishGap:0.0000} m");
+            var at = match.TestPosition(tank);
+            var enemyAt = at + new Vector3(6f, 0f, 28f);
+            Pose(world.View, world.SurfaceHeight, (at + enemyAt) * .5f, 40f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.5f);
+            Spawn("tank_mbt_t2_f1", 1, enemyAt);
+            Transform[] guns = { Part("laras_kiri"), Part("laras_kanan") }, mounts = { Part("elevasi_kiri"), Part("elevasi_kanan") };
+            float[] rest = guns.Select((g, i) => Vector3.Distance(g.position, mounts[i].position)).ToArray(), max = new float[2];
+            var kicked = new bool[2];
+            var order = new System.Text.StringBuilder();
+            photographed = false;
+            float turretMax = 0f, end = Time.realtimeSinceStartup + 12f, firstKick = 0f, lastKick = 0f;
+            while (Time.realtimeSinceStartup < end && guns[0] != null)
+            {
+                turretMax = Mathf.Max(turretMax, Mathf.Abs(Mathf.DeltaAngle(0f, turret.localEulerAngles.y)));
+                for (int i = 0; i < 2; i++)
+                {
+                    float kick = rest[i] - Vector3.Distance(guns[i].position, mounts[i].position);
+                    max[i] = Mathf.Max(max[i], kick);
+                    if (kick > .03f && !kicked[i])
+                    {
+                        order.Append(i == 0 ? "L" : "R");
+                        lastKick = Time.realtimeSinceStartup;
+                        if (firstKick == 0f) firstKick = lastKick;
+                    }
+                    kicked[i] = kick > .03f || (kicked[i] && kick > .005f);
+                }
+                if (!photographed && order.Length > 1 && kicked.Any(k => k))
+                {
+                    photographed = true;
+                    match.SetPaused(true);
+                    Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), 10f, 32f, 60f);
+                    yield return Capture(world.View, tag + "-tembak.png");
+                    match.SetPaused(false);
+                }
+                yield return null;
+            }
+            Note($"MEDF2 turret {turretMax:0} deg, shots {order} every {(order.Length > 1 ? (lastKick - firstKick) / (order.Length - 1) : 0f):0.00} s, kick {max[0]:0.000}/{max[1]:0.000} m, gait {match.TestGaitInfo()}");
+        }
+
+        // Tank Destroyer F2 "139" (2026-12-23): close-ups against the Blender render, track phases, then an enemy 60 degrees
+        // off the hull: the stopped hull turns, the gun traverses, fires and kicks back.
+        private IEnumerator DestroyerF2Run()
+        {
+            const string key = "medium_tank_destroyer_f2", tag = "destroyer-f2";
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
+            catch (Exception exception) { throw new InvalidOperationException("Destroyer F2 test could not start: " + exception.Message); }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            if (!match.Loaded) throw new InvalidOperationException("Destroyer F2 test could not load: " + match.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var tankAt = new Vector3(-362f, 0f, -129.5f);
+            void Spawn(string k, int team, Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                Vector2 screen = world.View.WorldToScreenPoint(point);
+                match.ArmSpawn(match.SandboxCatalog().First(entry => entry.Key == k).Id, team, 1);
+                match.Click(screen, false, false);
+                match.Click(screen, true, false);
+            }
+            Pose(world.View, world.SurfaceHeight, tankAt, 40f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            Spawn(key, 0, tankAt);
+            yield return new WaitForSecondsRealtime(1.5f);
+            var ids = match.TestIds(key).ToArray();
+            if (ids.Length != 1) { Note($"ERROR DESF2 spawned {ids.Length}"); yield break; }
+            int tank = ids[0];
+            var model = match.TestModel(tank);
+            Transform Part(string name) => model.GetComponentsInChildren<Transform>(true).First(t => t.name == name);
+            int Triangles(bool all) => model.GetComponentsInChildren<MeshFilter>(all).Sum(f => f.sharedMesh == null ? 0 : f.sharedMesh.triangles.Length / 3);
+            var material = model.GetComponentInChildren<MeshRenderer>().sharedMaterial;
+            var textures = new[] { "_BaseMap", "_Mask" }.Select(n => (Texture2D)material.GetTexture(n)).ToArray();
+            Note($"DESF2 triangles shown {Triangles(false)} (file {Triangles(true)}), pbr {material.GetFloat("_Pbr")}, textures "
+                + string.Join(", ", textures.Select(t => $"{t.width} {t.format} mips {t.mipmapCount}")));
+            foreach (string name in new[] { "roda_kiri_01", "roda_kanan_06", "putar_meriam", "laras", "moncong", "optik" })
+                Note($"DESF2 {name} at {model.InverseTransformPoint(Part(name).position):F3}");
+            float yaw0 = model.eulerAngles.y;
+            var shots = new[] { ("depan", 8.5f, 14f, 137f), ("samping", 8.5f, 12f, 90f), ("belakang", 8.5f, 30f, 320f), ("rts", 32f, 55f, 150f) };
+            match.SetPaused(true);
+            foreach (var (name, distance, pitch, yaw) in shots)
+            {
+                Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), distance, pitch, yaw0 + yaw);
+                yield return new WaitForSecondsRealtime(.6f);
+                yield return Capture(world.View, $"{tag}-{name}.png");
+            }
+            match.SetPaused(false);
+            Vector3 start = match.TestPosition(tank);
+            var phases = new[] { "track_kiri", "track_kiri_1", "track_kiri_2", "track_kiri_3" }.Select(Part).ToArray();
+            var wheel = Part("roda_kiri_02");
+            var wheelLast = wheel.localRotation;
+            int swaps = 0, forward = 0, shown = 0, worst = 1;
+            float wheelTurn = 0f;
+            bool photographed = false;
+            match.TestMove(start + model.forward * 16f, new[] { tank });
+            for (float begun = Time.realtimeSinceStartup; Time.realtimeSinceStartup < begun + 5f;)
+            {
+                int visible = phases.Count(t => t.gameObject.activeInHierarchy && t.GetComponent<MeshRenderer>().enabled);
+                if (visible != 1) worst = visible;
+                int now = Array.FindIndex(phases, t => t.gameObject.activeInHierarchy && t.GetComponent<MeshRenderer>().enabled);
+                if (now != shown) { swaps++; if (now == (shown + 1) % 4) forward++; shown = now; }
+                wheelTurn += Quaternion.Angle(wheelLast, wheel.localRotation);
+                wheelLast = wheel.localRotation;
+                if (!photographed && now == 2 && Time.realtimeSinceStartup > begun + 1.5f)
+                {
+                    photographed = true;
+                    match.SetPaused(true);
+                    yield return new WaitForSecondsRealtime(.3f);
+                    Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), 6f, 8f, model.eulerAngles.y + 137f);
+                    yield return new WaitForSecondsRealtime(.3f);
+                    yield return Capture(world.View, tag + "-jalan.png");
+                    match.SetPaused(false);
+                }
+                yield return null;
+            }
+            var at = match.TestPosition(tank);
+            Note($"DESF2 drove {Vector3.Distance(start, at):0.0} m, track swaps {swaps} ({forward} forward), visible phases {(worst == 1 ? "always 1" : "ERROR " + worst)}, wheel turned {wheelTurn:0} deg");
+            var enemyAt = at + Quaternion.Euler(0f, 60f, 0f) * model.forward * 34f;
+            Pose(world.View, world.SurfaceHeight, (at + enemyAt) * .5f, 45f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.5f);
+            Spawn("pabrik_kendaraan", 1, enemyAt);   // unarmed: only this gun is measured
+            Transform gun = Part("laras"), mount = Part("putar_meriam"), sight = Part("optik"), muzzle = Part("moncong");
+            float gunRest = Vector3.Distance(gun.position, mount.position);   // the parts are siblings in Unity
+            float kickMax = 0f, yawMax = 0f, sightMax = 0f, missMax = 0f, first = 0f, last = 0f, heading0 = model.eulerAngles.y;
+            int kicks = 0;
+            bool kicking = false;
+            photographed = false;
+            float fightStart = Time.realtimeSinceStartup;
+            var log = new System.Text.StringBuilder();
+            int foes = -1;
+            for (float end = Time.realtimeSinceStartup + 16f; Time.realtimeSinceStartup < end && gun != null;)
+            {
+                float kick = gunRest - Vector3.Distance(gun.position, mount.position);
+                int alive = match.TestIdsAnyTeam("pabrik_kendaraan");
+                if (alive != foes) log.Append($" {Time.realtimeSinceStartup - fightStart:0.0}s factories {foes = alive};");
+                kickMax = Mathf.Max(kickMax, kick);
+                yawMax = Mathf.Max(yawMax, Mathf.Abs(Mathf.DeltaAngle(0f, mount.localEulerAngles.y)));
+                sightMax = Mathf.Max(sightMax, Mathf.Abs(Mathf.DeltaAngle(0f, sight.localEulerAngles.y)));
+                if (kick > .05f && !kicking)
+                {
+                    kicks++;
+                    log.Append($" {Time.realtimeSinceStartup - fightStart:0.0}s shot;");
+                    last = Time.realtimeSinceStartup;
+                    if (first == 0f) first = last;
+                    Vector3 aim = muzzle.position - mount.position, want = enemyAt - mount.position;
+                    aim.y = want.y = 0f;
+                    missMax = Mathf.Max(missMax, Vector3.Angle(aim, want));
+                }
+                kicking = kick > .05f || (kicking && kick > .01f);
+                if (!photographed && kicking)
+                {
+                    photographed = true;
+                    match.SetPaused(true);
+                    Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), 14f, 32f, model.eulerAngles.y + 100f);
+                    yield return Capture(world.View, tag + "-tembak.png");
+                    match.SetPaused(false);
+                }
+                yield return null;
+            }
+            if (gun == null) { Note("ERROR DESF2 destroyed during the fight"); yield break; }
+            Note($"DESF2 hull turned {Mathf.Abs(Mathf.DeltaAngle(heading0, model.eulerAngles.y)):0} deg, gun traverse max {yawMax:0.0}, sight max {sightMax:0}, shots {kicks} every {(kicks > 1 ? (last - first) / (kicks - 1) : 0f):0.00} s, "
+                + $"barrel off target at most {missMax:0.0} deg, kick {kickMax:0.000} m");
+            Note("DESF2 log:" + log);
+            if (kicks == 0) Note("ERROR DESF2 gun never fired");
+        }
+
+        // Medium Artillery F2 "141" (2026-12-23): close-ups against the Blender render, track phases, the gun staying in its slot
+        // while the hull rocks, then an enemy 60 m away and 100 degrees off the hull, seen by a scout: the hull turns to it.
+        private IEnumerator ArtilleryF2Run()
+        {
+            const string key = "medium_artileri_f2", tag = "artillery-f2";
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
+            catch (Exception exception) { throw new InvalidOperationException("Artillery F2 test could not start: " + exception.Message); }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            if (!match.Loaded) throw new InvalidOperationException("Artillery F2 test could not load: " + match.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var tankAt = new Vector3(-362f, 0f, -129.5f);
+            void Spawn(string k, int team, Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                Vector2 screen = world.View.WorldToScreenPoint(point);
+                match.ArmSpawn(match.SandboxCatalog().First(entry => entry.Key == k).Id, team, 1);
+                match.Click(screen, false, false);
+                match.Click(screen, true, false);
+            }
+            Pose(world.View, world.SurfaceHeight, tankAt, 40f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            Spawn(key, 0, tankAt);
+            yield return new WaitForSecondsRealtime(1.5f);
+            var ids = match.TestIds(key).ToArray();
+            if (ids.Length != 1) { Note($"ERROR ARTF2 spawned {ids.Length}"); yield break; }
+            int tank = ids[0];
+            var model = match.TestModel(tank);
+            Transform Part(string name) => model.GetComponentsInChildren<Transform>(true).First(t => t.name == name);
+            int Triangles(bool all) => model.GetComponentsInChildren<MeshFilter>(all).Sum(f => f.sharedMesh == null ? 0 : f.sharedMesh.triangles.Length / 3);
+            var material = model.GetComponentInChildren<MeshRenderer>().sharedMaterial;
+            var textures = new[] { "_BaseMap", "_Mask" }.Select(n => (Texture2D)material.GetTexture(n)).ToArray();
+            Note($"ARTF2 triangles shown {Triangles(false)} (file {Triangles(true)}), pbr {material.GetFloat("_Pbr")}, textures "
+                + string.Join(", ", textures.Select(t => $"{t.width} {t.format} mips {t.mipmapCount}")));
+            foreach (string name in new[] { "roda_kiri_01", "roda_kanan_06", "putar_meriam", "laras", "moncong", "optik", "palka" })
+                Note($"ARTF2 {name} at {model.InverseTransformPoint(Part(name).position):F3}");
+            float yaw0 = model.eulerAngles.y;
+            var shots = new[] { ("depan", 9f, 20f, 220f), ("samping", 9f, 10f, 270f), ("belakang", 9f, 30f, 320f), ("rts", 32f, 55f, 150f) };
+            match.SetPaused(true);
+            foreach (var (name, distance, pitch, yaw) in shots)
+            {
+                Pose(world.View, world.SurfaceHeight, match.TestPosition(tank) + model.forward * 2f, distance, pitch, yaw0 + yaw);
+                world.View.transform.position += Vector3.up * 1.6f;
+                yield return new WaitForSecondsRealtime(.6f);
+                yield return Capture(world.View, $"{tag}-{name}.png");
+            }
+            match.SetPaused(false);
+            Vector3 start = match.TestPosition(tank);
+            var phases = new[] { "track_kiri", "track_kiri_1", "track_kiri_2", "track_kiri_3" }.Select(Part).ToArray();
+            var wheel = Part("roda_kiri_02");
+            var wheelLast = wheel.localRotation;
+            int swaps = 0, forward = 0, shown = 0, worst = 1;
+            float wheelTurn = 0f, rock = 0f, slip = 0f;
+            Transform hull = Part("badan"), slot = Part("putar_meriam");
+            Vector3 slotAt = hull.InverseTransformPoint(slot.position);
+            bool photographed = false;
+            match.TestMove(start + model.forward * 16f, new[] { tank });
+            for (float begun = Time.realtimeSinceStartup; Time.realtimeSinceStartup < begun + 5f;)
+            {
+                int visible = phases.Count(t => t.gameObject.activeInHierarchy && t.GetComponent<MeshRenderer>().enabled);
+                if (visible != 1) worst = visible;
+                int now = Array.FindIndex(phases, t => t.gameObject.activeInHierarchy && t.GetComponent<MeshRenderer>().enabled);
+                if (now != shown) { swaps++; if (now == (shown + 1) % 4) forward++; shown = now; }
+                wheelTurn += Quaternion.Angle(wheelLast, wheel.localRotation);
+                wheelLast = wheel.localRotation;
+                rock = Mathf.Max(rock, Quaternion.Angle(Quaternion.identity, hull.parent.localRotation));
+                slip = Mathf.Max(slip, Vector3.Distance(slotAt, hull.InverseTransformPoint(slot.position)));
+                if (!photographed && now == 2 && Time.realtimeSinceStartup > begun + 1.5f)
+                {
+                    photographed = true;
+                    match.SetPaused(true);
+                    yield return new WaitForSecondsRealtime(.3f);
+                    Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), 6f, 8f, model.eulerAngles.y + 137f);
+                    yield return new WaitForSecondsRealtime(.3f);
+                    yield return Capture(world.View, tag + "-jalan.png");
+                    match.SetPaused(false);
+                }
+                yield return null;
+            }
+            var at = match.TestPosition(tank);
+            Note($"ARTF2 drove {Vector3.Distance(start, at):0.0} m, track swaps {swaps} ({forward} forward), visible phases {(worst == 1 ? "always 1" : "ERROR " + worst)}, wheel turned {wheelTurn:0} deg, hull rocks {rock:0.0} deg, gun slips in its slot {slip * 100f:0.0} cm");
+            var enemyAt = at + Quaternion.Euler(0f, 100f, 0f) * model.forward * 60f;
+            Pose(world.View, world.SurfaceHeight, (at + enemyAt) * .5f, 60f, 55f, 0f);
+            yield return new WaitForSecondsRealtime(.5f);
+            Spawn("pengintai_f2", 0, enemyAt + Vector3.Cross(enemyAt - at, Vector3.up).normalized * 27f);   // spotter, too far to shoot
+            Spawn("pabrik_kendaraan", 1, enemyAt);   // unarmed: only this gun is measured
+            Transform gun = Part("laras"), mount = Part("putar_meriam"), sight = Part("optik"), muzzle = Part("moncong");
+            float gunRest = Vector3.Distance(gun.position, mount.position);   // the parts are siblings in Unity
+            float elevation = 0f, kickMax = 0f, yawMax = 0f, sightMax = 0f, missMax = 0f, first = 0f, last = 0f, heading0 = model.eulerAngles.y;
+            int kicks = 0;
+            bool kicking = false;
+            photographed = false;
+            float fightStart = Time.realtimeSinceStartup;
+            var log = new System.Text.StringBuilder();
+            int foes = -1;
+            for (float end = Time.realtimeSinceStartup + 16f; Time.realtimeSinceStartup < end && gun != null;)
+            {
+                float kick = gunRest - Vector3.Distance(gun.position, mount.position);
+                int alive = match.TestIdsAnyTeam("pabrik_kendaraan");
+                if (alive != foes) log.Append($" {Time.realtimeSinceStartup - fightStart:0.0}s factories {foes = alive};");
+                kickMax = Mathf.Max(kickMax, kick);
+                yawMax = Mathf.Max(yawMax, Mathf.Abs(Mathf.DeltaAngle(0f, mount.localEulerAngles.y)));
+                sightMax = Mathf.Max(sightMax, Mathf.Abs(Mathf.DeltaAngle(0f, sight.localEulerAngles.y)));
+                if (kick > .05f && !kicking)
+                {
+                    kicks++;
+                    log.Append($" {Time.realtimeSinceStartup - fightStart:0.0}s shot;");
+                    last = Time.realtimeSinceStartup;
+                    if (first == 0f) first = last;
+                    Vector3 aim = muzzle.position - mount.position, want = enemyAt - mount.position;
+                    aim.y = want.y = 0f;
+                    missMax = Mathf.Max(missMax, Vector3.Angle(aim, want));
+                    elevation = Mathf.Asin(Mathf.Clamp((muzzle.position - mount.position).normalized.y, -1f, 1f)) * Mathf.Rad2Deg;
+                }
+                kicking = kick > .05f || (kicking && kick > .01f);
+                if (!photographed && kicking)
+                {
+                    photographed = true;
+                    match.SetPaused(true);
+                    Pose(world.View, world.SurfaceHeight, match.TestPosition(tank) + model.forward * 3f, 13f, 22f, model.eulerAngles.y + 250f);
+                    world.View.transform.position += Vector3.up * 3f;
+                    yield return Capture(world.View, tag + "-tembak.png");
+                    match.SetPaused(false);
+                }
+                yield return null;
+            }
+            if (gun == null) { Note("ERROR ARTF2 destroyed during the fight"); yield break; }
+            Note($"ARTF2 hull turned {Mathf.Abs(Mathf.DeltaAngle(heading0, model.eulerAngles.y)):0} deg, gun traverse max {yawMax:0.0}, sight max {sightMax:0}, shots {kicks} every {(kicks > 1 ? (last - first) / (kicks - 1) : 0f):0.00} s, "
+                + $"barrel off target at most {missMax:0.0} deg, elevation {elevation:0} deg, kick {kickMax:0.000} m");
+            Note("ARTF2 log:" + log);
+            if (kicks == 0) Note("ERROR ARTF2 gun never fired");
+            // From the factory: the barrel stays level under the door and goes up outside.
+            var plantAt = tankAt + new Vector3(-45f, 0f, 25f);
+            Pose(world.View, world.SurfaceHeight, plantAt, 40f, 55f, 0f);
+            yield return new WaitForSecondsRealtime(.5f);
+            Spawn("pabrik_kendaraan_f2", 0, plantAt);
+            yield return new WaitForSecondsRealtime(1.5f);
+            var plants = match.TestIds("pabrik_kendaraan_f2");
+            if (plants.Length == 0) { Note("ERROR ARTF2 no factory"); yield break; }
+            var plant = match.TestModel(plants[^1]);
+            var before = new HashSet<int>(match.TestIds(key));
+            Note($"ARTF2 factory queued {match.TestProduceKey(plants[^1], key)}");
+            int stage = 0;
+            for (float end = Time.realtimeSinceStartup + 75f; Time.realtimeSinceStartup < end && stage < 3;)
+            {
+                yield return null;
+                int made = match.TestIds(key).FirstOrDefault(id => !before.Contains(id));
+                if (made == 0) continue;
+                var body = match.TestModel(made);
+                float ahead = Vector3.Dot(match.TestPosition(made) - plant.position, plant.forward);
+                if (stage == 0 ? match.TestBuild(made) < .7f : ahead < (stage == 1 ? 5f : 11f)) continue;   // at 5 m the gun cradle and the sight are in the doorway
+                Transform tip = null, root = null;
+                foreach (var t in body.GetComponentsInChildren<Transform>()) { if (t.name == "moncong") tip = t; if (t.name == "putar_meriam") root = t; }
+                Note($"ARTF2 factory: built {match.TestBuild(made):0.00}, tank {ahead:0.0} m ahead, barrel {Mathf.Asin((tip.position - root.position).normalized.y) * Mathf.Rad2Deg:0} deg");
+                match.SetPaused(true);   // also takes the camera from the match, so Pose holds
+                Pose(world.View, world.SurfaceHeight, plant.position + plant.forward * 7f, 6f, 12f, plant.eulerAngles.y + 222f);
+                world.View.transform.position += Vector3.up * 2f;
+                yield return new WaitForSecondsRealtime(.2f);
+                yield return Capture(world.View, $"{tag}-pabrik{++stage}.png");
+                match.SetPaused(false);
+            }
+            if (stage < 3) Note($"ERROR ARTF2 factory stage {stage}");
+        }
+
+        // Scout F2 "140" (2026-12-23): same run as the Destroyer 139, enemy 150 degrees off the hull: only the turret turns.
+        private IEnumerator ScoutF2Run()
+        {
+            const string key = "pengintai_f2", tag = "scout-f2";
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
+            catch (Exception exception) { throw new InvalidOperationException("Scout F2 test could not start: " + exception.Message); }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            if (!match.Loaded) throw new InvalidOperationException("Scout F2 test could not load: " + match.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var tankAt = new Vector3(-362f, 0f, -129.5f);
+            void Spawn(string k, int team, Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                Vector2 screen = world.View.WorldToScreenPoint(point);
+                match.ArmSpawn(match.SandboxCatalog().First(entry => entry.Key == k).Id, team, 1);
+                match.Click(screen, false, false);
+                match.Click(screen, true, false);
+            }
+            Pose(world.View, world.SurfaceHeight, tankAt, 40f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            Spawn(key, 0, tankAt);
+            yield return new WaitForSecondsRealtime(1.5f);
+            var ids = match.TestIds(key).ToArray();
+            if (ids.Length != 1) { Note($"ERROR SCOF2 spawned {ids.Length}"); yield break; }
+            int tank = ids[0];
+            var model = match.TestModel(tank);
+            Transform Part(string name) => model.GetComponentsInChildren<Transform>(true).First(t => t.name == name);
+            int Triangles(bool all) => model.GetComponentsInChildren<MeshFilter>(all).Sum(f => f.sharedMesh == null ? 0 : f.sharedMesh.triangles.Length / 3);
+            var material = model.GetComponentInChildren<MeshRenderer>().sharedMaterial;
+            var textures = new[] { "_BaseMap", "_Mask" }.Select(n => (Texture2D)material.GetTexture(n)).ToArray();
+            Note($"SCOF2 triangles shown {Triangles(false)} (file {Triangles(true)}), pbr {material.GetFloat("_Pbr")}, textures "
+                + string.Join(", ", textures.Select(t => $"{t.width} {t.format} mips {t.mipmapCount}")));
+            foreach (string name in new[] { "roda_kiri_01", "roda_kanan_06", "turret", "laras", "moncong", "palka" })
+                Note($"SCOF2 {name} at {model.InverseTransformPoint(Part(name).position):F3}");
+            float yaw0 = model.eulerAngles.y;
+            var shots = new[] { ("depan", 6f, 38f, 32f), ("samping", 6.5f, 12f, 90f), ("belakang", 6.5f, 30f, 220f), ("rts", 32f, 55f, 150f) };
+            match.SetPaused(true);
+            foreach (var (name, distance, pitch, yaw) in shots)
+            {
+                Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), distance, pitch, yaw0 + yaw);
+                yield return new WaitForSecondsRealtime(.6f);
+                yield return Capture(world.View, $"{tag}-{name}.png");
+            }
+            match.SetPaused(false);
+            Vector3 start = match.TestPosition(tank);
+            var phases = new[] { "track_kiri", "track_kiri_1", "track_kiri_2", "track_kiri_3" }.Select(Part).ToArray();
+            var wheel = Part("roda_kiri_02");
+            var wheelLast = wheel.localRotation;
+            int swaps = 0, forward = 0, shown = 0, worst = 1;
+            float wheelTurn = 0f;
+            bool photographed = false;
+            match.TestMove(start + model.forward * 16f, new[] { tank });
+            for (float begun = Time.realtimeSinceStartup; Time.realtimeSinceStartup < begun + 4f;)
+            {
+                int visible = phases.Count(t => t.gameObject.activeInHierarchy && t.GetComponent<MeshRenderer>().enabled);
+                if (visible != 1) worst = visible;
+                int now = Array.FindIndex(phases, t => t.gameObject.activeInHierarchy && t.GetComponent<MeshRenderer>().enabled);
+                if (now != shown) { swaps++; if (now == (shown + 1) % 4) forward++; shown = now; }
+                wheelTurn += Quaternion.Angle(wheelLast, wheel.localRotation);
+                wheelLast = wheel.localRotation;
+                if (!photographed && now == 2 && Time.realtimeSinceStartup > begun + 1.5f)
+                {
+                    photographed = true;
+                    match.SetPaused(true);
+                    yield return new WaitForSecondsRealtime(.3f);
+                    Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), 6f, 8f, model.eulerAngles.y + 137f);
+                    yield return new WaitForSecondsRealtime(.3f);
+                    yield return Capture(world.View, tag + "-jalan.png");
+                    match.SetPaused(false);
+                }
+                yield return null;
+            }
+            var at = match.TestPosition(tank);
+            Note($"SCOF2 drove {Vector3.Distance(start, at):0.0} m, track swaps {swaps} ({forward} forward), visible phases {(worst == 1 ? "always 1" : "ERROR " + worst)}, wheel turned {wheelTurn:0} deg");
+            var enemyAt = at + Quaternion.Euler(0f, 150f, 0f) * model.forward * 17f;
+            Pose(world.View, world.SurfaceHeight, (at + enemyAt) * .5f, 45f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.5f);
+            Spawn("pabrik_kendaraan", 1, enemyAt);   // unarmed: only this gun is measured
+            Transform gun = Part("laras"), mount = Part("turret"), sight = Part("elevasi_mg"), muzzle = Part("moncong");
+            float gunRest = Vector3.Distance(gun.position, mount.position);   // the parts are siblings in Unity
+            float kickMax = 0f, yawMax = 0f, sightMax = 0f, missMax = 0f, first = 0f, last = 0f, heading0 = model.eulerAngles.y;
+            int kicks = 0;
+            bool kicking = false;
+            photographed = false;
+            float fightStart = Time.realtimeSinceStartup;
+            var log = new System.Text.StringBuilder();
+            int foes = -1;
+            for (float end = Time.realtimeSinceStartup + 7f; Time.realtimeSinceStartup < end && gun != null;)
+            {
+                float kick = gunRest - Vector3.Distance(gun.position, mount.position);
+                int alive = match.TestIdsAnyTeam("pabrik_kendaraan");
+                if (alive != foes) log.Append($" {Time.realtimeSinceStartup - fightStart:0.0}s factories {foes = alive};");
+                kickMax = Mathf.Max(kickMax, kick);
+                yawMax = Mathf.Max(yawMax, Mathf.Abs(Mathf.DeltaAngle(0f, mount.localEulerAngles.y)));
+                sightMax = Mathf.Max(sightMax, Mathf.Abs(Mathf.DeltaAngle(0f, sight.localEulerAngles.y)));
+                if (kick > .025f && !kicking)
+                {
+                    kicks++;
+                    log.Append($" {Time.realtimeSinceStartup - fightStart:0.0}s shot;");
+                    last = Time.realtimeSinceStartup;
+                    if (first == 0f) first = last;
+                    Vector3 aim = muzzle.position - mount.position, want = enemyAt - mount.position;
+                    aim.y = want.y = 0f;
+                    missMax = Mathf.Max(missMax, Vector3.Angle(aim, want));
+                }
+                kicking = kick > .025f || (kicking && kick > .012f);
+                if (!photographed && kicking)
+                {
+                    photographed = true;
+                    match.SetPaused(true);
+                    Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), 14f, 32f, model.eulerAngles.y + 100f);
+                    yield return Capture(world.View, tag + "-tembak.png");
+                    match.SetPaused(false);
+                }
+                yield return null;
+            }
+            if (gun == null) { Note("ERROR SCOF2 destroyed during the fight"); yield break; }
+            Note($"SCOF2 hull turned {Mathf.Abs(Mathf.DeltaAngle(heading0, model.eulerAngles.y)):0} deg, gun traverse max {yawMax:0.0}, mount yaw max {sightMax:0}, shots {kicks} every {(kicks > 1 ? (last - first) / (kicks - 1) : 0f):0.00} s, "
+                + $"barrel off target at most {missMax:0.0} deg, kick {kickMax:0.000} m");
+            Note("SCOF2 log:" + log);
+            if (kicks == 0) Note("ERROR SCOF2 gun never fired");
+        }
+
+        // Mipmap streaming (2026-12-23): texture memory and loaded sizes far, at the RTS camera and close, how long the sharp
+        // texture takes after a jump to close-up, then the frame cost with a crowd (streaming on/off in turns).
+        private IEnumerator MipmapRun()
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
+            catch (Exception exception) { throw new InvalidOperationException("Mipmap test could not start: " + exception.Message); }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            if (!match.Loaded) throw new InvalidOperationException("Mipmap test could not load: " + match.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var origin = new Vector3(-362f, 0f, -129.5f);
+            void Spawn(string k, Vector3 point, int amount = 1)
+            {
+                point.y = world.SurfaceHeight(point);
+                Vector2 screen = world.View.WorldToScreenPoint(point);
+                match.ArmSpawn(match.SandboxCatalog().First(entry => entry.Key == k).Id, 0, amount);
+                match.Click(screen, false, false);
+                match.Click(screen, true, false);
+            }
+            string[] keys = { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "medium_tank", "heavy_tank" };
+            Pose(world.View, world.SurfaceHeight, origin, 45f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            for (int i = 0; i < keys.Length; i++) { Spawn(keys[i], origin + new Vector3(i * 9f - 18f, 0f, 0f)); yield return new WaitForSecondsRealtime(.3f); }
+            yield return new WaitForSecondsRealtime(1.5f);
+            Texture2D Skin(string k) => (Texture2D)match.TestModel(match.TestIds(k).First()).GetComponentInChildren<MeshRenderer>().sharedMaterial.GetTexture("_BaseMap");
+            var skins = keys.Select(Skin).ToArray();
+            string Mb(ulong bytes) => (bytes / 1048576f).ToString("0");
+            string Sizes() => string.Join(" ", skins.Select((t, i) => $"{keys[i]}:{t.width >> t.loadedMipmapLevel}"));
+            void Memory(string at) => Note($"MIP {at}: textures {Mb(Texture.currentTextureMemory)} MB (all mips {Mb(Texture.totalTextureMemory)}, wanted {Mb(Texture.desiredTextureMemory)}, not streamed {Mb(Texture.nonStreamingTextureMemory)}, streamed count {Texture.streamingTextureCount}, budget {QualitySettings.streamingMipmapsMemoryBudget:0}); {Sizes()}");
+            bool Sharp() => skins.All(t => !t.streamingMipmaps || t.loadedMipmapLevel <= t.desiredMipmapLevel);
+            Note($"MIP active {QualitySettings.streamingMipmapsActive}, streaming flag {string.Join(",", skins.Select(t => t.streamingMipmaps))}");
+            match.SetPaused(true);
+            foreach (bool discard in new[] { true, true })
+            {
+                                foreach (var (name, distance) in new[] { ("far", 160f), ("rts", 45f), ("close", 9f), ("far again", 160f) })
+                {
+                    var tank = match.TestPosition(match.TestIds(keys[1]).First());
+                    Pose(world.View, world.SurfaceHeight, tank, distance, name == "close" ? 25f : 50f, 137f);
+                    float begun = Time.realtimeSinceStartup, ready = -1f;
+                    int frames = 0;
+                    float slowest = 0f;
+                    if (name == "close") yield return Capture(world.View, $"mip-{(discard ? "buang" : "simpan")}-awal.png");
+                    var trail = new System.Text.StringBuilder();
+                    int last = -1;
+                    while (Time.realtimeSinceStartup < begun + 3f)
+                    {
+                        yield return null;
+                        frames++;
+                        if (frames > 1) slowest = Mathf.Max(slowest, Time.unscaledDeltaTime * 1000f);
+                        int now = skins[1].width >> skins[1].loadedMipmapLevel;
+                        if (now != last) trail.Append($" {(Time.realtimeSinceStartup - begun) * 1000f:0}ms:{last = now}");
+                        if (ready < 0f && frames > 3 && Sharp()) ready = Time.realtimeSinceStartup - begun;
+                    }
+                    Memory($"discard {discard} {name}, ready {ready * 1000f:0} ms, slowest frame {slowest:0} ms, destroyer{trail}");
+                    if (name == "close") yield return Capture(world.View, $"mip-{(discard ? "buang" : "simpan")}-akhir.png");
+                }
+            }
+            match.SetPaused(false);
+            for (int i = 0; i < 24; i++)
+            {
+                Spawn(keys[i % keys.Length], origin + new Vector3(i % 6 * 14f - 35f, 0f, i / 6 * 13f - 20f), 5);
+                yield return new WaitForSecondsRealtime(.12f);
+            }
+            Pose(world.View, world.SurfaceHeight, origin, 60f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(4f);
+            Note($"MIP crowd {keys.Sum(k => match.TestIds(k).Length)} tanks");
+            var cost = new List<float>[] { new(), new() };
+            for (int round = 0; round < 8; round++)
+            {
+                QualitySettings.streamingMipmapsActive = round % 2 == 0;
+                yield return new WaitForSecondsRealtime(.7f);
+                for (float end = Time.realtimeSinceStartup + 2f; Time.realtimeSinceStartup < end;) { yield return null; cost[round % 2].Add(Time.unscaledDeltaTime * 1000f); }
+            }
+            QualitySettings.streamingMipmapsActive = true;
+            foreach (var list in cost) list.Sort();
+            Note($"MIP frame median: streaming {cost[0][cost[0].Count / 2]:0.00} ms, off {cost[1][cost[1].Count / 2]:0.00} ms");
+            Memory("crowd");
+        }
+
+        // Team strips of the green F2 units (2026-12-23): both teams side by side, at the RTS camera and close.
+        private IEnumerator StripF2Run()
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
+            catch (Exception exception) { throw new InvalidOperationException("Strip test could not start: " + exception.Message); }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            if (!match.Loaded) throw new InvalidOperationException("Strip test could not load: " + match.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var origin = new Vector3(-362f, 0f, -129.5f);
+            world.Suspended = true;
+            Pose(world.View, world.SurfaceHeight, origin, 30f, 55f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            var keys = new[] { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2" };
+            match.SetPaused(false);
+            for (int team = 0; team < 2; team++)
+                for (int i = 0; i < keys.Length; i++)
+                {
+                    var point = origin + new Vector3((i - (keys.Length - 1) * .5f) * 9f, 0f, team == 0 ? -6f : 6f);
+                    point.y = world.SurfaceHeight(point);
+                    Vector2 screen = world.View.WorldToScreenPoint(point);
+                    match.ArmSpawn(match.SandboxCatalog().First(entry => entry.Key == keys[i]).Id, team, 1);
+                    match.Click(screen, false, false);
+                    match.Click(screen, true, false);
+                }
+            for (float end = Time.realtimeSinceStartup + 4f; Time.realtimeSinceStartup < end && match.TestIds(keys[^1]).Length == 0;) yield return null;
+            yield return new WaitForSecondsRealtime(.25f);
+            match.SetPaused(true);
+            foreach (string key in keys) Note($"STRIP {key} {match.TestIds(key).Length}");
+            foreach (var (name, scale, pitch, yaw) in new[] { ("dekat", 11f, 42f, 25f), ("rts", 47f, 55f, 0f), ("jauh", 75f, 58f, 0f) })
+            {
+                Pose(world.View, world.SurfaceHeight, origin, scale, pitch, yaw);
+                yield return new WaitForSecondsRealtime(.8f);
+                yield return Capture(world.View, $"strip-{name}.png");
+            }
+            // Radar jammer ring of the Medium Tank F2 (dashed violet, 40 m) with its weapon range (38 m).
+            match.TestSelectIds(match.TestIds(keys[0])[0]);
+            Pose(world.View, world.SurfaceHeight, origin, 47f, 55f, 0f);
+            yield return new WaitForSecondsRealtime(.8f);
+            Note($"STRIP selected: {match.SelectionText}");
+            yield return Capture(world.View, "strip-jammer.png");
+        }
+
+        // Engineer F2 "73" (2026-12-23): close-ups, drive, then buildings of different width: both arms must point forward at the
+        // work, with neither laser through the cab or hull; at rest again afterwards.
+        private IEnumerator EngineerF2Run()
+        {
+            const string key = "tank_insinyur_f2", tag = "engineer-f2";
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
+            catch (Exception exception) { throw new InvalidOperationException("Engineer F2 test could not start: " + exception.Message); }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            if (!match.Loaded) throw new InvalidOperationException("Engineer F2 test could not load: " + match.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var origin = new Vector3(-362f, 0f, -129.5f);
+            Pose(world.View, world.SurfaceHeight, origin, 40f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            var known = new HashSet<int>(match.TestIds(key));
+            var spot = origin; spot.y = world.SurfaceHeight(spot);
+            Vector2 screen = world.View.WorldToScreenPoint(spot);
+            match.ArmSpawn(match.SandboxCatalog().First(entry => entry.Key == key).Id, 0, 1);
+            match.Click(screen, false, false);
+            match.Click(screen, true, false);
+            yield return new WaitForSecondsRealtime(1.5f);
+            var fresh = match.TestIds(key).Where(id => !known.Contains(id)).ToArray();
+            if (fresh.Length != 1) { Note($"ERROR ENGF2 spawned {fresh.Length}"); yield break; }
+            int unit = fresh[0];
+            var model = match.TestModel(unit);
+            Transform Part(string name) => model.GetComponentsInChildren<Transform>(true).First(t => t.name == name);
+            var skin = model.GetComponentInChildren<MeshRenderer>().sharedMaterial;
+            Note($"ENGF2 triangles {model.GetComponentsInChildren<MeshFilter>(true).Sum(f => f.sharedMesh == null ? 0 : f.sharedMesh.triangles.Length / 3)}, "
+                + $"{((Texture2D)skin.GetTexture("_BaseMap")).format} {skin.GetTexture("_BaseMap").width}, pbr {skin.GetFloat("_Pbr")}");
+            foreach (string name in new[] { "roda_kiri_depan", "kabin", "nano", "nano_kanan" }) Note($"ENGF2 {name} at {model.InverseTransformPoint(Part(name).position):F3}");
+            world.Suspended = true;   // the match camera stays off: only Pose moves the view
+            foreach (var (name, pitch, yaw) in new[] { ("depan", 18f, 215f), ("belakang", 28f, 40f) })
+            {
+                Pose(world.View, world.SurfaceHeight, match.TestPosition(unit) + Vector3.up * 1.4f, 9f, pitch, model.eulerAngles.y + yaw);
+                yield return new WaitForSecondsRealtime(.6f);
+                yield return Capture(world.View, $"{tag}-{name}.png");
+            }
+            var wheel = Part("roda_kiri_depan"); var wheelLast = wheel.localRotation; float turned = 0f;
+            Vector3 start = match.TestPosition(unit);
+            match.TestMove(start + model.forward * 10f, new[] { unit });
+            for (float end = Time.realtimeSinceStartup + 3.5f; Time.realtimeSinceStartup < end;)
+            { yield return null; turned += Quaternion.Angle(wheelLast, wheel.localRotation); wheelLast = wheel.localRotation; }
+            Note($"ENGF2 drove {Vector3.Distance(start, match.TestPosition(unit)):0.0} m, wheel turned {turned:0} deg");
+            // Hull and cab as colliders: a ray along each laser must not hit them.
+            var solid = new[] { "badan", "kabin" }.Select(n => { var c = Part(n).gameObject.AddComponent<MeshCollider>(); c.sharedMesh = Part(n).GetComponent<MeshFilter>().sharedMesh; return c; }).ToArray();
+            var tips = new[] { "nano", "nano_kanan" }.Select(Part).ToArray();
+            var barrels = new[] { "laras_laser_kiri", "laras_laser_kanan" }.Select(Part).ToArray();
+            var sites = new[] { ("menara_pertahanan_f2", new Vector3(20f, 0f, 6f)), ("konverter_besi_f2", new Vector3(-6f, 0f, -20f)), ("pabrik_robot_f2", new Vector3(-24f, 0f, -22f)) };
+            foreach (var (building, away) in sites)
+            {
+                var site = match.TestPosition(unit) + away;
+                string placed = match.TestBuildAt(unit, building, site);
+                float begun = Time.realtimeSinceStartup;
+                while (match.TestBuildTarget(unit) == null && Time.realtimeSinceStartup < begun + 14f) yield return null;
+                if (match.TestBuildTarget(unit) == null) { Note($"ERROR ENGF2 never started {building} ({placed})"); continue; }
+                yield return new WaitForSecondsRealtime(1.2f);
+                int frames = 0, behind = 0; var hits = new int[4]; var where = new List<string>(); float yawMax = 0f, offMax = 0f; bool photographed = false; float width = 0f;
+                for (float end = Time.realtimeSinceStartup + 5f; Time.realtimeSinceStartup < end;)
+                {
+                    yield return null;
+                    var target = match.TestBuildTarget(unit);
+                    if (target == null) break;
+                    var lasers = match.TestLaserEnds(unit);
+                    if (lasers == null) continue;
+                    Physics.SyncTransforms();
+                    for (int i = 0; i < 2; i++)
+                    {
+                        frames++;
+                        var ray = new Ray(tips[i].position, lasers[i] - tips[i].position);
+                        for (int c = 0; c < 2; c++)
+                            if (solid[c].Raycast(ray, out var hit, Vector3.Distance(lasers[i], tips[i].position)) && hits[i * 2 + c]++ % 60 == 0 && where.Count < 8)
+                                where.Add($"{(i == 0 ? "+x" : "-x")} {solid[c].name} hit {model.InverseTransformPoint(hit.point):F2} tip {model.InverseTransformPoint(tips[i].position):F2} end {model.InverseTransformPoint(lasers[i]):F1}");
+                        if (Vector3.Dot(barrels[i].forward, model.forward) <= 0f) behind++;
+                        yawMax = Mathf.Max(yawMax, Mathf.Abs(Mathf.DeltaAngle(model.eulerAngles.y, barrels[i].eulerAngles.y)));
+                        offMax = Mathf.Max(offMax, Vector3.Angle(barrels[i].forward, ray.direction));
+                    }
+                    if (!photographed && Time.realtimeSinceStartup > end - 3.5f)
+                    {
+                        photographed = true;
+                        Vector3 at = match.TestPosition(unit);
+                        width = Vector3.Distance(at, target.position);
+                        Pose(world.View, world.SurfaceHeight, Vector3.Lerp(at, target.position, .45f) + Vector3.up, 9f, 30f, model.eulerAngles.y + 130f);
+                        yield return Capture(world.View, $"{tag}-{building}.png");
+                    }
+                }
+                Note($"ENGF2 {building}: distance {width:0.0} m, laser frames {frames}, hits +x hull/cab {hits[0]}/{hits[1]}, -x hull/cab {hits[2]}/{hits[3]}, pointing back {behind}, yaw max {yawMax:0} deg, barrel off laser {offMax:0.0} deg");
+                foreach (string line in where) Note("ENGF2   " + line);
+                if (frames == 0 || behind > 0) Note("ERROR ENGF2 lasers");
+                match.TestStop(unit);
+                yield return new WaitForSecondsRealtime(1f);
+            }
+            Note($"ENGF2 rest again: nano at {model.InverseTransformPoint(tips[0].position):F3}");
+        }
+
+        // Heavy Tank Destroyer F1 T2 (2026-12-20): drive (track phases), close-ups in three team colours, then an enemy
+        // tank 90 degrees off the hull: the hull must turn while stopped, the casemate gun fires and kicks back.
+        private IEnumerator TankDestroyerRun()
+        {
+            const string key = "tank_destroyer_t2_f1", tag = "td-t2-f1";
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
+            catch (Exception exception) { throw new InvalidOperationException("TD test could not start: " + exception.Message); }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            if (!match.Loaded) throw new InvalidOperationException("TD test could not load: " + match.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var tankAt = new Vector3(-362f, 0f, -129.5f);
+            int Definition(string k) => match.SandboxCatalog().First(entry => entry.Key == k).Id;
+            Vector2 ScreenOf(Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                var screen = world.View.WorldToScreenPoint(point);
+                return new Vector2(screen.x, screen.y);
+            }
+            void Spawn(string k, int team, Vector3 point)
+            {
+                match.ArmSpawn(Definition(k), team, 1);
+                match.Click(ScreenOf(point), false, false);
+                match.Click(ScreenOf(point), true, false);
+            }
+            Pose(world.View, world.SurfaceHeight, tankAt, 40f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            Spawn(key, 0, tankAt);
+            yield return new WaitForSecondsRealtime(1.5f);
+            var ids = match.TestIds(key).ToArray();
+            if (ids.Length != 1) { Note($"ERROR TD spawned {ids.Length}"); yield break; }
+            int tank = ids[0];
+            var model = match.TestModel(tank);
+            Transform Part(string name) => model.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == name);
+            Note($"TD drive rigs: {match.TestDriveRigs()}");
+            var renderers = model.GetComponentsInChildren<MeshRenderer>(true);
+            Note($"TD model renderers {renderers.Length}, triangles {model.GetComponentsInChildren<MeshFilter>(true).Sum(f => f.sharedMesh == null ? 0 : f.sharedMesh.triangles.Length / 3)} (all phases)");
+            Vector3 start = match.TestPosition(tank);
+            match.TestMove(tankAt + Vector3.right * 14f, new[] { tank });
+            var phases = new[] { "track_kiri", "track_kiri_1", "track_kiri_2", "track_kiri_3" }.Select(Part).ToArray();
+            int phaseSwaps = 0, shown = -1;
+            for (var driveEnd = Time.realtimeSinceStartup + 4f; Time.realtimeSinceStartup < driveEnd;)
+            {
+                int now = Array.FindIndex(phases, t => t != null && t.gameObject.activeInHierarchy);
+                if (now != shown) { if (shown >= 0) phaseSwaps++; shown = now; }
+                yield return null;
+            }
+            Note($"TD track phases found {phases.Count(t => t != null)}/4, swaps while driving {phaseSwaps}; drove {Vector3.Distance(start, match.TestPosition(tank)):0.0} m");
+            Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), 12f, 40f, 200f);
+            yield return new WaitForSecondsRealtime(.4f);
+            yield return Capture(world.View, tag + "-jalan.png");
+            // Team colours: blue (team 0), red, teal, set on the model's renderers like Faction2Match does at spawn.
+            var at = match.TestPosition(tank);
+            var colours = new[] { ("biru", new Color(.25f, .65f, 1f)), ("merah", new Color(1f, .24f, .18f)), ("teal", new Color(.10f, .80f, .72f)) };
+            match.SetPaused(true);
+            foreach (var (name, colour) in colours)
+            {
+                foreach (var renderer in renderers)
+                {
+                    var block = new MaterialPropertyBlock();
+                    renderer.GetPropertyBlock(block);
+                    block.SetColor("_Team", colour);
+                    renderer.SetPropertyBlock(block);
+                }
+                Pose(world.View, world.SurfaceHeight, at, 7f, 35f, 230f);
+                yield return new WaitForSecondsRealtime(.6f);
+                yield return Capture(world.View, $"{tag}-tim-{name}.png");
+            }
+            foreach (var renderer in renderers)
+            {
+                var block = new MaterialPropertyBlock();
+                renderer.GetPropertyBlock(block);
+                block.SetColor("_Team", match.TeamColor(0));
+                renderer.SetPropertyBlock(block);
+            }
+            match.SetPaused(false);
+            // Enemy straight "north" of the tank (+Z) while the tank faces east: 90 degrees off the casemate gun.
+            var enemyAt = at + Vector3.forward * 40f;
+            Spawn("tank_mbt_t2_f2", 1, enemyAt);
+            var barrel = Part("laras");
+            var smg = Part("smg");
+            var hull = model;
+            var barrelRest = barrel.localPosition;
+            float Bearing(Vector3 v) => Mathf.Atan2(v.x, v.z) * Mathf.Rad2Deg;
+            float heading0 = Bearing(hull.forward), kickMax = 0f, smgMax = 0f;
+            var log = new System.Text.StringBuilder();
+            bool photographed = false;
+            int kicks = 0;
+            bool kicking = false;
+            for (var end = Time.realtimeSinceStartup + 30f; Time.realtimeSinceStartup < end;)
+            {
+                if (barrel == null || match.TestIds(key).Length == 0) { Note("TD destroyed during the fight"); break; }
+                float kick = Vector3.Distance(barrel.localPosition, barrelRest);
+                kickMax = Mathf.Max(kickMax, kick);
+                if (kick > .05f && !kicking) kicks++;
+                kicking = kick > .05f;
+                smgMax = Mathf.Max(smgMax, Mathf.Abs(Mathf.DeltaAngle(0f, smg.localEulerAngles.y)));
+                float off = Mathf.DeltaAngle(Bearing(enemyAt - match.TestPosition(tank)), Bearing(hull.forward));
+                log.Append($" {off:0}/{kick:0.00}");
+                if (kick > .08f && !photographed)
+                {
+                    photographed = true;
+                    match.SetPaused(true);
+                    var now = match.TestPosition(tank);
+                    Pose(world.View, world.SurfaceHeight, Vector3.Lerp(now, enemyAt, .3f), 16f, 45f, 200f);
+                    yield return new WaitForSecondsRealtime(.4f);
+                    yield return Capture(world.View, tag + "-tembak.png");
+                    Pose(world.View, world.SurfaceHeight, now, 7f, 35f, 230f);
+                    yield return new WaitForSecondsRealtime(.4f);
+                    yield return Capture(world.View, tag + "-dekat.png");
+                    match.SetPaused(false);
+                }
+                yield return new WaitForSecondsRealtime(.25f);
+            }
+            Note("TD hull-vs-target deg / barrel kick m every .25 s:" + log);
+            Note($"TD hull turned {Mathf.Abs(Mathf.DeltaAngle(heading0, Bearing(hull.forward))):0} deg, kicks {kicks}, kick max {kickMax:0.00} m, MG yaw max {smgMax:0} deg; enemy alive {match.TestIdsAnyTeam("tank_mbt_t2_f2")}");
+            if (kicks == 0) Note("ERROR TD main gun never fired");
+        }
+
+        // F1 vehicles side by side, small to large, all facing the same way; logs each model's size in metres.
+        private IEnumerator LineUpRun()
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
+            catch (Exception exception) { throw new InvalidOperationException("Line-up could not start: " + exception.Message); }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            if (!match.Loaded) throw new InvalidOperationException("Line-up could not load: " + match.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var origin = new Vector3(-362f, 0f, -129.5f);
+            int Definition(string k) => match.SandboxCatalog().First(entry => entry.Key == k).Id;
+            Vector2 ScreenOf(Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                var screen = world.View.WorldToScreenPoint(point);
+                return new Vector2(screen.x, screen.y);
+            }
+            var keys = new[] { "pengintai", "tank_ringan", "medium_tank", "medium_tank_destroyer", "heavy_tank",
+                "tank_destroyer_t2_f1", "tank_mbt_t2_f1" };
+            float spacing = 11f;
+            var centre = origin + Vector3.right * spacing * (keys.Length - 1) * .5f;
+            Pose(world.View, world.SurfaceHeight, centre, 45f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            for (int i = 0; i < keys.Length; i++)
+            {
+                var point = origin + Vector3.right * spacing * i;
+                match.ArmSpawn(Definition(keys[i]), 0, 1);
+                match.Click(ScreenOf(point), false, false);
+                match.Click(ScreenOf(point), true, false);
+                yield return new WaitForSecondsRealtime(.4f);
+            }
+            yield return new WaitForSecondsRealtime(2f);
+            foreach (var k in keys)
+            {
+                var id = match.TestIds(k).FirstOrDefault();
+                var model = id == 0 ? null : match.TestModel(id);
+                if (model == null) { Note($"LINEUP {k} missing"); continue; }
+                var b = new Bounds(model.position, Vector3.zero);
+                foreach (var r in model.GetComponentsInChildren<MeshRenderer>()) if (r.enabled && r.gameObject.activeInHierarchy) b.Encapsulate(r.bounds);
+                var local = model.InverseTransformVector(b.size);
+                Note($"LINEUP {k}: {Mathf.Abs(local.x):0.0} wide x {Mathf.Abs(local.z):0.0} long x {b.size.y:0.0} tall m (world box)");
+            }
+            foreach (var k in new[] { "pabrik_kendaraan", "pabrik_t2_kendaraan", "pabrik_kendaraan_f2", "pabrik_t2_kendaraan_f2", "heavy_tank", "heavy_tank_f2" })
+                Note("OPTIONS " + match.TestOptions(k));
+            match.SetPaused(true);
+            Pose(world.View, world.SurfaceHeight, centre, 32f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.6f);
+            yield return Capture(world.View, "jejer-rts.png");
+            Pose(world.View, world.SurfaceHeight, centre, 24f, 20f, 160f);
+            yield return new WaitForSecondsRealtime(.6f);
+            yield return Capture(world.View, "jejer-samping.png");
+            // Close-ups: tracks from low and near, then the Light Tank in three team colours (2026-12-21).
+            foreach (var k in new[] { "tank_ringan", "medium_tank", "heavy_tank", "medium_tank_destroyer", "tank_mbt_t2_f1" })
+            {
+                var id = match.TestIds(k).FirstOrDefault();
+                if (id == 0) continue;
+                Pose(world.View, world.SurfaceHeight, match.TestPosition(id), k == "tank_mbt_t2_f1" ? 11f : 8f, 25f, 120f);
+                yield return new WaitForSecondsRealtime(.6f);
+                yield return Capture(world.View, $"jejer-track-{k}.png");
+            }
+            var light = match.TestIds("tank_ringan").FirstOrDefault();
+            if (light != 0)
+            {
+                var lightRenderers = match.TestModel(light).GetComponentsInChildren<MeshRenderer>(true);
+                foreach (var (name, colour) in new[] { ("biru", new Color(.25f, .65f, 1f)), ("merah", new Color(1f, .24f, .18f)), ("teal", new Color(.10f, .80f, .72f)) })
+                {
+                    foreach (var renderer in lightRenderers)
+                    {
+                        var block = new MaterialPropertyBlock();
+                        renderer.GetPropertyBlock(block);
+                        block.SetColor("_Team", colour);
+                        renderer.SetPropertyBlock(block);
+                    }
+                    Pose(world.View, world.SurfaceHeight, match.TestPosition(light), 6f, 35f, 230f);
+                    yield return new WaitForSecondsRealtime(.6f);
+                    yield return Capture(world.View, $"jejer-light-tim-{name}.png");
+                }
+            }
+            match.SetPaused(false);
+        }
+
+        // Sniper Mech F1 (2026-12-20): run with the Blender gait clip, then fire the laser at an F2 squad off to the side
+        // and photograph the beam while it shows (LaserBeams: about 0.34 s).
+        private IEnumerator SniperRun()
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
+            catch (Exception exception) { throw new InvalidOperationException("Sniper test could not start: " + exception.Message); }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            if (!match.Loaded) throw new InvalidOperationException("Sniper test could not load: " + match.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var at0 = new Vector3(-362f, 0f, -129.5f);
+            var enemyAt = at0 + Vector3.right * 40f + Vector3.forward * 30f;
+            int Definition(string key) => match.SandboxCatalog().First(entry => entry.Key == key).Id;
+            Vector2 ScreenOf(Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                var screen = world.View.WorldToScreenPoint(point);
+                return new Vector2(screen.x, screen.y);
+            }
+            void Spawn(string key, int team, Vector3 point)
+            {
+                match.ArmSpawn(Definition(key), team, 1);
+                match.Click(ScreenOf(point), false, false);
+                match.Click(ScreenOf(point), true, false);
+            }
+            Pose(world.View, world.SurfaceHeight, at0, 40f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            Spawn("robot_sniper_t2_f1", 0, at0);
+            yield return new WaitForSecondsRealtime(1.5f);
+            var ids = match.TestIds("robot_sniper_t2_f1").ToArray();
+            if (ids.Length != 1) { Note($"ERROR sniper spawned {ids.Length}"); yield break; }
+            int mech = ids[0];
+            Vector3 start = match.TestPosition(mech);
+            match.TestMove(at0 + Vector3.right * 24f, new[] { mech });
+            yield return new WaitForSecondsRealtime(1.6f);
+            Pose(world.View, world.SurfaceHeight, match.TestPosition(mech), 14f, 35f, 200f);
+            yield return new WaitForSecondsRealtime(.4f);
+            yield return Capture(world.View, "sniper-f1-lari.png");
+            yield return new WaitForSecondsRealtime(1.2f);
+            Note($"SNIPER drove {Vector3.Distance(start, match.TestPosition(mech)):0.0} m in 3 s; gait {match.TestGaitInfo()}");
+            Spawn("robot_infanteri_f2", 1, enemyAt);
+            // Camera set before the first shot: it needs a few frames to settle and the beam lasts 0.34 s.
+            Pose(world.View, world.SurfaceHeight, Vector3.Lerp(match.TestPosition(mech), enemyAt, .45f), 26f, 50f, 150f);
+            yield return new WaitForSecondsRealtime(.4f);
+            int shotsBefore = 0;
+            bool photographed = false;
+            for (var end = Time.realtimeSinceStartup + 30f; Time.realtimeSinceStartup < end;)
+            {
+                string lasers = match.TestLasers();
+                int shots = int.Parse(lasers.Split(' ')[2].TrimEnd(','));
+                if (shots > shotsBefore && !photographed)
+                {
+                    photographed = true;
+                    yield return Capture(world.View, "sniper-f1-laser.png");
+                    Note($"SNIPER first laser: {lasers}; squad {match.TestSquadInfo()}");
+                }
+                shotsBefore = shots;
+                if (match.TestIds("robot_sniper_t2_f1").Count() == 0) { Note("SNIPER died"); break; }
+                yield return null;
+            }
+            Note($"SNIPER after 30 s: {match.TestLasers()}; squad {match.TestSquadInfo()}");
+            if (match.TestIds("robot_sniper_t2_f1").Length == 1)
+            {
+                match.SetPaused(true);
+                Pose(world.View, world.SurfaceHeight, match.TestPosition(mech), 5f, 35f, 150f);
+                yield return new WaitForSecondsRealtime(.5f);
+                yield return Capture(world.View, "sniper-f1-dekat.png");
+            }
+            if (!photographed) Note("ERROR sniper never fired a laser");
+        }
+
+        // Elite squad F1 (2026-12-20): sprint with the Blender run clip, fight an F2 enemy, then kill one trooper in
+        // Recoil and photograph it breaking into pieces.
+        private IEnumerator EliteRun(string key, string enemyKey, string prefix)
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
+            catch (Exception exception) { throw new InvalidOperationException("Elite test could not start: " + exception.Message); }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            if (!match.Loaded) throw new InvalidOperationException("Elite test could not load: " + match.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var at0 = new Vector3(-362f, 0f, -129.5f);
+            var enemyAt = at0 + Vector3.right * 46f + Vector3.forward * 8f;
+            int Definition(string k) => match.SandboxCatalog().First(entry => entry.Key == k).Id;
+            Vector2 ScreenOf(Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                var screen = world.View.WorldToScreenPoint(point);
+                return new Vector2(screen.x, screen.y);
+            }
+            void Spawn(string k, int team, Vector3 point)
+            {
+                match.ArmSpawn(Definition(k), team, 1);
+                match.Click(ScreenOf(point), false, false);
+                match.Click(ScreenOf(point), true, false);
+            }
+            // The match camera wins over Pose while the game runs; paused (as SniperRun's close-up) it holds.
+            IEnumerator Shot(Vector3 point, float scale, float pitch, float yaw, string name)
+            {
+                match.SetPaused(true);
+                Pose(world.View, world.SurfaceHeight, point, scale, pitch, yaw);
+                yield return new WaitForSecondsRealtime(.4f);
+                yield return Capture(world.View, name);
+                match.SetPaused(false);
+            }
+            Pose(world.View, world.SurfaceHeight, at0, 40f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            Spawn(key, 0, at0);
+            yield return new WaitForSecondsRealtime(1.5f);
+            var ids = match.TestIds(key).ToArray();
+            if (ids.Length != 1) { Note($"ERROR {key} spawned {ids.Length}"); yield break; }
+            int squad = ids[0];
+            Vector3 start = match.TestPosition(squad);
+            match.TestMove(at0 + Vector3.right * 22f, new[] { squad });
+            yield return new WaitForSecondsRealtime(1.4f);
+            yield return Shot(match.TestPosition(squad), 12f, 40f, 200f, prefix + "-lari.png");
+            yield return new WaitForSecondsRealtime(1.2f);
+            Note($"ELITE {key} moved {Vector3.Distance(start, match.TestPosition(squad)):0.0} m in 3 s; {match.TestSquadInfo()}");
+            Spawn(enemyKey, 1, enemyAt);
+            // Attack-move at the enemy like a player or the AI: the squad stops at its engage range (Raider: 20 m).
+            match.TestAiMove(enemyAt, new[] { squad });
+            for (int s = 1; s <= 24; s++)
+            {
+                yield return new WaitForSecondsRealtime(1f);
+                if (s is 4 or 9) yield return Shot(Vector3.Lerp(match.TestPosition(squad), enemyAt, .45f), 20f, 50f, 170f, $"{prefix}-tempur{s}.png");
+                if (s % 4 == 0) Note($"ELITE t+{s}s {match.TestSquadInfo()} enemy alive {match.TestIds(enemyKey).Count()}");
+                if (match.TestIds(key).Length == 0) { Note($"ELITE {key} wiped out at t+{s}s"); break; }
+            }
+            if (match.TestIds(key).Length == 1)
+            {
+                match.TestKillTrooper(squad, 0);
+                yield return new WaitForSecondsRealtime(.3f);
+                yield return Shot(match.TestPosition(squad), 9f, 40f, 160f, prefix + "-pecah1.png");
+                yield return new WaitForSecondsRealtime(1.6f);
+                yield return Shot(match.TestPosition(squad), 9f, 40f, 160f, prefix + "-pecah2.png");
+                Note($"ELITE after kill {match.TestSquadInfo()}");
+            }
         }
 
         // Fire test (10 Light Tanks shooting): are tracers moving every rendered frame, or in steps?
@@ -981,7 +2102,7 @@ namespace Rts.Ui
             var world = match.GetComponent<GalanganPathTest>();
             string[] stems = { "tank-ringan", "medium-tank", "medium-tank-destroyer", "heavy-tank", "riot-tank", "artileri-ringan",
                 "medium-artileri", "pengintai", "tank-mbt-t2-f1", "artileri-roket-t2-f1", "robot-infanteri", "robot-insinyur", "robot-roket",
-                "robot-anti-swarm", "robot-skirmisher", "robot-artileri", "robot-penyerbu", "robot-raider", "robot-assault-t2-f1" };
+                "robot-anti-swarm", "robot-skirmisher", "robot-artileri", "robot-penyerbu", "robot-raider", "robot-assault-t2-f1", "robot-mg-t2-f1", "robot-sniper-t2-f1" };
             var catalog = match.SandboxCatalog().ToList();
             var keys = new List<string>();
             foreach (string stem in stems)
@@ -1018,7 +2139,7 @@ namespace Rts.Ui
             Pose(world.View, world.SurfaceHeight, origin + new Vector3(28f, 0f, -4f), 18f, 50f, 20f);
             yield return Capture(world.View, "kamuflase-kendaraan.png");
             // Close-ups (user 2026-12-19: Scout F1 looks worse in game than in Blender): scout and the Heavy Tank F1.
-            foreach (var (closeKey, closeName) in new[] { ("pengintai", "kamuflase-dekat-pengintai.png"), ("heavy_tank", "kamuflase-dekat-heavy.png"), ("tank_ringan", "kamuflase-dekat-light.png") })
+            foreach (var (closeKey, closeName) in new[] { ("pengintai", "kamuflase-dekat-pengintai.png"), ("heavy_tank", "kamuflase-dekat-heavy.png"), ("tank_ringan", "kamuflase-dekat-light.png"), ("robot_mg_t2_f1", "kamuflase-dekat-gatling.png"), ("robot_sniper_t2_f1", "kamuflase-dekat-sniper.png") })
             {
                 int closeAt = keys.IndexOf(closeKey);
                 if (closeAt < 0) continue;
@@ -1050,6 +2171,8 @@ namespace Rts.Ui
             var catalog = match.SandboxCatalog().ToList();
             var start = new Vector3(-490f, 0f, -175f);
             var goal = new Vector3(-350f, 0f, -175f);
+            yield return new WaitForSecondsRealtime(2f);   // the match start sets Suspended itself
+            world.Suspended = true;                        // or the game's camera control moves the pictures away
             Vector2 ScreenOf(Vector3 point)
             {
                 point.y = world.SurfaceHeight(point);
@@ -1145,10 +2268,58 @@ namespace Rts.Ui
                 yield return new WaitForSecondsRealtime(1.5f);
             }
 
+            // Infantry meets parked tanks (user 2026-12-22: "infantry menghindari tank tidak maksa sampai menggeser
+            // tank"): six tanks stand in the lane, two squads cross it. Notes how far the tanks were moved and how
+            // close a trooper came to the middle of a hull.
+            IEnumerator Parked()
+            {
+                var middle = (start + goal) * .5f;
+                string[] tanks = { "medium_tank", "medium_tank", "medium_tank", "heavy_tank", "heavy_tank", "heavy_tank" };
+                string[] foot = { "robot_infanteri", "robot_roket" };
+                var before = new HashSet<int>(Ids());
+                for (int i = 0; i < tanks.Length; i++)
+                    yield return Spawn(tanks[i], middle + new Vector3(i / 3 * 9f - 4.5f, 0f, (i % 3 - 1) * 7f));
+                for (int i = 0; i < foot.Length; i++)
+                    yield return Spawn(foot[i], middle + new Vector3(-30f, 0f, i * 9f - 4.5f));
+                yield return new WaitForSecondsRealtime(2f);
+                var parked = Ids().Where(id => !before.Contains(id)).ToDictionary(id => id, id => match.TestPosition(id));
+                int[] squads = foot.SelectMany(k => match.TestIds(k)).ToArray();
+                Pose(world.View, world.SurfaceHeight, middle, 30f, 60f, 0f);
+                match.TestAiMove(middle + new Vector3(32f, 0f, 0f), squads);
+                float closest = 99f, t0 = Time.realtimeSinceStartup, across = -1f;
+                bool shotTaken = false;
+                while (Time.realtimeSinceStartup - t0 < 30f && across < 0f)
+                {
+                    yield return new WaitForSecondsRealtime(.1f);
+                    foreach (int squad in squads)
+                        foreach (var man in match.TestTroopers(squad))
+                            if (!float.IsNaN(man.x))
+                                foreach (int id in parked.Keys)
+                                {
+                                    var hull = match.TestPosition(id);
+                                    closest = Mathf.Min(closest, new Vector2(man.x - hull.x, man.z - hull.z).magnitude);
+                                }
+                    float x = squads.Average(id => match.TestPosition(id).x);
+                    if (!shotTaken && x > middle.x - 3f)
+                    {
+                        shotTaken = true;
+                        yield return Capture(world.View, "rombongan-parkir.png");
+                    }
+                    if (squads.All(id => match.TestPosition(id).x > middle.x + 20f)) across = Time.realtimeSinceStartup - t0;
+                }
+                float moved = parked.Max(e => Vector3.Distance(e.Value, match.TestPosition(e.Key)));
+                Note($"GROUP parked: {parked.Count} tanks, {squads.Length} squads across after {(across < 0f ? "no" : across.ToString("0.0") + " s")}, " +
+                     $"tanks moved at most {moved:0.00} m, closest trooper to a hull centre {closest:0.00} m");
+                match.TestSelectIds(parked.Keys.Concat(squads).ToArray());
+                match.SandboxRemoveSelected();
+                yield return new WaitForSecondsRealtime(1.5f);
+            }
+
             // Control: one tank alone. Its hull must line up with its travel, which fixes the model's yaw axis.
             yield return Scenario("control", new[] { "tank_ringan" }, 40f, "rombongan-kontrol.png");
             Note($"GROUP control note: signed p50 above is the hull offset; axis kept at {axis}");
             yield return Scenario("open", group, 70f, "rombongan-terbuka.png");
+            yield return Parked();
             // Narrow gap halfway: two factories (about 25 m deep) leaving about 10 m across the lane.
             string wall = catalog.Any(e => e.Key == "pabrik_kendaraan") ? "pabrik_kendaraan" : "inti_komando";
             var mid = (start + goal) * .5f;
@@ -1157,6 +2328,89 @@ namespace Rts.Ui
             yield return new WaitForSecondsRealtime(2f);
             Note($"GROUP gap walls: {wall} x{match.TestIds(wall).Length}");
             yield return Scenario("gap", group, 80f, "rombongan-celah.png");
+        }
+
+        // Artillery arc on any map (user 2026-12-22: "di map 2v2 normal, di 4v4 pelurunya tidak kinetik"): request.map
+        // picks the sandbox map. Logs the drawn shell's height over the gun and takes side views of one flight.
+        private IEnumerator ArtilleryArcRun(RtsInterface ui)
+        {
+            string map = string.IsNullOrEmpty(request.map) ? "sunderingpass" : request.map;
+            ui.TestStartSandbox(map);
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 120 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            if (match == null || !match.Loaded) throw new InvalidOperationException("Arc test could not load: " + match?.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var combat = match.GetComponent<CombatEffects>();
+            GalanganPathTest.TestLockCamera = true;
+            yield return new WaitForSecondsRealtime(2f);
+            var units = new List<(string Key, int Team, Vector3 Position, bool Visible)>();
+            match.TestUnits(units);
+            var gunAt = units.First(u => u.Team == 0 && u.Key.StartsWith("inti_komando")).Position + new Vector3(35f, 0f, 25f);
+            var targetAt = gunAt + Vector3.right * 110f;
+            void Spawn(string name, int team, Vector3 point)
+            {
+                match.ArmSpawn(match.SandboxCatalog().First(entry => entry.Key == name).Id, team, 1);
+                point.y = world.SurfaceHeight(point);
+                Vector2 screen = world.View.WorldToScreenPoint(point);
+                match.Click(screen, false, false);
+                match.Click(screen, true, false);
+            }
+            Pose(world.View, world.SurfaceHeight, targetAt, 40f, 60f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            Spawn("inti_komando_f2", 1, targetAt);
+            Spawn("pengintai", 0, targetAt - Vector3.right * 28f);
+            Pose(world.View, world.SurfaceHeight, gunAt, 26f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            Spawn("medium_artileri", 0, gunAt);
+            yield return new WaitForSecondsRealtime(1.5f);
+            match.TestUnits(units);
+            Note($"ARC {map}: gun wanted {gunAt}, target wanted {targetAt}, units " + string.Join(" ", units.Select(u => $"{u.Key}/{u.Team}@({u.Position.x:0},{u.Position.z:0})")));
+            match.TestAttack("medium_artileri", "inti_komando_f2");   // the idle gun faces north
+            Pose(world.View, world.SurfaceHeight, (gunAt + targetAt) / 2f, 50f, 12f, 0f);
+            var heads = new List<Vector3>();
+            float ground = world.SurfaceHeight(gunAt), peak = 0f, next = 0f, log = 0f;
+            int shots = 0;
+            var clock = Stopwatch.StartNew();
+            var path = new List<string>();
+            while (clock.Elapsed.TotalSeconds < 35 && shots < 4)
+            {
+                combat.TestTracers(heads);
+                if (clock.Elapsed.TotalSeconds >= log)
+                {
+                    log += 4f;
+                    match.TestUnits(units);
+                    Note($"ARC t={clock.Elapsed.TotalSeconds:0} f={SquadLog.Frame} tracers {heads.Count} " + string.Join(" ", units.Where(u => u.Key is "medium_artileri" or "pengintai" or "inti_komando_f2").Select(u => $"{u.Key}/{u.Team}@({u.Position.x:0},{u.Position.z:0}){(u.Visible ? "" : "hidden")}")));
+                }
+                var high = heads.Where(p => p.y - ground > 6f).OrderByDescending(p => p.y).ToList();
+                if (high.Count > 0)
+                {
+                    peak = Mathf.Max(peak, high[0].y - ground);
+                    if (Time.realtimeSinceStartup >= next)
+                    {
+                        next = Time.realtimeSinceStartup + .4f;
+                        path.Add($"({high[0].x - gunAt.x:0},{high[0].y - ground:0})");
+                        Pose(world.View, world.SurfaceHeight, (gunAt + targetAt) / 2f, 50f, 12f, 0f);
+                        if (shots == 0 && path.Count is 1 or 5) yield return Capture(world.View, $"arc-{map}-{path.Count}.png");
+                    }
+                }
+                else if (path.Count > 0)
+                {
+                    Note($"ARC {map} shot {++shots}: peak {peak:0.0} m, path {string.Join(" ", path)}");
+                    path.Clear();
+                    peak = 0f;
+                }
+                yield return null;
+            }
+            Pose(world.View, world.SurfaceHeight, gunAt, 26f, 30f, 0f);
+            yield return Capture(world.View, $"arc-{map}-end.png");
+            Note($"ARC {map} done, {shots} shots");
+            GalanganPathTest.TestLockCamera = false;
         }
 
         private IEnumerator RocketArtilleryRun(RtsInterface ui)
@@ -2330,6 +3584,168 @@ namespace Rts.Ui
 
         // AI vs AI with squads (user 2026-12-13: "hasil ai vs ai kacau bgt yang regu"): 1v1 on Green Peak at 8x for
         // four real minutes; the Recoil infolog [regu] lines are read afterwards (held rounds, wiped squads).
+        // AI Tech 2 robots (user 2026-12-20: AI builds the Gatling Walker and Sniper Mech): spectate AI vs AI fast and
+        // count the Tech 2 robots of every kind each real minute.
+        // Sundering Pass 4v4 (user 2026-12-21: new 3000 m map "masukin ke game"): eight Expert AIs, both factions,
+        // spectator speed 8. Logs load time, Unity fps, sim progress and units per team each minute.
+        private IEnumerator AiFourVsFourRun()
+        {
+            string key = string.IsNullOrEmpty(request.map) ? "sunderingpass" : request.map;
+            var match = Faction2Match.Create(false, spectator: true, mapKey: key, mapTitle: "Sundering Pass", players: 8, factions: "11221122");
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 900 && !match.Loaded && match.LoadError == null) yield return null;
+            Note($"AI4V4 loaded={match?.Loaded} error={match?.LoadError} after {watch.Elapsed.TotalSeconds:0} s");
+            if (match == null || !match.Loaded) yield break;
+            yield return new WaitForSecondsRealtime(2f);
+            match.Overview();
+            yield return ScreenShot("ai4v4-start.png", true);
+            match.SetSpectatorSpeed(8);
+            int lastFrame = SquadLog.Frame;
+            // EXPERIMENTAL_AI_MINUTES=2: a short rules check, without the frame cost part.
+            bool brief = int.TryParse(Environment.GetEnvironmentVariable("EXPERIMENTAL_AI_MINUTES"), out int minutes);
+            for (int minute = 1; minute <= (brief ? minutes : 6); minute++)
+            {
+                int frames = 0;
+                var clock = Stopwatch.StartNew();
+                float worst = 0f;
+                while (clock.Elapsed.TotalSeconds < 60) { frames++; worst = Mathf.Max(worst, Time.unscaledDeltaTime); yield return null; }
+                int sim = SquadLog.Frame - lastFrame;
+                lastFrame = SquadLog.Frame;
+                Note($"AI4V4 minute {minute}: game {SquadLog.Frame / 30f / 60f:0.0} min (x{sim / 30f / 60f:0.0} speed), " +
+                     $"unity {frames / clock.Elapsed.TotalSeconds:0} fps (worst frame {worst * 1000:0} ms, focused {Application.isFocused}), units per team [{string.Join(",", match.TestUnitsPerTeam(8))}], " +
+                     $"factories {match.TestIdsAnyTeam("pabrik_robot") + match.TestIdsAnyTeam("pabrik_robot_f2") + match.TestIdsAnyTeam("pabrik_kendaraan") + match.TestIdsAnyTeam("pabrik_kendaraan_f2")}");
+            }
+            Note("SOUND " + match.TestSound());
+            NoteUnheard("the AI match");
+            if (brief) yield break;
+            // The crowded armies at normal play speed (user 2026-12-22: "melambat ketika udah rame").
+            match.SetSpectatorSpeed(1);
+            GalanganPathTest.TestLockCamera = true;
+            SquadLog.Enabled = false;   // as in normal play
+            yield return new WaitForSecondsRealtime(4f);
+            match.Overview();
+            yield return CostPair("far 1x", match);
+            yield return ScreenShot("ai4v4-end.png");
+            // Around the icon threshold: big buildings must still show around their icon.
+            match.TestFocus(match.TestCrowd().at);
+            match.GetComponent<GalanganPathTest>().TestScale(130f);
+            yield return new WaitForSecondsRealtime(1f);
+            yield return ScreenShot("ai4v4-mid.png");
+            Note($"COVER {match.TestCovered()}");
+            var crowd = match.TestCrowd();
+            // The very frame the camera jumps in: units left unposed out of view must already stand right.
+            match.TestFocus(crowd.at);
+            match.GetComponent<GalanganPathTest>().TestScale(18f);
+            yield return ScreenShot("ai4v4-jump.png");
+            match.TestFocus(crowd.at);
+            yield return CostPair($"near 1x ({crowd.count} units within 45 m)", match);
+            yield return ScreenShot("ai4v4-near.png");
+            GalanganPathTest.TestLockCamera = false;
+        }
+
+        // The same battle with the old per-frame cost (all troopers posed, squad log on), then the new one, twice.
+        private IEnumerator CostPair(string label, Faction2Match match)
+        {
+            for (int round = 0; round < 2; round++)
+                foreach (bool old in new[] { true, false })
+                {
+                    Faction2Match.TestGaitAll = old;
+                    yield return null; yield return null;
+                    yield return FrameCost($"{label} {(old ? "gait ALL" : "gait in view")}, {match.TestCovered()}, {match.TestUnitsPerTeam(8).Sum()} units, view {Camera.main?.orthographicSize:0}");
+                }
+        }
+
+        // Unity frame time split: main thread, render thread, GPU, and the most expensive profiler markers.
+        private IEnumerator FrameCost(string label)
+        {
+            yield return new WaitForSecondsRealtime(1.5f);
+            int startFrame = SquadLog.Frame, frames = 0;
+            var frameMs = new List<float>();
+            double cpuMain = 0, cpuRender = 0, gpu = 0;
+            int timed = 0;
+            var timing = new FrameTiming[1];
+            var clock = Stopwatch.StartNew();
+            while (clock.Elapsed.TotalSeconds < 6)
+            {
+                yield return null;
+                frames++;
+                frameMs.Add(Time.unscaledDeltaTime * 1000f);
+                FrameTimingManager.CaptureFrameTimings();
+                if (FrameTimingManager.GetLatestTimings(1, timing) == 0) continue;
+                timed++;
+                cpuMain += timing[0].cpuMainThreadFrameTime;
+                cpuRender += timing[0].cpuRenderThreadFrameTime;
+                gpu += timing[0].gpuFrameTime;
+            }
+            double seconds = clock.Elapsed.TotalSeconds;
+            frameMs.Sort();
+            timed = Mathf.Max(1, timed);
+            Note($"COST {label}: {frames / seconds:0.0} fps at {Screen.width}x{Screen.height}, frame ms median {frameMs[frameMs.Count / 2]:0.0} " +
+                 $"p95 {frameMs[(int)(frameMs.Count * .95f)]:0.0} max {frameMs[^1]:0.0}; cpu main {cpuMain / timed:0.0} render {cpuRender / timed:0.0} " +
+                 $"gpu {gpu / timed:0.0} ms; Recoil {(SquadLog.Frame - startFrame) / seconds:0.0} frames/s");
+
+            var handles = new List<Unity.Profiling.LowLevel.Unsafe.ProfilerRecorderHandle>();
+            Unity.Profiling.LowLevel.Unsafe.ProfilerRecorderHandle.GetAvailable(handles);
+            var recorders = new List<(string name, bool time, Unity.Profiling.ProfilerRecorder rec)>();
+            var counters = new HashSet<string> { "Draw Calls Count", "SetPass Calls Count", "Batches Count", "Triangles Count",
+                "Shadow Casters Count", "Visible Skinned Meshes Count", "GC Allocated In Frame" };
+            const Unity.Profiling.ProfilerRecorderOptions options = Unity.Profiling.ProfilerRecorderOptions.Default |
+                Unity.Profiling.ProfilerRecorderOptions.CollectOnlyOnCurrentThread;
+            foreach (var h in handles)
+            {
+                var d = Unity.Profiling.LowLevel.Unsafe.ProfilerRecorderHandle.GetDescription(h);
+                bool time = d.UnitType == Unity.Profiling.ProfilerMarkerDataUnit.TimeNanoseconds;
+                if (time) recorders.Add((d.Name, true, new Unity.Profiling.ProfilerRecorder(h, 60, options)));
+                else if (counters.Contains(d.Name)) recorders.Add((d.Name, false, new Unity.Profiling.ProfilerRecorder(h, 60)));
+            }
+            foreach (var r in recorders) r.rec.Start();
+            for (int i = 0; i < 40; i++) yield return null;
+            double Mean(Unity.Profiling.ProfilerRecorder r)
+            {
+                double sum = 0;
+                for (int i = 0; i < r.Count; i++) sum += r.GetSample(i).Value;
+                return r.Count == 0 ? 0 : sum / r.Count;
+            }
+            Note($"COST {label} counts: " + string.Join(", ", recorders.Where(r => !r.time).Select(r => $"{r.name} {Mean(r.rec):0}")));
+            Note($"COST {label} main-thread ms ({recorders.Count} markers): " + string.Join(", ", recorders.Where(r => r.time)
+                .Select(r => (r.name, ms: Mean(r.rec) / 1e6)).Where(r => r.ms < 1000).OrderByDescending(r => r.ms).Where((r, i) => i < 28 || r.name.StartsWith("RTS.")).Select(r => $"{r.name} {r.ms:0.00}")));
+            foreach (var r in recorders) r.rec.Dispose();
+        }
+
+        private IEnumerator AiTech2Run(RtsInterface ui)
+        {
+            // Created directly: the menu's UI scheduler does not tick in a batch editor session.
+            var match = Faction2Match.Create(false, spectator: true, mapKey: "puncakedit", mapTitle: "Green Peak", factions: "11");
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            Note($"AIT2 loaded={match?.Loaded} error={match?.LoadError}");
+            if (match == null || !match.Loaded) yield break;
+            yield return new WaitForSecondsRealtime(2f);
+            match.SetSpectatorSpeed(8);   // the gadget accepts 1, 4 or 8
+            int most = 0, elite = 0, heavyT1 = 0, heavy = 0, td = 0;
+            for (int minute = 1; minute <= 7; minute++)
+            {
+                yield return new WaitForSecondsRealtime(60f);
+                string Count(string key) => $"{key} {match.TestIdsAnyTeam(key)}";
+                Note($"AIT2 minute {minute}: game {SquadLog.Frame / 30f / 60f:0.0} min; {Count("pabrik_t2_robot")}, {Count("pabrik_t2_robot_f2")}, " +
+                     $"{Count("robot_assault_t2_f1")}, {Count("robot_mg_t2_f1")}, {Count("robot_sniper_t2_f1")}, {Count("robot_assault_t2_f2")}, " +
+                     $"{Count("elite_raider_f1")}, {Count("elite_anti_tank_f1")}; {Count("pabrik_t2_kendaraan")}, {Count("pabrik_t2_kendaraan_f2")}, " +
+                     $"{Count("heavy_tank")}, {Count("heavy_tank_f2")}, {Count("tank_destroyer_t2_f1")}, {Count("tank_mbt_t2_f1")}, {Count("tank_mbt_t2_f2")}");
+                // Heavy Tank is Tech 2 since 2026-12-21: none may appear before a Tech 2 vehicle factory stands.
+                if (match.TestIdsAnyTeam("pabrik_t2_kendaraan") + match.TestIdsAnyTeam("pabrik_t2_kendaraan_f2") == 0)
+                    heavyT1 += match.TestIdsAnyTeam("heavy_tank") + match.TestIdsAnyTeam("heavy_tank_f2");
+                heavy = Math.Max(heavy, match.TestIdsAnyTeam("heavy_tank") + match.TestIdsAnyTeam("heavy_tank_f2"));
+                td = Math.Max(td, match.TestIdsAnyTeam("tank_destroyer_t2_f1"));
+                most = Math.Max(most, match.TestIdsAnyTeam("robot_mg_t2_f1") + match.TestIdsAnyTeam("robot_sniper_t2_f1"));
+                elite = Math.Max(elite, match.TestIdsAnyTeam("elite_raider_f1") + match.TestIdsAnyTeam("elite_anti_tank_f1"));
+            }
+            if (most == 0) Note("ERROR AI built no Gatling Walker or Sniper Mech");
+            if (elite == 0) Note("ERROR AI built no Elite squad");
+            if (heavyT1 > 0) Note("ERROR Heavy Tank seen before any Tech 2 vehicle factory");
+            if (heavy == 0) Note("ERROR AI built no Heavy Tank at Tech 2");
+            if (td == 0) Note("ERROR AI built no Heavy Tank Destroyer");
+        }
+
         private IEnumerator AiSquadsRun(RtsInterface ui)
         {
             ui.TestStartSpectator("puncakedit");
@@ -2356,6 +3772,95 @@ namespace Rts.Ui
         // Squad walking round a building and turning sharply (user 2026-12-13: "kurang luwes saat regu melewati
         // object ... saat belok udah kaya kendaraan"). The Anti-Armour Squad walks round the Command Core, turns back
         // and passes along its side; Logs/regu.log status lines carry the gait numbers (stall, surge, jerk, inside).
+        // Loose walking (user 2026-12-22: "polanya jangan rapih banget ketika jalan, offset nya juga dinamis, samain kaya
+        // squad di game company of heroes"): four kinds of squads stand, set off, walk, turn a corner and stop.
+        private IEnumerator LooseWalkRun(RtsInterface ui)
+        {
+            ui.TestStartSandbox("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 150 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            Note($"WALK loaded={match?.Loaded} error={match?.LoadError}");
+            if (match == null || !match.Loaded) yield break;
+            yield return new WaitForSecondsRealtime(2f);
+            var world = match.GetComponent<GalanganPathTest>();
+            var catalog = match.SandboxCatalog().ToList();
+            world.Suspended = true;
+            // Flat open ground, in metres from the map corner (the area of the headless test).
+            Vector3 At(float x, float z)
+            {
+                var q = new Vector3(x - world.HalfWidth, 0f, z - match.MapDepth * .5f);
+                q.y = world.SurfaceHeight(q);
+                return q;
+            }
+            var spots = new (string Key, float X, float Z)[]
+            {
+                ("robot_infanteri", 150f, 360f), ("robot_infanteri_f2", 163f, 360f), ("robot_roket", 150f, 347f), ("elite_raider_f1", 163f, 347f),
+            };
+            foreach (var spot in spots)
+            {
+                Vector3 at = At(spot.X, spot.Z);
+                Pose(world.View, world.SurfaceHeight, at, 30f, 55f, 0f);
+                yield return new WaitForSecondsRealtime(.3f);
+                match.ArmSpawn(catalog.FirstOrDefault(c => c.Key == spot.Key).Id, 0, 1);
+                match.TestClick(at);
+                match.TestClick(at, true);
+                yield return new WaitForSecondsRealtime(.4f);
+            }
+            yield return new WaitForSecondsRealtime(4f);
+            int[] ids = spots.Select(s => match.TestIds(s.Key).FirstOrDefault()).Where(i => i != 0).ToArray();
+            Note($"WALK spawned {ids.Length} of {spots.Length}: {match.TestSquadInfo()}");
+            if (ids.Length == 0) yield break;
+            Vector3 Middle() => ids.Select(match.TestPosition).Aggregate(Vector3.zero, (a, q) => a + q) / ids.Length;
+            void Order(float dx, float dz)
+            {
+                for (int k = 0; k < ids.Length; k++) match.TestMove(At(spots[k].X + dx, spots[k].Z + dz), new[] { ids[k] });
+            }
+            IEnumerator Shot(string name)
+            {
+                Pose(world.View, world.SurfaceHeight, Middle(), 13f, 52f, 0f);
+                yield return Capture(world.View, $"jalan-{name}.png");
+            }
+            yield return Shot("0-diam");
+            Order(0f, 75f);
+            yield return new WaitForSecondsRealtime(.8f);
+            yield return Shot("1-mulai");
+            yield return new WaitForSecondsRealtime(3f);
+            yield return Shot("2-jalan");
+            yield return new WaitForSecondsRealtime(5f);
+            yield return Shot("3-jalan");
+            Order(60f, 75f);
+            yield return new WaitForSecondsRealtime(1.2f);
+            yield return Shot("4-belok");
+            float start = Time.realtimeSinceStartup;
+            while (Time.realtimeSinceStartup - start < 40f)
+            {
+                yield return new WaitForSecondsRealtime(.25f);
+                bool all = true;
+                for (int k = 0; k < ids.Length; k++)
+                    all &= Vector3.Distance(match.TestPosition(ids[k]), At(spots[k].X + 60f, spots[k].Z + 75f)) < 4f;
+                if (all) break;
+            }
+            yield return new WaitForSecondsRealtime(3f);
+            yield return Shot("5-tiba");
+            Note($"WALK end after {Time.realtimeSinceStartup - start:0.0} s: {match.TestSquadInfo()}");
+            // Clicking any trooper picks its own squad, also outside the squad's box.
+            int right = 0, wrong = 0;
+            foreach (int id in ids)
+                foreach (var p in match.TestTroopers(id))
+                {
+                    if (float.IsNaN(p.x)) continue;
+                    var at = new Vector3(p.x, world.SurfaceHeight(p) + 1f, p.z);
+                    if (match.TestHitUnit(world.View.WorldToScreenPoint(at), true) == id) right++; else wrong++;
+                }
+            Note($"WALK clicks on troopers: {right} pick their squad, {wrong} do not");
+        }
+
         private IEnumerator TurnSquadRun(RtsInterface ui)
         {
             ui.TestStartSandbox("puncakedit");

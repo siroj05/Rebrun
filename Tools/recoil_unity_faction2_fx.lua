@@ -13,13 +13,18 @@ local fxSerial, combatEvents, combatDirty = 0, {}, false
 local largeShellWeapons = {
     "rts_tank_mbt_t2_f1_meriam_kembar",
     "rts_tank_mbt_t2_f2_meriam",
+    "rts_tank_destroyer_t2_f1_meriam",
 }
 local projectileProfiles = {}
 local rotaryWeapon
 local mediumTank, mediumCannon
 -- Tanks whose extra weapons (machine guns) must not kick the main barrel: unitDefID -> main weapon def.
 local mainGunOnly = {}
-local forwarded = {v2_muzzle = true, v2_death = true, v2_impact = true, v2_hit_unit = true, rts_benturan = true}
+local forwarded = {v2_muzzle = true, v2_death = true, v2_impact = true, v2_hit_unit = true, rts_benturan = true, laser = true}
+-- Hitscan lasers (fx_unity = "laser", Sniper Mech F1): no projectile sample; Explosion reports muzzle -> hit instead.
+local laserWeapons = {}
+-- A BeamLaser with beamtime fires every frame of the beam (about 10 explosions per shot): one event per shot.
+local lastLaser = {}
 
 -- Explosion supplies a position, but no ID for the struck object. Ground-height hits
 -- inside a possible collision volume keep the old effect (e.g. a hit on a building's base).
@@ -91,10 +96,12 @@ function gadget:Initialize()
     -- an animated vehicle with a main-gun-only FIRE like the heavy tank. No rotary weapon is left (rotaryWeapon nil).
     rotaryWeapon = WeaponDefNames.rts_tank_mbt_t2_f1_meriam
     if UnitDefNames.tank_mbt_t2_f1 then animatedVehicles[UnitDefNames.tank_mbt_t2_f1.id] = true end
+    -- Heavy Tank Destroyer F1 T2 (2026-12-20): casemate gun kicks back, the hull MG does not.
+    if UnitDefNames.tank_destroyer_t2_f1 then animatedVehicles[UnitDefNames.tank_destroyer_t2_f1.id] = true end
     mediumTank = UnitDefNames.medium_tank
     if mediumTank then mediumCannon = mediumTank.weapons[1].weaponDef end
     -- Heavy Tank F1 (user 2026-12-18: "ketika mg nembak main cannon geter"): roof and bow MGs.
-    for _, name in ipairs({"medium_tank", "heavy_tank", "tank_mbt_t2_f1"}) do
+    for _, name in ipairs({"medium_tank", "heavy_tank", "tank_mbt_t2_f1", "tank_destroyer_t2_f1"}) do
         local def = UnitDefNames[name]
         if def and def.weapons[1] then mainGunOnly[def.id] = def.weapons[1].weaponDef end
     end
@@ -105,6 +112,7 @@ function gadget:Initialize()
     end
     for id, def in pairs(WeaponDefs) do
         local style = def.customParams.fx_unity or def.customParams.fx_jejak or "meriam"
+        if style == "laser" then laserWeapons[id] = true end
         local scale = enlarged[id] and 2 or 1
         projectileProfiles[id] = string.format("%s,%.2f", style, scale)
         Script.SetWatchProjectile(id, true)
@@ -117,6 +125,7 @@ function gadget:Shutdown()
 end
 
 function gadget:ProjectileCreated(id, owner, weapon)
+    if weapon and laserWeapons[weapon] then return end
     if weapon then live[id] = projectileProfiles[weapon] end
     if not owner then return end
     local ownerDef = sp.GetUnitDefID(owner)
@@ -154,7 +163,16 @@ function gadget:ProjectileDestroyed(id)
     live[id] = nil
 end
 
-function gadget:Explosion(_, x, y, z, owner)
+function gadget:Explosion(weapon, x, y, z, owner)
+    if laserWeapons[weapon] and owner and GG.ExperimentalCombatEvent then
+        local pieces = sp.GetUnitPieceMap(owner)
+        local mx, my, mz = sp.GetUnitPiecePosDir(owner, pieces and pieces.moncong or 1)
+        local frame = sp.GetGameFrame()
+        if mx and frame - (lastLaser[owner] or -100) > 20 then
+            lastLaser[owner] = frame
+            GG.ExperimentalCombatEvent("laser", owner, mx, my, mz, x, y, z, frame)
+        end
+    end
     impactX, impactY, impactZ, impactOwner = x, y, z, owner
     impacts[#impacts+1] = string.format("%.2f,%.2f,%.2f", x, y, z)
     return false

@@ -20,6 +20,15 @@ namespace Rts.Ui
             internal string[] ChassisParts;
             internal string Barrel;    // one piece, or several "a,b" kicked one at a time by the firing muzzle
             internal float RecoilDistance, RecoilAttack, RecoilReturn;
+            // Parts that keep turning on a carrier (radar dish on the turret), degrees per second. First part = pivot.
+            internal string SpinCarrier;
+            internal string[] SpinParts;
+            internal float SpinSpeed;
+            // Construction arms (Engineer F2): turntable, hinge, head, barrel, tip per arm; see BuilderArms.
+            internal string[][] Arms;
+            internal float ArmAngle;
+            internal Vector2 CabEdge;
+            internal Vector3 CabRoof;   // inner side x, roof y, front z
         }
 
         internal readonly struct Tire
@@ -74,11 +83,16 @@ namespace Rts.Ui
                 foreach (var wheel in wheels) wheel.Transform.localRotation = wheel.RestRotation;
             }
 
-            internal void Advance(float travel, float turn)
+            private bool stale;   // turned out of view: wheels and belt still show an older distance
+
+            internal void Advance(float travel, float turn, bool draw)
             {
                 travel -= turn * GaugeOffset;
-                if (Mathf.Abs(travel) < .000001f) return;
-                distance += travel;
+                bool moved = Mathf.Abs(travel) >= .000001f;
+                if (moved) distance += travel;
+                if (!draw) { stale |= moved; return; }
+                if (!moved && !stale) return;
+                stale = false;
                 foreach (var wheel in wheels)
                 {
                     float degrees = (float)((distance / wheel.Radius * Mathf.Rad2Deg) % 360);
@@ -124,7 +138,7 @@ namespace Rts.Ui
                 if (steering != null) steering.localRotation = steeringRotation;
             }
 
-            internal void Advance(float travel, float turn, float deltaTime)
+            internal void Advance(float travel, float turn, float deltaTime, bool draw)
             {
                 float forward = travel - turn * rest.x;
                 float sideways = turn * rest.z;
@@ -132,6 +146,7 @@ namespace Rts.Ui
                     ? Mathf.Clamp(Mathf.Atan(sideways / forward) * Mathf.Rad2Deg, -limit, limit) : 0f;
                 yaw = Mathf.MoveTowards(yaw, targetYaw, 150f * deltaTime);
                 distance += forward;
+                if (!draw) return;
                 var steer = Quaternion.AngleAxis(yaw, Vector3.up);
                 var spin = Quaternion.AngleAxis((float)(distance / radius * Mathf.Rad2Deg % 360), Vector3.right);
                 wheel.SetLocalPositionAndRotation(steering == null ? rest : pivot + steer * (rest - pivot),
@@ -153,6 +168,9 @@ namespace Rts.Ui
         private float attack, recover, recoilDistance;
         private int lastShot = -1;
         private bool localMotion;
+        private Transform spinCarrier;
+        private (Transform Part, Vector3 Offset)[] spinParts;   // Offset: first part from the carrier, others from the first
+        private float spinSpeed, spinAngle;
 
         internal void Configure(Rig rig, IReadOnlyDictionary<string, Transform> parts,
             IReadOnlyDictionary<string, WalkerMotion.Binding> bind, bool useUnity)
@@ -190,6 +208,15 @@ namespace Rts.Ui
                                          Parent = binding.Parent == null ? null : parts[binding.Parent] });
                 }
             (attack, recover, recoilDistance) = (rig.RecoilAttack, rig.RecoilReturn, rig.RecoilDistance);
+            if (rig.SpinParts != null)
+            {
+                spinCarrier = parts[rig.SpinCarrier];
+                spinSpeed = rig.SpinSpeed;
+                Vector3 pivot = parts[rig.SpinParts[0]].localPosition;
+                spinParts = rig.SpinParts.Select((name, i) =>
+                    (parts[name], parts[name].localPosition - (i == 0 ? spinCarrier.localPosition : pivot))).ToArray();
+            }
+            if (rig.Arms != null) gameObject.AddComponent<BuilderArms>().Configure(rig, parts, chassis);
             SetMode(useUnity);
         }
 
@@ -220,7 +247,8 @@ namespace Rts.Ui
                     kicks[i].LastShot = Mathf.Max(kicks[i].LastShot, frame);
         }
 
-        internal void Present(float deltaTime, float renderFrame)
+        // draw false (out of view): distance and speed go on, no piece is moved.
+        internal void Present(float deltaTime, float renderFrame, bool draw = true)
         {
             if (!localMotion) return;
             float yaw = transform.eulerAngles.y;
@@ -230,8 +258,8 @@ namespace Rts.Ui
             float travel = Vector3.Dot(transform.position - previousPosition, forward);
             previousPosition = transform.position;
             previousYaw = yaw;
-            foreach (var track in tracks) track.Advance(travel, turn);
-            foreach (var tire in tires) tire.Advance(travel, turn, deltaTime);
+            foreach (var track in tracks) track.Advance(travel, turn, draw);
+            foreach (var tire in tires) tire.Advance(travel, turn, deltaTime, draw);
 
             if (deltaTime > .0001f)
             {
@@ -243,6 +271,15 @@ namespace Rts.Ui
                 float targetRoll = Mathf.Clamp(turn / deltaTime * Mathf.Abs(speed) * .46f, -MaxRoll, MaxRoll);
                 pitch = Mathf.Lerp(pitch, targetPitch, follow);
                 roll = Mathf.Lerp(roll, targetRoll, follow);
+            }
+            spinAngle = Mathf.Repeat(spinAngle + spinSpeed * deltaTime, 360f);
+            if (!draw) return;
+            if (spinParts != null)
+            {
+                Vector3 pivot = spinCarrier.localPosition + spinCarrier.localRotation * spinParts[0].Offset;
+                var turned = spinCarrier.localRotation * Quaternion.AngleAxis(spinAngle, Vector3.up);
+                for (int i = 0; i < spinParts.Length; i++)
+                    spinParts[i].Part.SetLocalPositionAndRotation(i == 0 ? pivot : pivot + turned * spinParts[i].Offset, turned);
             }
             float recoil = RecoilAt(renderFrame, lastShot);
             chassis.localRotation = Quaternion.Euler(pitch - ShotPitch * recoil, 0f, roll);

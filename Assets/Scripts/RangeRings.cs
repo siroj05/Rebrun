@@ -7,7 +7,7 @@ namespace Rts.Ui
     /// <summary>
     /// Weapon ranges of the selected units, drawn like the v3 HUD (LuaUI/hud.lua DrawWeaponRanges): one merged
     /// light-blue outline around all ranges (arcs inside another unit's range are left out) and a separate red
-    /// circle for the artillery minimum range. Lines follow the ground and keep their width in screen pixels.
+    /// circle for the artillery minimum range. Radar jammers get a dashed violet outline, merged the same way. Lines follow the ground and keep their width in screen pixels.
     /// </summary>
     internal sealed class RangeRings : MonoBehaviour
     {
@@ -19,6 +19,7 @@ namespace Rts.Ui
 
         private const int Segments = 128, MinimumSegments = 96;
         private static readonly Color32 RangeColor = new(122, 219, 255, 235);
+        private static readonly Color32 JammerColor = new(205, 130, 255, 235);
         private static readonly Color32 MinimumColor = new(255, 48, 36, 242);
 
         private GalanganPathTest terrain;
@@ -47,28 +48,27 @@ namespace Rts.Ui
             return rings;
         }
 
-        internal void Draw(List<Circle> circles)
+        internal void Draw(List<Circle> circles, List<Circle> jammers)
         {
             vertices.Clear();
             colors.Clear();
             triangles.Clear();
             var camera = terrain.View;
-            if (circles.Count > 0 && camera != null)
+            if (circles.Count + jammers.Count > 0 && camera != null)
             {
                 float metersPerPixel = 2f * camera.orthographicSize / Mathf.Max(1, camera.pixelHeight);
                 float width = Mathf.Max(.35f, 3f * metersPerPixel), thin = Mathf.Max(.3f, 2.4f * metersPerPixel);
                 for (int i = 0; i < circles.Count; i++)
                 {
                     var circle = circles[i];
-                    neighbours.Clear();
-                    for (int j = 0; j < circles.Count; j++)
-                    {
-                        if (j == i) continue;
-                        float reach = circle.Range + circles[j].Range;
-                        if ((Flat(circles[j].Centre) - Flat(circle.Centre)).sqrMagnitude < reach * reach) neighbours.Add(j);
-                    }
+                    FindNeighbours(circles, i);
                     Ring(circle.Centre, circle.Range, Segments, width, RangeColor, circles, true);
                     if (circle.Minimum > 0f) Ring(circle.Centre, circle.Minimum, MinimumSegments, thin, MinimumColor, circles, false);
+                }
+                for (int i = 0; i < jammers.Count; i++)
+                {
+                    FindNeighbours(jammers, i);
+                    Ring(jammers[i].Centre, jammers[i].Range, Segments, thin, JammerColor, jammers, true, true);
                 }
             }
             mesh.Clear();
@@ -77,6 +77,17 @@ namespace Rts.Ui
             mesh.SetTriangles(triangles, 0);
             mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 8192f);
             view.enabled = vertices.Count > 0;
+        }
+
+        private void FindNeighbours(List<Circle> circles, int i)
+        {
+            neighbours.Clear();
+            for (int j = 0; j < circles.Count; j++)
+            {
+                if (j == i) continue;
+                float reach = circles[i].Range + circles[j].Range;
+                if ((Flat(circles[j].Centre) - Flat(circles[i].Centre)).sqrMagnitude < reach * reach) neighbours.Add(j);
+            }
         }
 
         private static Vector2 Flat(Vector3 point) => new(point.x, point.z);
@@ -92,7 +103,7 @@ namespace Rts.Ui
         }
 
         private void Ring(Vector3 centre, float radius, int segments, float width, Color32 color, List<Circle> circles,
-            bool merge)
+            bool merge, bool dashed = false)
         {
             Vector3 Point(int k)
             {
@@ -107,7 +118,7 @@ namespace Rts.Ui
             {
                 Vector3 b = Point(k);
                 bool bShown = !merge || !Covered(b, circles);
-                if (aShown && bShown) Segment(a, b, width, color);
+                if (aShown && bShown && (!dashed || k % 4 < 2)) Segment(a, b, width, color);
                 (a, aShown) = (b, bShown);
             }
         }

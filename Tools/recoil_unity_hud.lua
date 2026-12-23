@@ -119,6 +119,8 @@ function M.Card(def)
         local maks, mini = batasSenjata(def)
         tambah("Range", (mini > 0 and (angka(mini / elmoPerMeter) .. "–") or "") .. angka(maks / elmoPerMeter) .. " m")
     end
+    local jammer = def.radarDistanceJam or def.jammerRadius or 0
+    if jammer > 0 then tambah("Radar jammer", angka(jammer / elmoPerMeter) .. " m radius") end
     tambah("Cost", angka(def.metalCost) .. " iron · " .. angka(def.energyCost) .. " energy")
     tambah("Build time", satu(def.buildTime / 30) .. " s")
     local nama = sandi[def.name] and sandi[def.name][2] or def.humanName
@@ -137,7 +139,8 @@ end
 
 -- HUD|frame|iron stock|in|out|need|energy stock|in|out|need|left0|start0|left1|start1|winner|
 --     commands (cmd~state index~state count~disabled;...)|factory 0/1|builds (defId~disabled;...)|
---     queue (defId~count;...)|activity (defId~progress~own 0/1)|rally (x~y~z)
+--     queue (defId~count;...)|activity (defId~progress~own 0/1)|rally (x~y~z)|
+--     unit seats used (a squad counts every trooper)~unit cap
 function M.Line(team, selection, frame)
     local units = {}
     for _, id in ipairs(selection) do
@@ -198,7 +201,7 @@ function M.Line(team, selection, frame)
         rule("deathmatch_sisa_1"), math.max(1, rule("deathmatch_awal_1")),
         sp.GetGameRulesParam("deathmatch_pemenang") or -1,
         table.concat(commands, ";"), pabrik and 1 or 0, table.concat(builds, ";"), table.concat(queue, ";"),
-        activity, rally}, "|")
+        activity, rally, (sp.GetTeamRulesParam(team, "unit_cap_used") or 0) .. "~" .. rule("unit_cap")}, "|")
 end
 
 return M

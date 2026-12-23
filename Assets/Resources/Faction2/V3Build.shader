@@ -9,6 +9,7 @@ Shader "RTS/V3 Unit Build"
         _BaseMap("Color and team mask", 2D) = "white" {}
         _Mask("Emission and reflectivity", 2D) = "black" {}
         _Team("Team", Color) = (.23,.6,1,1)
+        _Pbr("Mask G = roughness, B = metallic", Range(0, 1)) = 0
         _Build("Build cut, bottom, top, flash", Vector) = (0,0,1,0)
     }
     HLSLINCLUDE
@@ -18,6 +19,7 @@ Shader "RTS/V3 Unit Build"
         CBUFFER_START(UnityPerMaterial)
             half4 _Team;
             float4 _Build;
+            half _Pbr;
         CBUFFER_END
         static const half3 BuildColor = half3(.30h, 1.0h, .80h);   // green-teal, as the scanner fan
         struct Attributes { float4 pos:POSITION; float3 normal:NORMAL; float2 uv:TEXCOORD0; };
@@ -68,6 +70,11 @@ Shader "RTS/V3 Unit Build"
                     + BuildColor * _Build.w * 1.4h;
                 surface.specular = lerp(.035h, .14h, mask.g);
                 surface.smoothness = lerp(.32h, .56h, mask.g);
+                // Blender's roughness and metallic (Medium Tank F2, "1:1 sama yang di blender").
+                half3 metalTint = lerp(.04h, surface.albedo, mask.b);
+                surface.specular = lerp(surface.specular, metalTint, _Pbr);
+                surface.albedo *= 1 - mask.b * _Pbr;
+                surface.smoothness = lerp(surface.smoothness, 1 - mask.g, _Pbr);
                 surface.occlusion = 1;
                 surface.alpha = 1;
                 InputData input = (InputData)0;

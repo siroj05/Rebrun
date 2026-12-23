@@ -8,13 +8,47 @@ using System.Text;
 
 namespace Rts.Ui
 {
+    // TCP reads can split a line anywhere. Even a 2 km fog grid exceeds a single read,
+    // so the per-read budget and the protocol limit must be independent.
+    internal sealed class RecoilLineReader
+    {
+        private const int ReadSize = 8192;
+        private const int MaxLineBytes = 128 * 1024;
+        private readonly byte[] buffer = new byte[MaxLineBytes + 1]; // leave room for the newline
+        private readonly Action<string> receive;
+        private int pending;
+
+        internal RecoilLineReader(Action<string> receive) => this.receive = receive;
+
+        internal void ReadChunk(Stream stream)
+        {
+            int read = stream.Read(buffer, pending, Math.Min(ReadSize, buffer.Length - pending));
+            if (read == 0) throw new IOException("Recoil disconnected.");
+            int count = pending + read;
+            int start = 0, scan = pending;
+            while (scan < count)
+            {
+                int end = Array.IndexOf(buffer, (byte)'\n', scan, count - scan);
+                if (end < 0) break;
+                int length = end - start;
+                while (length > 0 && buffer[start + length - 1] == '\r') length--;
+                receive(Encoding.ASCII.GetString(buffer, start, length));
+                start = scan = end + 1;
+            }
+
+            pending = count - start;
+            if (pending > MaxLineBytes)
+                throw new IOException($"Recoil message exceeds {MaxLineBytes} bytes.");
+            if (start > 0 && pending > 0) Buffer.BlockCopy(buffer, start, buffer, 0, pending);
+        }
+    }
+
     internal sealed class RecoilMoveSession : IDisposable
     {
         private readonly TcpListener listener = new(IPAddress.Loopback, 0);
         private readonly string token = Guid.NewGuid().ToString("N");
         private readonly Stopwatch connectedFor = Stopwatch.StartNew();
-        private readonly byte[] buffer = new byte[8192];
-        private string pending = "";
+        private readonly RecoilLineReader reader;
         private string sessionFolder;
         private string engineExecutable, isolationFolder;
         private bool launchPending;
@@ -31,6 +65,7 @@ namespace Rts.Ui
 
         // Loading screen: what the session is doing now and a rough 0..1 progress.
         private volatile string preparationStage = "copy";
+        private volatile bool compilingSunderingPass;
         private readonly Stopwatch stageClock = Stopwatch.StartNew();
         private string engineMessage = "";
         private long infologRead;
@@ -46,6 +81,7 @@ namespace Rts.Ui
             bool productionTest = false, bool fireTest = false, bool spectator = false, int players = 2,
             string factions = null, bool slopeTest = false, bool sandbox = false)
         {
+            reader = new RecoilLineReader(ReceiveLine);
             try
             {
                 if (UseRelease)
@@ -54,8 +90,14 @@ namespace Rts.Ui
                     return;
                 }
                 string tool = Path.Combine(projectPath, "Tools", "prepare_recoil_live.py");
-                engineExecutable = Path.Combine(Directory.GetParent(projectPath).FullName,
-                    "rts-pc-v3", ".deps", "recoil", "2026.09.03", "spring-headless.exe");
+                // Our Recoil fork (recoil-fork/engine, squad movement in C++), else the official build;
+                // EXPERIMENTAL_RECOIL_ENGINE picks another engine folder (comparisons).
+                string root = Directory.GetParent(projectPath).FullName;
+                string forkEngine = Path.Combine(root, "recoil-fork", "engine", "spring-headless.exe");
+                engineExecutable = Environment.GetEnvironmentVariable("EXPERIMENTAL_RECOIL_ENGINE") is { Length: > 0 } fork
+                    ? Path.Combine(fork, "spring-headless.exe")
+                    : File.Exists(forkEngine) ? forkEngine
+                    : Path.Combine(root, "rts-pc-v3", ".deps", "recoil", "2026.09.03", "spring-headless.exe");
                 if (!File.Exists(tool) || !File.Exists(engineExecutable))
                     throw new IOException("The local Recoil tools or engine are missing.");
 
@@ -65,7 +107,7 @@ namespace Rts.Ui
                 string options = $"\"{tool}\" {port} {token} --map {mapKey}" + (closedGate ? " --closed" : "")
                     + (faction2 ? " --faction2" : "") + (productionTest ? " --production-test" : "")
                     + (fireTest ? " --fire-test" : "") + (spectator ? " --spectator" : "")
-                    + (players == 4 ? " --players 4" : "")
+                    + (players > 2 ? " --players " + players : "")
                     + (string.IsNullOrEmpty(factions) ? "" : " --factions " + factions)
                     + (slopeTest ? " --slope-test" : "") + (sandbox ? " --sandbox" : "");
                 preparation = Launch("python", options, projectPath, captureErrors: true, captureOutput: true);
@@ -74,6 +116,10 @@ namespace Rts.Ui
                     if (line.Data != null && line.Data.StartsWith("STAGE "))
                     {
                         preparationStage = line.Data.Substring(6).Trim();
+                        // The 2048-square SMF for Sundering Pass can take several minutes on a cold cache.
+                        // Keep the extra time through packaging because connectedFor covers the whole preparation.
+                        if (mapKey == MapKit.SunderingPassKey && preparationStage == "compile")
+                            compilingSunderingPass = true;
                         stageClock.Restart();
                     }
                 };
@@ -93,6 +139,24 @@ namespace Rts.Ui
             {
                 char faction = factions != null && team < factions.Length ? factions[team] : '2';
                 text.Append("fraksi_").Append(team).Append('=').Append(faction == '1' ? '1' : '2').Append(';');
+            }
+            return text.ToString();
+        }
+
+        // Teams 2.. for 2v2 and 4v4: even teams join the player's ally team, odd teams the opponents'. Same lines as
+        // extra_teams() in Tools/prepare_recoil_live.py; colours follow Faction2Match.TeamColors.
+        private static readonly string[] ExtraTeamColors =
+            { "0.10 0.80 0.72", "1 0.56 0.14", "0.98 0.84 0.22", "0.62 0.40 0.98", "1 0.45 0.72", "0.93 0.94 0.96" };
+
+        internal static string ExtraTeams(int players)
+        {
+            var text = new StringBuilder();
+            for (int team = 2; team < players; team++)
+                text.Append($"[TEAM{team}]{{TeamLeader=0;AllyTeam={team % 2};RgbColor={ExtraTeamColors[team - 2]};}}\n    ");
+            for (int team = 2; team < players; team++)
+            {
+                string name = team % 2 == 0 ? $"Ally AI {team / 2}" : $"Opponent {team / 2 + 1}";
+                text.Append($"[AI{team}]{{Name={name};ShortName=NullAI;Version=0.1;Team={team};Host=0;}}\n    ");
             }
             return text.ToString();
         }
@@ -128,15 +192,7 @@ namespace Rts.Ui
                              "regu_log=0;skenario=";
             start = start.Replace("skenario=", session);
             if (sandbox) start = start.Replace("lawanuji=1;", "lawanuji=0;sandbox=1;");
-            if (players == 4)
-            {
-                start = start.Replace("[MODOPTIONS]", string.Join("\n    ",
-                    "[TEAM2]{TeamLeader=0;AllyTeam=0;RgbColor=0.10 0.80 0.72;}",
-                    "[TEAM3]{TeamLeader=0;AllyTeam=1;RgbColor=1 0.56 0.14;}",
-                    "[AI2]{Name=Ally AI;ShortName=NullAI;Version=0.1;Team=2;Host=0;}",
-                    "[AI3]{Name=Opponent 2;ShortName=NullAI;Version=0.1;Team=3;Host=0;}",
-                    "[MODOPTIONS]"));
-            }
+            if (players > 2) start = start.Replace("[MODOPTIONS]", ExtraTeams(players) + "[MODOPTIONS]");
             start = start.Replace("fraksi_0=2;fraksi_1=2;", FactionOptions(factions, players));
             if (spectator)
             {
@@ -220,8 +276,9 @@ namespace Rts.Ui
                     // The connect timeout covers the engine only; map preparation has its own limit below.
                     connectedFor.Restart();
                 }
-                if (preparation != null && connectedFor.Elapsed.TotalSeconds > 120)
-                    throw new IOException("Recoil preparation took longer than 120 s.");
+                int preparationTimeoutSeconds = compilingSunderingPass ? 900 : 120;
+                if (preparation != null && connectedFor.Elapsed.TotalSeconds > preparationTimeoutSeconds)
+                    throw new IOException($"Recoil preparation took longer than {preparationTimeoutSeconds} s.");
                 if (engine != null && engine.HasExited)
                     throw new IOException($"Recoil exited. See {sessionFolder}/infolog.txt.");
                 if (!Ready && preparation == null && connectedFor.Elapsed.TotalSeconds > 90)
@@ -237,35 +294,28 @@ namespace Rts.Ui
                 }
                 if (stream == null) return;
 
-                for (int read = 0; read < 8 && stream.DataAvailable; read++)
-                {
-                    int length = stream.Read(buffer, 0, buffer.Length);
-                    if (length == 0) throw new IOException("Recoil disconnected.");
-                    pending += Encoding.ASCII.GetString(buffer, 0, length);
-                    int end;
-                    while ((end = pending.IndexOf('\n')) >= 0)
-                    {
-                        string line = pending.Substring(0, end).TrimEnd('\r');
-                        pending = pending.Substring(end + 1);
-                        if (!Ready)
-                        {
-                            if (line != "READY " + token)
-                                throw new IOException("Unexpected Recoil session.");
-                            Ready = true;
-                            listener.Stop();
-                        }
-                        else
-                        {
-                            Message?.Invoke(line);
-                        }
-                    }
-                    if (pending.Length > buffer.Length) throw new IOException("Invalid Recoil message.");
-                }
+                // At least 64 KB a frame, more while there is time: with 8 reads flat a crowded match at ~11 fps could
+                // not keep up with Recoil and the whole game ran in slow motion (2026-12-22).
+                long started = Stopwatch.GetTimestamp(), budget = Stopwatch.Frequency / 80;   // 12.5 ms
+                for (int read = 0; (read < 8 || Stopwatch.GetTimestamp() - started < budget) && stream.DataAvailable; read++)
+                    reader.ReadChunk(stream);
             }
             catch (Exception exception)
             {
                 Fail(exception.Message);
             }
+        }
+
+        private void ReceiveLine(string line)
+        {
+            if (!Ready)
+            {
+                if (line != "READY " + token) throw new IOException("Unexpected Recoil session.");
+                Ready = true;
+                listener.Stop();
+                return;
+            }
+            Message?.Invoke(line);
         }
 
         // The engine's own load-screen messages, from its infolog (shared read while it writes).
@@ -303,6 +353,8 @@ namespace Rts.Ui
                     float t = (float)stageClock.Elapsed.TotalSeconds;
                     return preparationStage switch
                     {
+                        "compile" when compilingSunderingPass => ($"Compiling Sundering Pass for Recoil (only after terrain changes) · {t:0} s",
+                            .08f + .22f * Mathf01(t / 360f)),
                         "compile" => ($"Compiling the map for Recoil (only after terrain changes, about 1.5 min) · {t:0} s",
                             .08f + .22f * Mathf01(t / 90f)),
                         "package" => ("Packing the map", .32f),

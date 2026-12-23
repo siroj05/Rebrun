@@ -38,6 +38,7 @@ namespace Rts.Ui
 
         internal void Show(Vector3 point, bool attackOrder)
         {
+            GameAudio.Ui(attackOrder ? "ui_serang" : "ui_jalan");
             attack = attackOrder;
             ping.position = OnGround(point);
             ping.gameObject.SetActive(true);

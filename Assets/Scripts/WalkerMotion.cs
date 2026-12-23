@@ -59,7 +59,7 @@ namespace Rts.Ui
             weight = 0;
         }
 
-        internal void Present(float deltaTime)
+        internal void Present(float deltaTime, bool draw = true)
         {
             if (!useUnity) return;
             Vector3 travel = transform.position - previous;
@@ -68,6 +68,7 @@ namespace Rts.Ui
             distance += step;
             bool moving = deltaTime > 0 && step / deltaTime > .05625f;
             weight = Mathf.MoveTowards(weight, moving ? 1f : 0f, deltaTime * (moving ? 5.1f : 3.9f));
+            if (!draw) return;
             float phase = (float)(distance % stride / stride);
             foreach (var joint in legs)
             {

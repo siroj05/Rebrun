@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image
 
 import kamuflase_abu_f1
+import track_td_f1
 from test_recoil_paths import PROJECT, V3
 
 GAME = V3 / "game/RTSPC.sdd"
@@ -70,10 +71,14 @@ def model(source, texture_dir=GAME / "unittextures"):
     # The experimental medium, heavy, Tech 2 tanks and the Scout F1 bake grey paint before its rust and panel lines.
     # Recolouring that finished atlas would misidentify oxide as brown camouflage.
     stem = source.stem.removesuffix("-bangkai")
-    baked_grey = stem in ("medium-tank", "heavy-tank", "tank-mbt-t2-f1", "pengintai", "tank-ringan") and texture_dir != GAME / "unittextures"
+    baked_grey = stem in ("medium-tank", "heavy-tank", "tank-mbt-t2-f1", "pengintai", "tank-ringan", "robot-mg-t2-f1", "robot-sniper-t2-f1") and texture_dir != GAME / "unittextures"
     if stem in kamuflase_abu_f1.STEMS and not baked_grey:
         t1, t2 = (np.asarray(Image.open(texture_dir / t).convert("RGBA")) for t in textures)
         Image.fromarray(kamuflase_abu_f1.recolor(t1, t2)[0]).save(OUTPUT / f"{source.stem}-t1.png")
+    # F1 tanks except the Scout take the Heavy Tank Destroyer T2's track colour (user 2026-12-21). Wrecks keep theirs.
+    if stem in track_td_f1.STEMS and not source.stem.endswith("-bangkai"):
+        track_td_f1.apply(OUTPUT / f"{source.stem}-t1.png", OUTPUT / f"{source.stem}-t2.png",
+                          track_td_f1.track_triangles(source))
 
 
 def building_cycles():

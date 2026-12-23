@@ -10,7 +10,6 @@ namespace Rts.Ui
     /// </summary>
     internal sealed class CloudShadows : MonoBehaviour
     {
-        private const int Size = 256;
         internal static float TileMetres = 340f, Speed = 2.6f, Shade = .5f, Cover = .46f;
         private static readonly Vector2 WindDirection = new Vector2(.94f, .34f).normalized;
 
@@ -19,8 +18,9 @@ namespace Rts.Ui
         private Texture2D pattern;
         private Texture oldCookie;
         private Vector2 oldSize, oldOffset, offset;
+        private float tileMetres;
 
-        internal static CloudShadows Attach(GameObject host)
+        internal static CloudShadows Attach(GameObject host, bool wideSky = false)
         {
             var sun = RenderSettings.sun;
             if (sun == null)
@@ -32,9 +32,11 @@ namespace Rts.Ui
             clouds.sunData = sun.GetUniversalAdditionalLightData();
             clouds.oldCookie = sun.cookie;
             (clouds.oldSize, clouds.oldOffset) = (clouds.sunData.lightCookieSize, clouds.sunData.lightCookieOffset);
-            clouds.pattern = Pattern(1234);
+            // Cover the entire diagonal of Sundering Pass (2 km square) in a single tile.
+            clouds.tileMetres = wideSky ? 3000f : TileMetres;
+            clouds.pattern = Pattern(1234, wideSky);
             sun.cookie = clouds.pattern;
-            clouds.sunData.lightCookieSize = new Vector2(TileMetres, TileMetres);
+            clouds.sunData.lightCookieSize = Vector2.one * clouds.tileMetres;
             return clouds;
         }
 
@@ -42,38 +44,51 @@ namespace Rts.Ui
         {
             if (sun == null) return;
             offset += WindDirection * (Speed * Time.deltaTime);
-            offset.x %= TileMetres;
-            offset.y %= TileMetres;
+            offset.x %= tileMetres;
+            offset.y %= tileMetres;
             sunData.lightCookieOffset = offset;
         }
 
         // Light let through per texel: 1 in clear sky, down to 1 - Shade under thick cloud, soft edges.
-        private static Texture2D Pattern(int seed)
+        private static Texture2D Pattern(int seed, bool wideSky)
         {
+            int size = wideSky ? 512 : 256;
+            float shade = wideSky ? .32f : Shade;
+            float low = wideSky ? .38f : Cover, high = wideSky ? .71f : Cover + .2f;
             var lattice = new float[4][];
             var random = new System.Random(seed);
-            int[] cells = { 4, 8, 16, 32 };
+            int[] cells = wideSky ? new[] { 22, 47, 101, 205 } : new[] { 4, 8, 16, 32 };
             for (int o = 0; o < 4; o++)
             {
                 lattice[o] = new float[cells[o] * cells[o]];
                 for (int i = 0; i < lattice[o].Length; i++) lattice[o][i] = (float)random.NextDouble();
             }
-            var pixels = new Color32[Size * Size];
-            for (int y = 0; y < Size; y++)
-            for (int x = 0; x < Size; x++)
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
             {
+                float u = (float)x / size, v = (float)y / size;
+                if (wideSky)
+                {
+                    // Periodic distortion breaks up the lattice while preserving the wrap at every edge.
+                    int n = cells[0];
+                    float dx = Periodic(lattice[0], n, (u + .42f) * n, (v + .19f) * n);
+                    float dy = Periodic(lattice[0], n, (u + .12f) * n, (v - .29f) * n);
+                    u += .021f * (dx - .5f);
+                    v += .021f * (dy - .5f);
+                }
                 float sum = 0, amplitude = .5f, total = 0;
                 for (int o = 0; o < 4; o++)
                 {
-                    sum += amplitude * Periodic(lattice[o], cells[o], (float)x / Size * cells[o], (float)y / Size * cells[o]);
+                    sum += amplitude * Periodic(lattice[o], cells[o], u * cells[o], v * cells[o]);
                     total += amplitude;
-                    amplitude *= .5f;
+                    amplitude *= wideSky ? .55f : .5f;
                 }
-                float cloud = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(Cover, Cover + .2f, sum / total));
-                byte light = (byte)Mathf.RoundToInt((1f - Shade * cloud) * 255f);
-                pixels[y * Size + x] = new Color32(light, light, light, light);
+                float cloud = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(low, high, sum / total));
+                byte light = (byte)Mathf.RoundToInt((1f - shade * cloud) * 255f);
+                pixels[y * size + x] = new Color32(light, light, light, light);
             }
-            var texture = new Texture2D(Size, Size, TextureFormat.RGBA32, true, true)
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, true, true)
             {
                 name = "Cloud shadows", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear
             };
