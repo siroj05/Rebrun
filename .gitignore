@@ -15,10 +15,14 @@
 *.booproj
 *.unityproj
 .vs/
+.vscode/
 .idea/
 *.tmp
 sysinfo.txt
 crashlytics-buildid.txt
+# Scenes Unity saves by itself after a crash
+/Assets/_Recovery/
+/Assets/_Recovery.meta
 
 # ---- Builds, installers, test logs ----
 /Build/
@@ -91,3 +95,12 @@ desktop.ini
 # Unit/building models stored as .bytes
 /Assets/Resources/Faction2/Models/*.bytes
 /Assets/Resources/Faction2/Models/*.bytes.meta
+# Scout wreck pieces (Tools/bake_scout_fx.py)
+/Assets/Resources/CombatFx/scout-pecahan.bytes
+/Assets/Resources/CombatFx/scout-pecahan.bytes.meta
+
+# ---- Local test maps ----
+/Assets/Resources/PathTest/aiuji/
+/Assets/Resources/PathTest/aiuji.meta
+/Assets/Resources/PathTest/kalibrasi/
+/Assets/Resources/PathTest/kalibrasi.meta
