@@ -138,11 +138,7 @@ local function driveRig(id, def)
         if #def.weapons > 0 and not rig.langkah then
             local recoil = rig.recoil or {}
             local piece = recoil.piece or "laras"
-            if def.name == "tank_ringan_f2" then
-                send(table.concat({"RECOILRIG", id, piece, 1.44, .04, .18}, "|"))
-            else
-                send(table.concat({"RECOILRIG", id, piece, recoil.jarak or 1.6, 1 / 17.5, 1 / (recoil.pulih or 7.5)}, "|"))
-            end
+            send(table.concat({"RECOILRIG", id, piece, recoil.jarak or 1.6, 1 / 17.5, 1 / (recoil.pulih or 7.5)}, "|"))
         end
     end
 end

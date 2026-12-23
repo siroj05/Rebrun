@@ -47,7 +47,7 @@ SENJATA = {"robot_infanteri_1": S("senapan", "peluru"), "robot_infanteri_2": S("
            "robot_artileri_f2": S("roket_kecil", "roket_kecil"), "robot_penyerbu_f2_roket": S("roket_kecil", "roket_kecil"), "robot_assault_t2_f2_roket": S("roket_kecil", "roket_kecil"), "tank_mbt_t2_f2_roket": S("roket_kecil", "roket_kecil"), "artileri_roket_t2_f1": S("roket_berat", "roket_berat"), "artileri_roket_t2_f2": S("roket_berat_f2", "roket_berat")}
 # Definisi lama yang masih terdaftar di Recoil tetapi tidak dipakai unit mana pun.
 SENJATA |= {"meriam_berat": SENJATA["heavy_tank_f1_cannon"], "robot_anti_swarm": SENJATA["robot_anti_swarm_1"], "robot_infanteri": SENJATA["robot_infanteri_1"], "robot_roket": SENJATA["robot_roket_1"], "robot_roket_f2": SENJATA["robot_roket_f2_1"], "robot_skirmisher": SENJATA["robot_skirmisher_1"]}
-for _k in ("heavy_tank_mg", "heavy_tank_smg", "medium_tank_mg", "medium_tank_smg", "pengintai", "pengintai_smg", "riot_tank_smg", "tank_ringan_mg", "tank_destroyer_t2_f1_mg", "tank_mbt_t2_f1_mg", "artileri_roket_t2_f1_smg"): SENJATA[_k] = S("mg_f1", "peluru", "mg_f2")
+for _k in ("heavy_tank_mg", "heavy_tank_smg", "medium_tank_mg", "medium_tank_smg", "pengintai", "pengintai_smg", "riot_tank_smg", "tank_ringan_mg", "tank_destroyer_t2_f1_mg", "tank_mbt_t2_f1_mg", "artileri_roket_t2_f1_smg", "artileri_ringan_f2_mg", "tank_ringan_f2_mg"): SENJATA[_k] = S("mg_f1", "peluru", "mg_f2")
 
 # Unit -> (diam, jalan, kerja, hancur, dipilih, ukuran). Tanpa langkah, regu berjalan senyap (user 2026-12-22).
 _m = lambda n: (f"mesin_{n}_diam", f"mesin_{n}_jalan", ""); _k = lambda n, mati, uk: _m(n) + (mati, "pilih_kendaraan", uk); _r = lambda n, mati, uk: _m(n) + (mati, "pilih_robot", uk)

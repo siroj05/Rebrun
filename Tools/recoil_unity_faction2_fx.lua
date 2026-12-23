@@ -100,10 +100,11 @@ function gadget:Initialize()
     if UnitDefNames.tank_destroyer_t2_f1 then animatedVehicles[UnitDefNames.tank_destroyer_t2_f1.id] = true end
     mediumTank = UnitDefNames.medium_tank
     if mediumTank then mediumCannon = mediumTank.weapons[1].weaponDef end
-    -- Heavy Tank F1 (user 2026-12-18: "ketika mg nembak main cannon geter"): roof and bow MGs.
-    for _, name in ipairs({"medium_tank", "heavy_tank", "tank_mbt_t2_f1", "tank_destroyer_t2_f1"}) do
-        local def = UnitDefNames[name]
-        if def and def.weapons[1] then mainGunOnly[def.id] = def.weapons[1].weaponDef end
+    -- Weapon 1 is the main gun of every animated vehicle; its machine guns (weapons 2+) must not kick that barrel
+    -- (user 2026-12-18, Heavy Tank F1: "ketika mg nembak main cannon geter"). A rule, not a list: new units are covered.
+    for id in pairs(animatedVehicles) do
+        local weapons = UnitDefs[id].weapons
+        if #weapons > 1 then mainGunOnly[id] = weapons[1].weaponDef end
     end
     local enlarged = {}
     for _, name in ipairs(largeShellWeapons) do

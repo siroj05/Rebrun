@@ -1,20 +1,32 @@
--- Unit script for the Medium Artillery F2 "141" (experimental, user model 2026-12-23: blender-assets/
--- medium-artillery-141). Copied to scripts/artileri_f2.lua by Tools/prepare_recoil_live.py. Tracks, wheels and the barrel
--- kick are driven by Unity (gamedata/medium_artileri_f2-rig.lua).
+-- Unit script for the Medium Artillery F2 "141" and the Light Artillery F2 "155" (experimental, 2026-12-23: blender-assets/
+-- medium-artillery-141 and light-artillery-155). Copied to scripts/artileri_f2.lua by Tools/prepare_recoil_live.py. Tracks,
+-- wheels and the barrel kick are driven by Unity (gamedata/<unit>-rig.lua).
 -- No turret: the howitzer sits in a slot of the hull, so the stopped hull turns until it faces the target, the same rule
--- as artillery without a turret in unit_fraksi1.lua. putar_meriam takes out the last 3 degrees and elevasi_utama lifts the
--- barrel to the angle the shell leaves at. Fires only while standing still. The roof sight (optik) looks at the target.
+-- as artillery without a turret in unit_fraksi1.lua. On the 141 putar_meriam takes out the last 3 degrees; the 155 has no
+-- such piece, its barrel only goes up and down (user 2026-12-23: "dia cuma bisa elevasi naik turun bukan bisa copot sama
+-- badan"), so there the hull lines up to half a degree. elevasi_utama lifts the barrel to the angle the shell leaves at.
+-- Fires only while standing still. The roof sight (optik) looks at the target.
+-- Weapon 2 onwards (only with rig.mg, the 155): machine guns in balls on the hull front and sides. They are independent of the
+-- howitzer and of each other, also fire while driving, and go for the enemy nearest their own muzzle (recoil_smg_terdekat.lua).
 local sp = Spring
 local def = UnitDefs[sp.GetUnitDefID(unitID)]
 local rig = VFS.Include("gamedata/" .. def.name .. "-rig.lua")
 local lontar = VFS.Include("gamedata/lontar.lua")
-local mount, gun, sight, muzzle = piece("putar_meriam"), piece("elevasi_utama"), piece("optik"), piece("moncong")
+local mount = sp.GetUnitPieceMap(unitID).putar_meriam and piece("putar_meriam")
+local gun, sight, muzzle = piece("elevasi_utama"), piece("optik"), piece("moncong")
 local yawSpeed, pitchSpeed, sightSpeed = math.rad(40), math.rad(60), math.rad(120)
-local yawMax, pitchRest = math.rad(rig.samping), math.rad(rig.diam)
+local yawMax, pitchRest = math.rad(mount and rig.samping or .5), math.rad(rig.diam)
 local pitchMin, pitchMax = math.rad(rig.min), math.rad(rig.max)
 local fullTurn = 65536
 local turnPerFrame = math.max(1, math.floor(def.turnRate + .5))
 local range = WeaponDefs[def.weapons[1].weaponDef].range
+-- Weapon number -> machine gun. Signals: 1 and 2 belong to the howitzer, each gun has one for aiming and one for its rest.
+local guns = {}
+for i, g in ipairs(rig.mg or {}) do
+    guns[i + 1] = {ball = piece(g[1]), muzzle = piece(g[2]), facing = math.rad(g[3]), aim = 4 ^ i, rest = 2 * 4 ^ i}
+end
+local gunSpeed, gunArc = math.rad(200), math.rad(rig.mg_busur or 0)
+local gunMin, gunMax = math.rad(rig.mg_min or 0), math.rad(rig.mg_max or 0)
 
 local function clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
 
@@ -88,9 +100,36 @@ local function rest()
     Signal(2)
     SetSignalMask(2)
     Sleep(2500)
-    Turn(mount, y_axis, 0, yawSpeed)
+    if mount then Turn(mount, y_axis, 0, yawSpeed) end
     Turn(gun, x_axis, -pitchRest, pitchSpeed)
     Turn(sight, y_axis, 0, sightSpeed)
+end
+
+-- The side guns' barrels lie across the hull, so they are lifted around z instead of x.
+local function turnGun(g, yaw, pitch)
+    Turn(g.ball, y_axis, yaw, gunSpeed)
+    Turn(g.ball, x_axis, -pitch * math.cos(g.facing), gunSpeed)
+    Turn(g.ball, z_axis, pitch * math.sin(g.facing), gunSpeed)
+end
+
+local function restGun(g)
+    Signal(g.rest)
+    SetSignalMask(g.rest)
+    Sleep(2500)
+    turnGun(g, 0, 0)
+end
+
+local function aimGun(g, heading, pitch)
+    Signal(g.aim)
+    SetSignalMask(g.aim)
+    local yaw = (heading - g.facing + math.pi) % (2 * math.pi) - math.pi
+    if math.abs(yaw) > gunArc then return false end
+    StartThread(restGun, g)
+    turnGun(g, yaw, clamp(pitch, gunMin, gunMax))
+    WaitForTurn(g.ball, y_axis)
+    WaitForTurn(g.ball, x_axis)
+    WaitForTurn(g.ball, z_axis)
+    return true
 end
 
 function script.Create()
@@ -98,10 +137,11 @@ function script.Create()
     StartThread(turnToTarget)
 end
 
-function script.AimFromWeapon() return gun end
-function script.QueryWeapon() return muzzle end
+function script.AimFromWeapon(n) return guns[n] and guns[n].ball or gun end
+function script.QueryWeapon(n) return guns[n] and guns[n].muzzle or muzzle end
 
-function script.AimWeapon()
+function script.AimWeapon(n, heading, toTarget)
+    if guns[n] then return aimGun(guns[n], heading, toTarget) end
     Signal(1)
     SetSignalMask(1)
     if inFactory or moving() then return false end
@@ -109,20 +149,23 @@ function script.AimWeapon()
     if not distance then return false end
     StartThread(rest)
     Turn(sight, y_axis, yaw, sightSpeed)
-    Turn(mount, y_axis, clamp(yaw, -yawMax, yawMax), yawSpeed)
+    if mount then Turn(mount, y_axis, clamp(yaw, -yawMax, yawMax), yawSpeed) end
     Turn(gun, x_axis, -clamp(pitch, pitchMin, pitchMax), pitchSpeed)
     if math.abs(yaw) > yawMax then return false end
-    WaitForTurn(mount, y_axis)
+    if mount then WaitForTurn(mount, y_axis) end
     WaitForTurn(gun, x_axis)
     -- The hull or the target may have moved meanwhile: fire only when the barrel still points along the shell's path.
     distance, yaw = aim()
     if not distance or moving() then return false end
-    local _, aimed = sp.UnitScript.GetPieceRotation(mount)
-    aimed = (aimed + math.pi) % (2 * math.pi) - math.pi
+    local aimed = 0
+    if mount then
+        _, aimed = sp.UnitScript.GetPieceRotation(mount)
+        aimed = (aimed + math.pi) % (2 * math.pi) - math.pi
+    end
     return math.abs(yaw - aimed) <= math.rad(3)
 end
 
-function script.BlockShot() return moving() or not aim() end
+function script.BlockShot(n) return not guns[n] and (moving() or not aim()) end
 function script.Killed() return 1 end
 
 VFS.Include("scripts/experimental_aim_gate.lua")(unitID, script)

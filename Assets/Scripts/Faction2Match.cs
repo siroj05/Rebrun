@@ -28,10 +28,11 @@ namespace Rts.Ui
             if (style != "meriam" && style != "artileri") return 0;
             return key switch
             {
-                "tank_ringan" or "tank_ringan_f2"
+                "tank_ringan"
                     or "riot_tank" or "riot_tank_f2"
                     or "menara_pertahanan" or "menara_pertahanan_f2" => 1,
                 "medium_tank" or "medium_tank_f2"
+                    or "tank_ringan_f2"   // a short howitzer: the light flash is narrower than its 45 cm muzzle
                     or "robot_penyerbu" or "robot_assault_t2_f1" => 2,
                 "heavy_tank" or "heavy_tank_f2"
                     or "medium_tank_destroyer" or "medium_tank_destroyer_f2"
@@ -41,7 +42,8 @@ namespace Rts.Ui
             };
         }
         // Models whose mask carries Blender's own roughness (G) and metallic (B) instead of Recoil's reflection strength.
-        private static readonly HashSet<string> PbrModels = new() { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2" };
+        private static readonly HashSet<string> PbrModels = new() { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2",
+            "artileri_ringan_f2", LightTank };
         private static readonly HashSet<string> MobileUnits = new()
         {
             "tank_insinyur_f2", "pengintai_f2", LightTank, "medium_tank_f2", "heavy_tank_f2",
@@ -1621,7 +1623,8 @@ namespace Rts.Ui
                         Pitch = F(p[2]) / 8f,
                         HalfGauge = F(p[3]) / 8f,
                         Phases = p[4].Split(','),
-                        Wheels = p[5].Split(';').Select(wheel =>
+                        // Light Tank F2: the wheels are behind covers, so the list is empty.
+                        Wheels = p[5].Split(';', StringSplitOptions.RemoveEmptyEntries).Select(wheel =>
                         {
                             var entry = wheel.Split(',');
                             return (entry[0], F(entry[1]) / 8f);

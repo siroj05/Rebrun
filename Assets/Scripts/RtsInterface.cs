@@ -166,6 +166,9 @@ namespace Rts.Ui
             var card = Element(screen, "main-card credits-card framed");
             Text(card, "CREDITS", "heading pause-title");
             Credit(card, "GAME", "siroj05");
+            // The 155 is used with the artist's permission (2026-12-23) on condition of this credit and a free game.
+            // Special Block 01 is a drawing by the same artist.
+            Credit(card, "UNIT DESIGN", "Faction II Light Artillery and Light Tank based on\n\"155\" and \"Special Block 01\" by Patrick Wagesreither");
             Credit(card, "SIMULATION ENGINE", "Recoil Engine (GPL-2.0-or-later)\ngithub.com/beyond-all-reason/RecoilEngine");
             Credit(card, "MADE WITH", "Unity 6 · Universal Render Pipeline");
             Credit(card, "SOUND EFFECTS", "USC Sound Effects Library · Free Firearm Library by Still North Media\nFSD50K (CC0 clips) · National Park Service");

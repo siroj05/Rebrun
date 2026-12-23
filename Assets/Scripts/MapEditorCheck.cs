@@ -130,7 +130,9 @@ namespace Rts.Ui
             if (request.stage is "mipmap") yield return MipmapRun();
             if (request.stage is "engineerf2") yield return EngineerF2Run();
             if (request.stage is "stripf2") yield return StripF2Run();
-            if (request.stage is "artilleryf2") yield return ArtilleryF2Run();
+            if (request.stage is "artilleryf2") yield return ArtilleryF2Run(false);
+            if (request.stage is "artilleryringanf2") yield return ArtilleryF2Run(true);
+            if (request.stage is "lightf2") yield return LightTankF2Run();
             if (request.stage is "mediumtank" && ui != null) yield return RiotTankRun(ui, "medium_tank", "mg", "medium-f1");
             if (request.stage is "heavytank" && ui != null) yield return RiotTankRun(ui, "heavy_tank", "mg", "heavy-f1");
             // Tech 2 tank F1 with the user's Super Heavy model (2026-12-19): second part = front right MG station.
@@ -150,6 +152,7 @@ namespace Rts.Ui
             if (request.stage is "superheavyrear" && ui != null) yield return RiotTankRun(ui, "tank_mbt_t2_f1", "belakang", "superheavy-rear");
             // Scout F1 with the user's tracked model (2026-12-19): turret gun plus the hull gun (piece smg).
             if (request.stage is "scout" && ui != null) yield return RiotTankRun(ui, "pengintai", "smg", "scout-f1");
+            if (request.stage is "mgf1" && ui != null) yield return BarrelKickRun();
             if (request.stage is "regubelok" && ui != null) yield return TurnSquadRun(ui);
             if (request.stage is "regujalan" && ui != null) yield return LooseWalkRun(ui);
             if (request.stage is "regupalung" && ui != null) yield return TrenchSquadRun(ui);
@@ -925,6 +928,89 @@ namespace Rts.Ui
             if (smgMax < 3f) Note($"ERROR {key} {second} never turned");
         }
 
+        // Light Tank, Scout and Riot Tank F1 (user 2026-12-23): a machine-gun round must not kick the main barrel. The
+        // three stand in a row and fire both guns at engineers in front; the time between two kicks of a barrel must be
+        // the reload of its main gun.
+        private IEnumerator BarrelKickRun()
+        {
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
+            catch (Exception exception) { throw new InvalidOperationException("Barrel kick test could not start: " + exception.Message); }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            if (!match.Loaded) throw new InvalidOperationException("Barrel kick test could not load: " + match.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            void Spawn(string key, int team, int count, Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                Vector2 screen = world.View.WorldToScreenPoint(point);
+                match.ArmSpawn(match.SandboxCatalog().First(entry => entry.Key == key).Id, team, count);
+                match.Click(screen, false, false);
+                match.Click(screen, true, false);
+            }
+            // Main gun reload (s) and barrel travel (m) of each tank.
+            var tanks = new[] { ("tank_ringan", 1.65f, .102f), ("pengintai", .267f, .125f), ("riot_tank", .167f, .019f) };
+            var middle = new Vector3(-362f, 0f, -129.5f);
+            Pose(world.View, world.SurfaceHeight, middle, 34f, 55f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            for (int i = 0; i < 3; i++) Spawn(tanks[i].Item1, 0, 1, middle + Vector3.right * (8f * (i - 1)));
+            yield return new WaitForSecondsRealtime(2f);
+            var turret = new Transform[3];
+            var barrel = new Transform[3];
+            var rest = new Vector3[3];
+            var ahead = new Vector3[3];
+            for (int i = 0; i < 3; i++)
+            {
+                int id = match.TestIds(tanks[i].Item1).Single();
+                match.TestPose(id, out var at, out var facing);
+                Transform Part(string name) => match.GetComponentsInChildren<Transform>(true).Where(t => t.name == name)
+                    .OrderBy(t => Vector3.Distance(t.position, at)).First();
+                (turret[i], barrel[i]) = (Part("turret"), Part("laras"));
+                rest[i] = Socket(i);
+                ahead[i] = at + facing * Vector3.forward * 11f;
+            }
+            Vector3 Socket(int i) => Quaternion.Inverse(turret[i].rotation) * (barrel[i].position - turret[i].position);
+            foreach (var point in ahead) Spawn("robot_insinyur", 1, 4, point);
+            var kicks = new int[3];
+            var kicking = new bool[3];
+            var first = new float[3];
+            var last = new float[3];
+            var most = new float[3];
+            float begin = Time.realtimeSinceStartup;
+            int photos = 0, foes = -1;
+            while (Time.realtimeSinceStartup < begin + 14f && (foes != 0 || Time.realtimeSinceStartup < begin + 3f))
+            {
+                yield return null;
+                foes = match.TestIdsAnyTeam("robot_insinyur");
+                for (int i = 0; i < 3; i++)
+                {
+                    float kick = Vector3.Distance(Socket(i), rest[i]), size = tanks[i].Item3;
+                    most[i] = Mathf.Max(most[i], kick);
+                    if (kick > size * .4f && !kicking[i])
+                    {
+                        last[i] = Time.realtimeSinceStartup;
+                        if (kicks[i]++ == 0) first[i] = last[i];
+                    }
+                    kicking[i] = kick > size * .4f || (kicking[i] && kick > size * .2f);
+                }
+                if (photos < 2 && foes > 0 && Time.realtimeSinceStartup > begin + 1.6f + photos * .5f)
+                {
+                    match.SetPaused(true);
+                    Pose(world.View, world.SurfaceHeight, Vector3.Lerp(middle, ahead[1], .4f), 17f, 40f, 215f);
+                    yield return Capture(world.View, $"mg-f1-{++photos}.png");
+                    match.SetPaused(false);
+                }
+            }
+            for (int i = 0; i < 3; i++)
+            {
+                float every = kicks[i] > 1 ? (last[i] - first[i]) / (kicks[i] - 1) : 0f;
+                Note($"MGF1 {tanks[i].Item1}: barrel kicked {kicks[i]} times, every {every:0.00} s (main gun reload {tanks[i].Item2:0.00} s), at most {most[i]:0.000} m");
+                if (kicks[i] < 2) Note($"ERROR MGF1 {tanks[i].Item1} main gun hardly fired");
+                else if (every < tanks[i].Item2 * .8f) Note($"ERROR MGF1 {tanks[i].Item1} machine gun kicks the main barrel");
+            }
+            Note($"MGF1 {Time.realtimeSinceStartup - begin:0.0} s, engineers left {foes}");
+        }
+
         // Medium Tank F2 "138" (2026-12-22): close-ups against the Blender render, drive in a curve (wheels, steering,
         // radar), then an enemy off to the side: turret, alternating barrels and their kick.
         private IEnumerator MediumF2Run()
@@ -1167,9 +1253,11 @@ namespace Rts.Ui
 
         // Medium Artillery F2 "141" (2026-12-23): close-ups against the Blender render, track phases, the gun staying in its slot
         // while the hull rocks, then an enemy 60 m away and 100 degrees off the hull, seen by a scout: the hull turns to it.
-        private IEnumerator ArtilleryF2Run()
+        // light = Light Artillery F2 "155": the same, plus three enemies close by for its machine guns.
+        private IEnumerator ArtilleryF2Run(bool light)
         {
-            const string key = "medium_artileri_f2", tag = "artillery-f2";
+            string key = light ? "artileri_ringan_f2" : "medium_artileri_f2", tag = light ? "artillery-light-f2" : "artillery-f2";
+            string label = light ? "LARF2" : "ARTF2", pivot = light ? "elevasi_utama" : "putar_meriam";
             Faction2Match match;
             try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
             catch (Exception exception) { throw new InvalidOperationException("Artillery F2 test could not start: " + exception.Message); }
@@ -1191,17 +1279,18 @@ namespace Rts.Ui
             Spawn(key, 0, tankAt);
             yield return new WaitForSecondsRealtime(1.5f);
             var ids = match.TestIds(key).ToArray();
-            if (ids.Length != 1) { Note($"ERROR ARTF2 spawned {ids.Length}"); yield break; }
+            if (ids.Length != 1) { Note($"ERROR {label} spawned {ids.Length}"); yield break; }
             int tank = ids[0];
             var model = match.TestModel(tank);
             Transform Part(string name) => model.GetComponentsInChildren<Transform>(true).First(t => t.name == name);
             int Triangles(bool all) => model.GetComponentsInChildren<MeshFilter>(all).Sum(f => f.sharedMesh == null ? 0 : f.sharedMesh.triangles.Length / 3);
             var material = model.GetComponentInChildren<MeshRenderer>().sharedMaterial;
             var textures = new[] { "_BaseMap", "_Mask" }.Select(n => (Texture2D)material.GetTexture(n)).ToArray();
-            Note($"ARTF2 triangles shown {Triangles(false)} (file {Triangles(true)}), pbr {material.GetFloat("_Pbr")}, textures "
+            Note($"{label} triangles shown {Triangles(false)} (file {Triangles(true)}), pbr {material.GetFloat("_Pbr")}, textures "
                 + string.Join(", ", textures.Select(t => $"{t.width} {t.format} mips {t.mipmapCount}")));
-            foreach (string name in new[] { "roda_kiri_01", "roda_kanan_06", "putar_meriam", "laras", "moncong", "optik", "palka" })
-                Note($"ARTF2 {name} at {model.InverseTransformPoint(Part(name).position):F3}");
+            foreach (string name in light ? new[] { "roda_kiri_01", "roda_kanan_05", pivot, "laras", "moncong", "optik", "mg_kiri", "moncong_mg_kiri" }
+                    : new[] { "roda_kiri_01", "roda_kanan_06", pivot, "laras", "moncong", "optik", "palka" })
+                Note($"{label} {name} at {model.InverseTransformPoint(Part(name).position):F3}");
             float yaw0 = model.eulerAngles.y;
             var shots = new[] { ("depan", 9f, 20f, 220f), ("samping", 9f, 10f, 270f), ("belakang", 9f, 30f, 320f), ("rts", 32f, 55f, 150f) };
             match.SetPaused(true);
@@ -1219,7 +1308,7 @@ namespace Rts.Ui
             var wheelLast = wheel.localRotation;
             int swaps = 0, forward = 0, shown = 0, worst = 1;
             float wheelTurn = 0f, rock = 0f, slip = 0f;
-            Transform hull = Part("badan"), slot = Part("putar_meriam");
+            Transform hull = Part("badan"), slot = Part(pivot);
             Vector3 slotAt = hull.InverseTransformPoint(slot.position);
             bool photographed = false;
             match.TestMove(start + model.forward * 16f, new[] { tank });
@@ -1246,13 +1335,13 @@ namespace Rts.Ui
                 yield return null;
             }
             var at = match.TestPosition(tank);
-            Note($"ARTF2 drove {Vector3.Distance(start, at):0.0} m, track swaps {swaps} ({forward} forward), visible phases {(worst == 1 ? "always 1" : "ERROR " + worst)}, wheel turned {wheelTurn:0} deg, hull rocks {rock:0.0} deg, gun slips in its slot {slip * 100f:0.0} cm");
+            Note($"{label} drove {Vector3.Distance(start, at):0.0} m, track swaps {swaps} ({forward} forward), visible phases {(worst == 1 ? "always 1" : "ERROR " + worst)}, wheel turned {wheelTurn:0} deg, hull rocks {rock:0.0} deg, gun slips in its slot {slip * 100f:0.0} cm");
             var enemyAt = at + Quaternion.Euler(0f, 100f, 0f) * model.forward * 60f;
             Pose(world.View, world.SurfaceHeight, (at + enemyAt) * .5f, 60f, 55f, 0f);
             yield return new WaitForSecondsRealtime(.5f);
             Spawn("pengintai_f2", 0, enemyAt + Vector3.Cross(enemyAt - at, Vector3.up).normalized * 27f);   // spotter, too far to shoot
             Spawn("pabrik_kendaraan", 1, enemyAt);   // unarmed: only this gun is measured
-            Transform gun = Part("laras"), mount = Part("putar_meriam"), sight = Part("optik"), muzzle = Part("moncong");
+            Transform gun = Part("laras"), mount = Part(pivot), sight = Part("optik"), muzzle = Part("moncong");
             float gunRest = Vector3.Distance(gun.position, mount.position);   // the parts are siblings in Unity
             float elevation = 0f, kickMax = 0f, yawMax = 0f, sightMax = 0f, missMax = 0f, first = 0f, last = 0f, heading0 = model.eulerAngles.y;
             int kicks = 0;
@@ -1292,11 +1381,55 @@ namespace Rts.Ui
                 }
                 yield return null;
             }
-            if (gun == null) { Note("ERROR ARTF2 destroyed during the fight"); yield break; }
-            Note($"ARTF2 hull turned {Mathf.Abs(Mathf.DeltaAngle(heading0, model.eulerAngles.y)):0} deg, gun traverse max {yawMax:0.0}, sight max {sightMax:0}, shots {kicks} every {(kicks > 1 ? (last - first) / (kicks - 1) : 0f):0.00} s, "
+            if (gun == null) { Note($"ERROR {label} destroyed during the fight"); yield break; }
+            Note($"{label} hull turned {Mathf.Abs(Mathf.DeltaAngle(heading0, model.eulerAngles.y)):0} deg, gun traverse max {yawMax:0.0}, sight max {sightMax:0}, shots {kicks} every {(kicks > 1 ? (last - first) / (kicks - 1) : 0f):0.00} s, "
                 + $"barrel off target at most {missMax:0.0} deg, elevation {elevation:0} deg, kick {kickMax:0.000} m");
-            Note("ARTF2 log:" + log);
-            if (kicks == 0) Note("ERROR ARTF2 gun never fired");
+            Note($"{label} log:" + log);
+            if (kicks == 0) Note($"ERROR {label} gun never fired");
+            if (light)
+            {
+                // Machine guns: one unarmed enemy in front, left and right, inside the howitzer's minimum range.
+                at = match.TestPosition(tank);
+                Pose(world.View, world.SurfaceHeight, at, 38f, 60f, model.eulerAngles.y);
+                yield return new WaitForSecondsRealtime(.5f);
+                var sides = new[] { "mg_depan", "mg_kiri", "mg_kanan" }.Select(name =>
+                    (name, Vector3.ProjectOnPlane(Part("moncong_" + name).position - Part(name).position, Vector3.up).normalized)).ToArray();
+                Note($"{label} guns at rest, degrees from the front: {string.Join(", ", sides.Select(side => $"{side.Item1} {Vector3.SignedAngle(model.forward, side.Item2, Vector3.up):0}"))}");
+                foreach (var (_, way) in sides) Spawn("robot_insinyur", 1, at + way * 15f);
+                float close = Time.realtimeSinceStartup;
+                var best = new float[3];
+                var least = new float[] { 180f, 180f, 180f };
+                int shot = 0, barrelKicks = 0;   // only the howitzer may kick the barrel, never a machine gun
+                kicking = false;
+                foes = -1;
+                log.Clear();
+                while (Time.realtimeSinceStartup < close + 25f && (foes != 0 || Time.realtimeSinceStartup < close + 2f))   // they appear a moment after the click
+                {
+                    yield return null;
+                    int alive = match.TestIdsAnyTeam("robot_insinyur");
+                    if (alive != foes) log.Append($" {Time.realtimeSinceStartup - close:0.0}s enemies {foes = alive};");
+                    float kick = gunRest - Vector3.Distance(gun.position, mount.position);
+                    if (kick > .05f && !kicking) barrelKicks++;
+                    kicking = kick > .05f || (kicking && kick > .01f);
+                    for (int k = 0; k < 3; k++)
+                    {
+                        Transform ball = Part(sides[k].Item1), tip = Part("moncong_" + sides[k].Item1);
+                        Vector3 way = tip.position - ball.position;
+                        best[k] = way.magnitude;
+                        least[k] = Mathf.Min(least[k], Vector3.Angle(way, at + sides[k].Item2 * 15f - ball.position));
+                    }
+                    if (shot < 2 && Time.realtimeSinceStartup > close + 1.2f + shot * .6f)
+                    {
+                        match.SetPaused(true);
+                        Pose(world.View, world.SurfaceHeight, at, shot == 0 ? 15f : 30f, shot == 0 ? 35f : 55f, model.eulerAngles.y + (shot == 0 ? 215f : 150f));
+                        yield return Capture(world.View, $"{tag}-mg{++shot}.png");
+                        match.SetPaused(false);
+                    }
+                }
+                Note($"{label} machine guns: barrel to its enemy at best {string.Join(", ", sides.Select((side, k) => $"{side.Item1} {least[k]:0.0} deg ({best[k]:0.00} m)"))};{log} barrel kicks {barrelKicks}");
+                if (barrelKicks > (Time.realtimeSinceStartup - close) / 4f + 2f) Note($"ERROR {label} machine guns kick the main barrel");
+                if (foes != 0) Note($"ERROR {label} {foes} enemies left");
+            }
             // From the factory: the barrel stays level under the door and goes up outside.
             var plantAt = tankAt + new Vector3(-45f, 0f, 25f);
             Pose(world.View, world.SurfaceHeight, plantAt, 40f, 55f, 0f);
@@ -1304,10 +1437,10 @@ namespace Rts.Ui
             Spawn("pabrik_kendaraan_f2", 0, plantAt);
             yield return new WaitForSecondsRealtime(1.5f);
             var plants = match.TestIds("pabrik_kendaraan_f2");
-            if (plants.Length == 0) { Note("ERROR ARTF2 no factory"); yield break; }
+            if (plants.Length == 0) { Note($"ERROR {label} no factory"); yield break; }
             var plant = match.TestModel(plants[^1]);
             var before = new HashSet<int>(match.TestIds(key));
-            Note($"ARTF2 factory queued {match.TestProduceKey(plants[^1], key)}");
+            Note($"{label} factory queued {match.TestProduceKey(plants[^1], key)}");
             int stage = 0;
             for (float end = Time.realtimeSinceStartup + 75f; Time.realtimeSinceStartup < end && stage < 3;)
             {
@@ -1318,8 +1451,8 @@ namespace Rts.Ui
                 float ahead = Vector3.Dot(match.TestPosition(made) - plant.position, plant.forward);
                 if (stage == 0 ? match.TestBuild(made) < .7f : ahead < (stage == 1 ? 5f : 11f)) continue;   // at 5 m the gun cradle and the sight are in the doorway
                 Transform tip = null, root = null;
-                foreach (var t in body.GetComponentsInChildren<Transform>()) { if (t.name == "moncong") tip = t; if (t.name == "putar_meriam") root = t; }
-                Note($"ARTF2 factory: built {match.TestBuild(made):0.00}, tank {ahead:0.0} m ahead, barrel {Mathf.Asin((tip.position - root.position).normalized.y) * Mathf.Rad2Deg:0} deg");
+                foreach (var t in body.GetComponentsInChildren<Transform>()) { if (t.name == "moncong") tip = t; if (t.name == pivot) root = t; }
+                Note($"{label} factory: built {match.TestBuild(made):0.00}, tank {ahead:0.0} m ahead, barrel {Mathf.Asin((tip.position - root.position).normalized.y) * Mathf.Rad2Deg:0} deg");
                 match.SetPaused(true);   // also takes the camera from the match, so Pose holds
                 Pose(world.View, world.SurfaceHeight, plant.position + plant.forward * 7f, 6f, 12f, plant.eulerAngles.y + 222f);
                 world.View.transform.position += Vector3.up * 2f;
@@ -1327,7 +1460,205 @@ namespace Rts.Ui
                 yield return Capture(world.View, $"{tag}-pabrik{++stage}.png");
                 match.SetPaused(false);
             }
-            if (stage < 3) Note($"ERROR ARTF2 factory stage {stage}");
+            if (stage < 3) Note($"ERROR {label} factory stage {stage}");
+        }
+
+        // Light Tank F2 "01" (2026-12-23): close-ups against the Blender render, track phases, gun and machine guns riding on the
+        // hull, an unarmed enemy 22 m away and 130 degrees off the hull (the hull turns to it, no turret), then enemies left, right
+        // and behind for the two machine guns, and out of the factory.
+        private IEnumerator LightTankF2Run()
+        {
+            const string key = "tank_ringan_f2", tag = "light-f2";
+            Faction2Match match;
+            try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak", sandbox: true); }
+            catch (Exception exception) { throw new InvalidOperationException("Light Tank F2 test could not start: " + exception.Message); }
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < 300 && !match.Loaded && match.LoadError == null) yield return null;
+            if (!match.Loaded) throw new InvalidOperationException("Light Tank F2 test could not load: " + match.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var tankAt = new Vector3(-362f, 0f, -129.5f);
+            void Spawn(string k, int team, Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                Vector2 screen = world.View.WorldToScreenPoint(point);
+                match.ArmSpawn(match.SandboxCatalog().First(entry => entry.Key == k).Id, team, 1);
+                match.Click(screen, false, false);
+                match.Click(screen, true, false);
+            }
+            Pose(world.View, world.SurfaceHeight, tankAt, 40f, 50f, 0f);
+            yield return new WaitForSecondsRealtime(.7f);
+            Spawn(key, 0, tankAt);
+            yield return new WaitForSecondsRealtime(1.5f);
+            var ids = match.TestIds(key).ToArray();
+            if (ids.Length != 1) { Note($"ERROR LITF2 spawned {ids.Length}"); yield break; }
+            int tank = ids[0];
+            var model = match.TestModel(tank);
+            Transform Part(string name) => model.GetComponentsInChildren<Transform>(true).First(t => t.name == name);
+            int Triangles(bool all) => model.GetComponentsInChildren<MeshFilter>(all).Sum(f => f.sharedMesh == null ? 0 : f.sharedMesh.triangles.Length / 3);
+            var material = model.GetComponentInChildren<MeshRenderer>().sharedMaterial;
+            var textures = new[] { "_BaseMap", "_Mask" }.Select(n => (Texture2D)material.GetTexture(n)).ToArray();
+            Note($"LITF2 triangles shown {Triangles(false)} (file {Triangles(true)}), pbr {material.GetFloat("_Pbr")}, textures "
+                + string.Join(", ", textures.Select(t => $"{t.width} {t.format} mips {t.mipmapCount}")));
+            var riders = new[] { "elevasi_utama", "laras", "moncong", "optik", "mg_kiri", "moncong_mg_kiri", "mg_kanan", "moncong_mg_kanan" };
+            foreach (string name in riders) Note($"LITF2 {name} at {model.InverseTransformPoint(Part(name).position):F3}");
+            float yaw0 = model.eulerAngles.y;
+            float gap = float.MaxValue;
+            foreach (var filter in model.GetComponentsInChildren<MeshFilter>().Where(f => f.name.StartsWith("track_")))
+                foreach (var vertex in filter.sharedMesh.vertices)
+                {
+                    var point = filter.transform.TransformPoint(vertex);
+                    gap = Mathf.Min(gap, point.y - world.SurfaceHeight(point));
+                }
+            Note($"LITF2 lowest track point {gap * 100f:0.0} cm above the ground");
+            var shots = new[] { ("depan", 4.4f, 22f, 217f), ("samping", 4.4f, 10f, 270f), ("belakang", 4.4f, 28f, 325f), ("rts", 32f, 55f, 150f) };
+            match.SetPaused(true);
+            foreach (var (name, distance, pitch, yaw) in shots)
+            {
+                Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), distance, pitch, yaw0 + yaw);
+                world.View.transform.position += Vector3.up * .9f;
+                yield return new WaitForSecondsRealtime(.6f);
+                yield return Capture(world.View, $"{tag}-{name}.png");
+            }
+            match.SetPaused(false);
+            Vector3 start = match.TestPosition(tank);
+            var phases = new[] { "track_kiri", "track_kiri_1", "track_kiri_2", "track_kiri_3" }.Select(Part).ToArray();
+            Transform hull = Part("badan");
+            var seats = riders.Select(name => hull.InverseTransformPoint(Part(name).position)).ToArray();
+            int swaps = 0, forward = 0, shown = 0, worst = 1;
+            float rock = 0f, slip = 0f, fastest = 0f, before = Time.time;
+            Vector3 was = model.position;
+            bool photographed = false;
+            match.TestMove(start - model.forward * 24f, new[] { tank });   // about turn first, away from the base and its tower
+            for (float begun = Time.realtimeSinceStartup; Time.realtimeSinceStartup < begun + 5f;)
+            {
+                int visible = phases.Count(t => t.gameObject.activeInHierarchy && t.GetComponent<MeshRenderer>().enabled);
+                if (visible != 1) worst = visible;
+                int now = Array.FindIndex(phases, t => t.gameObject.activeInHierarchy && t.GetComponent<MeshRenderer>().enabled);
+                if (now != shown) { swaps++; if (now == (shown + 1) % 4) forward++; shown = now; }
+                rock = Mathf.Max(rock, Quaternion.Angle(Quaternion.identity, hull.parent.localRotation));
+                for (int i = 0; i < riders.Length; i++) slip = Mathf.Max(slip, Vector3.Distance(seats[i], hull.InverseTransformPoint(Part(riders[i]).position)));
+                if (Time.time > before + .5f)
+                {
+                    fastest = Mathf.Max(fastest, Vector3.Distance(was, model.position) / (Time.time - before));
+                    (was, before) = (model.position, Time.time);
+                }
+                if (!photographed && now == 2 && Time.realtimeSinceStartup > begun + 1.5f)
+                {
+                    photographed = true;
+                    match.SetPaused(true);
+                    yield return new WaitForSecondsRealtime(.3f);
+                    Pose(world.View, world.SurfaceHeight, match.TestPosition(tank), 6f, 8f, model.eulerAngles.y + 137f);
+                    yield return new WaitForSecondsRealtime(.3f);
+                    yield return Capture(world.View, tag + "-jalan.png");
+                    match.SetPaused(false);
+                }
+                yield return null;
+            }
+            var at = match.TestPosition(tank);
+            Note($"LITF2 drove {Vector3.Distance(start, at):0.0} m, up to {fastest:0.0} m/s, track swaps {swaps} ({forward} forward), visible phases {(worst == 1 ? "always 1" : "ERROR " + worst)}, hull rocks {rock:0.0} deg, parts slip {slip * 100f:0.0} cm");
+            var enemyAt = at + Quaternion.Euler(0f, 130f, 0f) * model.forward * 22f;
+            Pose(world.View, world.SurfaceHeight, (at + enemyAt) * .5f, 40f, 55f, 0f);
+            yield return new WaitForSecondsRealtime(.5f);
+            Spawn("pabrik_kendaraan", 1, enemyAt);   // unarmed, out of the machine guns' reach: only the cannon is measured
+            Transform gun = Part("laras"), mount = Part("elevasi_utama"), sight = Part("optik"), muzzle = Part("moncong");
+            float gunRest = Vector3.Distance(gun.position, mount.position);   // the parts are siblings in Unity
+            float Kick() => Mathf.Abs(gunRest - Vector3.Distance(gun.position, mount.position));
+            float kickMax = 0f, sightMax = 0f, missMax = 0f, first = 0f, last = 0f, heading0 = model.eulerAngles.y, fight = Time.realtimeSinceStartup;
+            int kicks = 0, photos = 0;
+            bool kicking = false;
+            for (float end = fight + 10f; Time.realtimeSinceStartup < end && gun != null;)
+            {
+                float kick = Kick();
+                kickMax = Mathf.Max(kickMax, kick);
+                sightMax = Mathf.Max(sightMax, Mathf.Abs(Mathf.DeltaAngle(0f, sight.localEulerAngles.y)));
+                bool started = kick > .05f && !kicking;
+                kicking = kick > .05f || (kicking && kick > .01f);
+                if (started)
+                {
+                    kicks++;
+                    last = Time.realtimeSinceStartup;
+                    if (first == 0f) first = last;
+                    Vector3 aim = muzzle.position - mount.position, want = enemyAt - mount.position;
+                    aim.y = want.y = 0f;
+                    missMax = Mathf.Max(missMax, Vector3.Angle(aim, want));
+                    if (photos < 2)
+                    {
+                        match.SetPaused(true);
+                        if (photos == 0) Pose(world.View, world.SurfaceHeight, match.TestPosition(tank) + model.forward * 1.5f, 8f, 52f, model.eulerAngles.y + 270f);   // the baked flash is made for the RTS pitch
+                        else Pose(world.View, world.SurfaceHeight, match.TestPosition(tank) + model.forward * 6f, 32f, 55f, 0f);
+                        yield return Capture(world.View, $"{tag}-tembak{++photos}.png");
+                        match.SetPaused(false);
+                    }
+                }
+                yield return null;
+            }
+            if (gun == null) { Note("ERROR LITF2 destroyed during the fight"); yield break; }
+            Note($"LITF2 hull turned {Mathf.Abs(Mathf.DeltaAngle(heading0, model.eulerAngles.y)):0} deg, sight max {sightMax:0}, first shot {first - fight:0.0} s, shots {kicks} every {(kicks > 1 ? (last - first) / (kicks - 1) : 0f):0.00} s, "
+                + $"barrel off target at most {missMax:0.0} deg, kick {kickMax:0.000} m");
+            if (kicks == 0) Note("ERROR LITF2 gun never fired");
+            // Machine guns: one unarmed enemy left, right and right behind.
+            at = match.TestPosition(tank);
+            Pose(world.View, world.SurfaceHeight, at, 38f, 60f, model.eulerAngles.y);
+            yield return new WaitForSecondsRealtime(.5f);
+            foreach (string name in new[] { "mg_kiri", "mg_kanan" })
+                Note($"LITF2 {name} at rest {Vector3.SignedAngle(model.forward, Vector3.ProjectOnPlane(Part("moncong_" + name).position - Part(name).position, Vector3.up), Vector3.up):0} deg from the front");
+            foreach (var way in new[] { -model.right, model.right, -model.forward }) Spawn("robot_insinyur", 1, at + way * 14f);
+            float close = Time.realtimeSinceStartup;
+            int foes = -1, barrelKicks = 0;
+            photos = 0;
+            kicking = false;
+            var log = new System.Text.StringBuilder();
+            var sweep = new float[2];
+            while (Time.realtimeSinceStartup < close + 25f && (foes != 0 || Time.realtimeSinceStartup < close + 2f))   // they appear a moment after the click
+            {
+                yield return null;
+                int alive = match.TestIdsAnyTeam("robot_insinyur");
+                if (alive != foes) log.Append($" {Time.realtimeSinceStartup - close:0.0}s enemies {foes = alive};");
+                float kick = Kick();
+                if (kick > .05f && !kicking) barrelKicks++;
+                kicking = kick > .05f || (kicking && kick > .01f);
+                for (int k = 0; k < 2; k++)
+                    sweep[k] = Mathf.Max(sweep[k], Mathf.Abs(Mathf.DeltaAngle(0f, Part(k == 0 ? "mg_kiri" : "mg_kanan").localEulerAngles.y)));
+                if (photos < 3 && Time.realtimeSinceStartup > close + 1.1f + photos * .5f)
+                {
+                    match.SetPaused(true);
+                    var (distance, pitch, yaw) = photos == 0 ? (6f, 35f, 325f) : photos == 1 ? (8f, 40f, 180f) : (32f, 55f, 0f);
+                    Pose(world.View, world.SurfaceHeight, at, distance, pitch, (photos == 2 ? 0f : model.eulerAngles.y) + yaw);
+                    yield return Capture(world.View, $"{tag}-mg{++photos}.png");
+                    match.SetPaused(false);
+                }
+            }
+            Note($"LITF2 machine guns turned up to {sweep[0]:0}/{sweep[1]:0} deg;{log} barrel kicks {barrelKicks}");
+            if (barrelKicks > (Time.realtimeSinceStartup - close) / 1.5f + 2f) Note("ERROR LITF2 machine guns kick the main barrel");
+            if (foes != 0) Note($"ERROR LITF2 {foes} enemies left");
+            // Out of the factory.
+            var plantAt = tankAt + new Vector3(-45f, 0f, 25f);
+            Pose(world.View, world.SurfaceHeight, plantAt, 40f, 55f, 0f);
+            yield return new WaitForSecondsRealtime(.5f);
+            Spawn("pabrik_kendaraan_f2", 0, plantAt);
+            yield return new WaitForSecondsRealtime(1.5f);
+            var plants = match.TestIds("pabrik_kendaraan_f2");
+            if (plants.Length == 0) { Note("ERROR LITF2 no factory"); yield break; }
+            var plant = match.TestModel(plants[^1]);
+            var old = new HashSet<int>(match.TestIds(key));
+            Note($"LITF2 factory queued {match.TestProduceKey(plants[^1], key)}");
+            int stage = 0;
+            for (float end = Time.realtimeSinceStartup + 60f; Time.realtimeSinceStartup < end && stage < 2;)
+            {
+                yield return null;
+                int made = match.TestIds(key).FirstOrDefault(id => !old.Contains(id));
+                if (made == 0) continue;
+                float ahead = Vector3.Dot(match.TestPosition(made) - plant.position, plant.forward);
+                if (stage == 0 ? match.TestBuild(made) < .7f : ahead < 4f) continue;
+                Note($"LITF2 factory: built {match.TestBuild(made):0.00}, tank {ahead:0.0} m ahead");
+                match.SetPaused(true);   // also takes the camera from the match, so Pose holds
+                Pose(world.View, world.SurfaceHeight, plant.position + plant.forward * 6f, 6f, 12f, plant.eulerAngles.y + 222f);
+                world.View.transform.position += Vector3.up * 2f;
+                yield return new WaitForSecondsRealtime(.2f);
+                yield return Capture(world.View, $"{tag}-pabrik{++stage}.png");
+                match.SetPaused(false);
+            }
+            if (stage < 2) Note($"ERROR LITF2 factory stage {stage}");
         }
 
         // Scout F2 "140" (2026-12-23): same run as the Destroyer 139, enemy 150 degrees off the hull: only the turret turns.
@@ -1549,7 +1880,7 @@ namespace Rts.Ui
             world.Suspended = true;
             Pose(world.View, world.SurfaceHeight, origin, 30f, 55f, 0f);
             yield return new WaitForSecondsRealtime(.7f);
-            var keys = new[] { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2" };
+            var keys = new[] { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2", "artileri_ringan_f2", "tank_ringan_f2" };
             match.SetPaused(false);
             for (int team = 0; team < 2; team++)
                 for (int i = 0; i < keys.Length; i++)

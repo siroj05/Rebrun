@@ -48,3 +48,9 @@ repository. No recording needs attribution, but thanks are due:
 ## Art assets
 
 Models, textures, sounds and fonts are not in this repository and are distributed separately.
+
+The Faction II Light Artillery is an original 3D model based on the "155" tank drawing by Patrick Wagesreither, who
+gave permission on 2026-12-23 to use the design in this game as long as the game is free and credits the artist by name.
+
+The Faction II Light Tank is an original 3D model based on the drawing "Special Block 01 / Prototype B-Tank" by the same
+artist, Patrick Wagesreither.

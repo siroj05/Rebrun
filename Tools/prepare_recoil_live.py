@@ -1725,6 +1725,113 @@ end
 """, 1)
 
 
+def prepare_light_artillery_f2(game, defs_code):
+    """Light Artillery F2 "155" (user 2026-12-23, blender-assets/light-artillery-155: "ini light artillery tank fraksi 2 ...
+    selain main cannon, depan dan kiri kanannya ada mg sebagai pelindungnya", "lannjut integrasi ke game"): built after the
+    user's drawing. Same file names (artileri-ringan-f2.glb, .png), so v3's copies are overwritten; v3's rig_fraksi2.lua entry
+    is renamed so gamedata/artileri_ringan_f2-rig.lua is used. Like the 141 the gun sits in the hull, which turns to the target.
+    Health, gun, cost and speed stay; the three machine guns are new. Returns defs.lua with the changes. Call after
+    prepare_medium_artillery_f2 (same unit script)."""
+    source = PROJECT / "Tools/recoil_units/artileri_ringan_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "artileri_ringan_f2-rig.lua", game / "gamedata/artileri_ringan_f2-rig.lua")
+    assert (game / "scripts/artileri_f2.lua").exists(), "call prepare_medium_artillery_f2 first"
+    file = game / "gamedata/rig_fraksi2.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    assert code.count("    artileri_ringan_f2 = {") == 1, "rig_fraksi2.lua changed in v3 (artileri_ringan_f2)"
+    file.write_text(code.replace("    artileri_ringan_f2 = {", "    artileri_ringan_f2_lama = {", 1), encoding="utf-8")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Light Artillery F2 "155" (2026-12-23). The howitzer stays as it was. Weapons 2-4 are the machine guns on the
+-- front, left and right (user: "depan dan kiri kanannya ada mg sebagai pelindungnya"). Numbers are Claude's proposal: 3 damage
+-- every 0.3 s (10 DPS) like the hull MG of the Light Tank F1, 30 m reach = the howitzer's minimum range, +-40 degrees each, so
+-- the four corners between them and the back stay open. Each gun shoots the enemy nearest its muzzle on its own
+-- (customparams target_terdekat, Tools/recoil_smg_terdekat.lua).
+do
+    local def = units.artileri_ringan_f2
+    def.script = "artileri_f2.lua"
+    def.description = "Long-range indirect fire. Minimum range: 30 m. Three machine guns guard the front and both sides"
+    for key in pairs(def) do
+        if type(key) == "string" and key:lower():match("^collisionvolume") then def[key] = nil end
+    end
+    -- hull and tracks without the gun, cupola, crane and exhausts: 3.5 x 3.5 m, 3.7 m tall
+    def.collisionvolumetype = "box"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "28 29.5 28", "0 14.8 0"
+    local mg = {}
+    for k, v in pairs(assert(weapons.rts_pengintai, "rts_pengintai missing")) do mg[k] = v end
+    mg.customparams = {}
+    for k, v in pairs(weapons.rts_pengintai.customparams or {}) do mg.customparams[k] = v end
+    mg.name, mg.range, mg.reloadtime = "Hull MG", 30 * 8, .3
+    mg.damage = {default = 3, ringan = 3, berat = .9, bangunan = .75, anti_swarm_infanteri = 3.5}
+    mg.customparams.target_terdekat = "1"
+    mg.customparams.gerbang_bidik = "mati"    -- the side barrels point across the hull; the script waits for the turn itself
+    weapons.rts_artileri_ringan_f2_mg = mg
+    -- mainDir x positive = heading -90 of the simulation, which Unity (a mirrored view of it) shows on the hull's left
+    for i, direction in ipairs({"0 0 1", "1 0 0", "-1 0 0"}) do
+        def.weapons[i + 1] = {name = "rts_artileri_ringan_f2_mg", onlytargetcategory = "DARAT", mainDir = direction, maxAngleDif = 80}
+    end
+end
+""", 1)
+
+
+def prepare_light_tank_f2(game, defs_code):
+    """Light Tank F2 "01" (user 2026-12-23, blender-assets/light-tank-01: "ini light tank bentuknya memang destroyer, punya 2 mg
+    di belakangnya, fraksi 2 gantiin model lama, punya mobilitas tinggi"): built after the drawing "Special Block 01" by Patrick
+    Wagesreither. Same file names (tank-ringan-f2.glb, .png), so v3's copies are overwritten; v3's rig_fraksi2.lua entry is
+    renamed so gamedata/tank_ringan_f2-rig.lua is used. No turret: the hull turns to the target. Health, cannon and cost stay;
+    speed and the two machine guns are new. Returns defs.lua with the changes. Call after prepare_tank_destroyer_f2 (same unit
+    script)."""
+    source = PROJECT / "Tools/recoil_units/tank_ringan_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "tank_ringan_f2-rig.lua", game / "gamedata/tank_ringan_f2-rig.lua")
+    assert (game / "scripts/destroyer_f2.lua").exists(), "call prepare_tank_destroyer_f2 first"
+    file = game / "gamedata/rig_fraksi2.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    assert code.count("    tank_ringan_f2 = {") == 1, "rig_fraksi2.lua changed in v3 (tank_ringan_f2)"
+    file.write_text(code.replace("    tank_ringan_f2 = {", "    tank_ringan_f2_lama = {", 1), encoding="utf-8")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Light Tank F2 "01" (2026-12-23). Numbers proposed by Claude, approved by the user 2026-12-24 ("usulan gua
+-- setujui"). High mobility (user: "punya mobilitas tinggi"):
+-- 8.4 m/s (was 7.4; Scout 9), 8 m/s2 (was 5.2), 200 degrees/s (was 145), which also makes up for the missing turret. Weapons 2
+-- and 3 are the machine guns on the rear corners (user: "punya 2 mg di belakangnya"): 2 damage every 0.2 s (10 DPS) and 20 m
+-- like the hull MG of the Light Tank F1. Each covers its own side from the nose to the back and shoots the enemy nearest its
+-- muzzle on its own (customparams target_terdekat, Tools/recoil_smg_terdekat.lua). Health, cannon, cost and sight stay.
+do
+    local def = units.tank_ringan_f2
+    def.script = "destroyer_f2.lua"
+    def.description = "Fast turretless raider. Two machine guns cover its sides and back"
+    def.speed, def.maxacc, def.turnrate = 8.4 * 8, 8 * 8 / (30 * 30), 200 * 65536 / (360 * 30)
+    for key in pairs(def) do
+        if type(key) == "string" and key:lower():match("^collisionvolume") then def[key] = nil end
+    end
+    -- hull and tracks without the gun, sight, antenna, machine guns and rear pipes: 3.2 x 3.5 m, 3.2 m tall
+    def.collisionvolumetype = "box"
+    def.collisionvolumescales, def.collisionvolumeoffsets = "26 26 28", "0 13 -2.5"
+    local mg = {}
+    for k, v in pairs(assert(weapons.rts_pengintai, "rts_pengintai missing")) do mg[k] = v end
+    mg.customparams = {}
+    for k, v in pairs(weapons.rts_pengintai.customparams or {}) do mg.customparams[k] = v end
+    mg.name, mg.range, mg.reloadtime = "Rotary MG", 20 * 8, .2
+    mg.damage = {default = 2, ringan = 2, berat = .6, bangunan = .5, anti_swarm_infanteri = 2.3}
+    mg.customparams.target_terdekat = "1"
+    mg.customparams.gerbang_bidik = "mati"    -- the drum guns are a single piece each; the script waits for the turn itself
+    weapons.rts_tank_ringan_f2_mg = mg
+    -- 89.5 degrees off the nose, +-100.5 (mg_busur + mg_longgar of the rig); mainDir x positive = heading -90 of the
+    -- simulation, which Unity (a mirrored view of it) shows on the hull's left
+    for i, direction in ipairs({"0.99996 0 0.0087", "-0.99996 0 0.0087"}) do
+        def.weapons[i + 1] = {name = "rts_tank_ringan_f2_mg", onlytargetcategory = "DARAT", mainDir = direction, maxAngleDif = 201}
+    end
+end
+""", 1)
+
+
 def prepare_scout_f1(game, defs_code):
     """Scout F1 with the user's new tracked model (user 2026-12-19, blender-assets/fraksi-1/scout-f1: 360 degree turret
     gun plus a hull gun, F1 grey camo baked in, the painted number "7" kept), replacing the Scout Halftrack. Same file
@@ -2677,6 +2784,8 @@ end
     defs_code = prepare_scout_f2(game, defs_code)
     defs_code = prepare_engineer_f2(game, defs_code)
     defs_code = prepare_medium_artillery_f2(game, defs_code)
+    defs_code = prepare_light_artillery_f2(game, defs_code)
+    defs_code = prepare_light_tank_f2(game, defs_code)
     defs_code = prepare_light_tank_f1(game, defs_code)
     defs_code = prepare_walker_mg_f1(game, defs_code)
     defs_code = prepare_sniper_f1(game, defs_code)
@@ -2745,7 +2854,7 @@ do
     end
     for _, key in ipairs({"rts_tank_ringan_mg", "rts_pengintai_smg", "rts_riot_tank_smg", "rts_medium_tank_mg",
             "rts_medium_tank_smg", "rts_heavy_tank_mg", "rts_heavy_tank_smg", "rts_tank_mbt_t2_f1_mg",
-            "rts_artileri_roket_t2_f1_smg"}) do
+            "rts_artileri_roket_t2_f1_smg", "rts_artileri_ringan_f2_mg"}) do
         local d = assert(source.weapondefs[key], key .. " missing").damage
         d.kendaraan = (d.ringan or d.default) * .4
         vehicleMg = vehicleMg + 1

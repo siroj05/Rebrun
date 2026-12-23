@@ -2882,6 +2882,18 @@
    "fire": "mg_f1",
    "fire2": "mg_f2",
    "hit": "peluru"
+  },
+  {
+   "weapon": "rts_artileri_ringan_f2_mg",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_tank_ringan_f2_mg",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
   }
  ],
  "units": [
