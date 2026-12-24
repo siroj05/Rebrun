@@ -626,6 +626,7 @@ namespace Rts.Ui
             ShowFactionMatch(false, slopeTest: true);
         }
         internal Faction2Match TestMatch => factionMatch;
+        internal void TestScrollBuilds(int rows) => matchHud?.TestScroll(rows);
         internal string TestHudLayout() => matchHud?.TestLayout() ?? "no hud";
         // Check hook: lay the UI out as a window of width x height would (0 = back to normal) and return the screen
         // rectangle it occupies in the current Game view, top-left origin.

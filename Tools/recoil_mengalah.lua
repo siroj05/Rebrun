@@ -33,7 +33,6 @@ local function eligible(def)
     if not d or not d.canMove or d.canFly or (d.speed or 0) <= 0 then return false end
     local cp = d.customParams or {}
     if cp.regu or cp.solo_infantry then return false end
-    if UnitDefNames.riot_tank_f2 and def == UnitDefNames.riot_tank_f2.id then return false end
     return true
 end
 

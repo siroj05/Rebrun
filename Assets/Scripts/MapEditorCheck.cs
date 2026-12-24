@@ -76,9 +76,10 @@ namespace Rts.Ui
                 Environment.SetEnvironmentVariable("EXPERIMENTAL_REGU_LOG", "1");
                 SquadLog.Enabled = true;
             }
+            Application.runInBackground = true;   // the project setting is off: without this the check stands still while another window is in front
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             yield return Guarded(Stages(ui));
             foreach (string error in errors) Note("ERROR " + error);
@@ -165,6 +166,7 @@ namespace Rts.Ui
             if (request.stage is "artilleryf2") yield return ArtilleryF2Run(false);
             if (request.stage is "artilleryringanf2") yield return ArtilleryF2Run(true);
             if (request.stage is "lightf2") yield return LightTankF2Run();
+            if (request.stage is "riotf2" && ui != null) yield return RiotRobotF2Run(ui);
             if (request.stage is "mediumtank" && ui != null) yield return RiotTankRun(ui, "medium_tank", "mg", "medium-f1");
             if (request.stage is "heavytank" && ui != null) yield return RiotTankRun(ui, "heavy_tank", "mg", "heavy-f1");
             // Tech 2 tank F1 with the user's Super Heavy model (2026-12-19): second part = front right MG station.
@@ -871,7 +873,7 @@ namespace Rts.Ui
             // Lanes 11 m apart, firing north. Range: metres to the ground that is shelled.
             (string Key, float Range)[][] groups =
             {
-                new[] { ("tank_ringan_f2", 22f), ("medium_tank_f2", 24f), ("medium_tank", 24f), ("heavy_tank", 24f), ("tank_mbt_t2_f1", 25f), ("riot_tank", 17f), ("riot_tank_f2", 20f) },
+                new[] { ("tank_ringan_f2", 22f), ("medium_tank_f2", 24f), ("medium_tank", 24f), ("heavy_tank", 24f), ("tank_mbt_t2_f1", 25f), ("riot_tank", 17f), ("robot_riot_f2", 20f) },
                 new[] { ("medium_tank_destroyer_f2", 25f), ("tank_destroyer_t2_f1", 26f), ("tank_mbt_t2_f2", 26f), ("heavy_tank_f2", 24f), ("robot_penyerbu", 25f), ("robot_assault_t2_f1", 25f), ("tank_ringan", 21f) },
                 new[] { ("robot_infanteri", 17f), ("robot_roket_f2", 19f), ("robot_mg_t2_f1", 20f), ("robot_penyerbu_f2", 23f), ("robot_raider_f2", 17f), ("pengintai_f2", 14f), ("robot_assault_t2_f2", 24f) },
             };
@@ -2125,7 +2127,7 @@ namespace Rts.Ui
             world.Suspended = true;
             Pose(world.View, world.SurfaceHeight, origin, 30f, 55f, 0f);
             yield return new WaitForSecondsRealtime(.7f);
-            var keys = new[] { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2", "artileri_ringan_f2", "tank_ringan_f2" };
+            var keys = new[] { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2", "artileri_ringan_f2", "tank_ringan_f2", "robot_riot_f2" };
             match.SetPaused(false);
             for (int team = 0; team < 2; team++)
                 for (int i = 0; i < keys.Length; i++)
@@ -3678,7 +3680,7 @@ namespace Rts.Ui
         // (prepare_recoil_live parade gadget) drive back and forth; close shot of each kind.
         private IEnumerator MarksRun()
         {
-            const string kinds = "medium_tank,riot_tank,riot_tank_f2,robot_infanteri,robot_skirmisher,robot_anti_swarm,robot_roket_f2,tank_mbt_t2_f2,tank_mbt_t2_f1";
+            const string kinds = "medium_tank,riot_tank,robot_riot_f2,robot_infanteri,robot_skirmisher,robot_anti_swarm,robot_roket_f2,tank_mbt_t2_f2,tank_mbt_t2_f1";
             Environment.SetEnvironmentVariable("EXPERIMENTAL_PARADE", kinds);
             Faction2Match match;
             try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }

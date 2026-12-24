@@ -23,6 +23,9 @@ namespace Rts.Ui
             internal string Name, Role, Side;
             internal Vector3 RestPosition;
             internal Quaternion RestRotation;
+            // This frame's pose while a clip is played (ClipPose), before it is written to the part.
+            internal Vector3 Position;
+            internal Quaternion Rotation;
         }
 
         private sealed class Leg
@@ -241,8 +244,14 @@ namespace Rts.Ui
         // attach (optional): a leg piece other than thigh / shin / foot (hip joint, knee guard, piston, ankle, toe; Gatling
         // Walker F1, 2026-12-20) plays its clip pose too, riding that IK segment ("thigh", "shin", "foot") or the hull
         // ("pelvis") of its own side. On flat ground the IK equals the clip, so every piece plays the Blender pose 1:1.
+        // upper (optional, parents first; Riot Robot F2, 2026-12-24): how the torso, arms and shield turn against the piece they
+        // are mounted on while the robot walks, on top of Recoil's aim. carries: every piece mounted on it.
+        // steady: while the robot aims, this arm keeps the direction Recoil gives it, whatever the body does under it. It aims
+        // when its script lifts the piece `aim` against `aimBase` (the shield; aimAngle = degrees when it is up).
         [Serializable] private sealed class ClipPiece { public string name, attach; public float[] rest, pos, rot; }
-        [Serializable] private sealed class ClipData { public float stride, speed; public int samples; public float[] dist; public ClipPiece[] pieces; }
+        [Serializable] private sealed class ClipUpper { public string name; public bool steady; public string[] carries; public float[] rot; }
+        [Serializable] private sealed class ClipData { public float stride, speed; public int samples; public float[] dist; public ClipPiece[] pieces;
+            public ClipUpper[] upper; public string aim, aimBase; public float aimAngle; }
 
         private sealed class ClipTrack
         {
@@ -271,6 +280,29 @@ namespace Rts.Ui
         }
 
         private readonly List<ClipExtra> clipExtras = new();
+
+        private sealed class ClipSway
+        {
+            internal Piece Piece;
+            internal List<Piece> Carried;
+            internal Quaternion[] Rotation;
+            internal bool Steady;
+            internal Quaternion Aimed;     // Recoil's direction this frame
+
+            // Turn the piece about its own pivot, with everything mounted on it.
+            internal void Turn(Quaternion by)
+            {
+                Piece.Rotation = by * Piece.Rotation;
+                foreach (var c in Carried)
+                {
+                    c.Position = Piece.Position + by * (c.Position - Piece.Position);
+                    c.Rotation = by * c.Rotation;
+                }
+            }
+        }
+
+        private readonly List<ClipSway> clipSways = new();
+        private Piece aimPiece, aimBase;
 
         private const float BodyTilt = .6f;
         private ClipData clip;
@@ -340,6 +372,22 @@ namespace Rts.Ui
             }
             owned.Clear();
             foreach (var t in tracks) owned.Add(t.Piece.Part);
+            clipSways.Clear();
+            foreach (var u in data.upper ?? Array.Empty<ClipUpper>())
+            {
+                var piece = pieces.Find(p => p.Name == u.name);
+                if (piece == null || u.rot.Length != 4 * data.samples) return false;
+                var sway = new ClipSway
+                {
+                    Piece = piece, Steady = u.steady, Rotation = new Quaternion[data.samples],
+                    Carried = pieces.FindAll(p => Array.IndexOf(u.carries, p.Name) >= 0)
+                };
+                for (int i = 0; i < data.samples; i++)
+                    sway.Rotation[i] = new Quaternion(u.rot[4 * i], u.rot[4 * i + 1], u.rot[4 * i + 2], u.rot[4 * i + 3]);
+                clipSways.Add(sway);
+            }
+            aimPiece = pieces.Find(p => p.Name == data.aim);
+            aimBase = pieces.Find(p => p.Name == data.aimBase);
             return true;
         }
 
@@ -479,10 +527,31 @@ namespace Rts.Ui
             {
                 if (owned.Contains(p.Part)) continue;
                 bool live = hasRecoilPose(p.Part);
-                Vector3 basePosition = live ? p.Part.localPosition : p.RestPosition;
-                Quaternion baseRotation = live ? p.Part.localRotation : p.RestRotation;
-                p.Part.SetLocalPositionAndRotation(Body(offset + pivot + turn * (basePosition - pivot)), tilt * turn * baseRotation);
+                p.Position = live ? p.Part.localPosition : p.RestPosition;
+                p.Rotation = live ? p.Part.localRotation : p.RestRotation;
             }
+            // The walk's own turns of the torso and arms, on top of Recoil's aim.
+            float aiming = aimPiece == null || aimBase == null || clip.aimAngle <= 0f ? 0f
+                : Mathf.Clamp01(Quaternion.Angle(aimBase.Rotation, aimPiece.Rotation) / clip.aimAngle);
+            foreach (var s in clipSways) s.Aimed = s.Piece.Rotation;
+            foreach (var s in clipSways)
+            {
+                Quaternion sway = Quaternion.Slerp(Quaternion.identity, Quaternion.Slerp(s.Rotation[a], s.Rotation[b], f), w);
+                s.Turn(s.Piece.Rotation * sway * Quaternion.Inverse(s.Piece.Rotation));
+            }
+            foreach (var p in pieces)
+            {
+                if (owned.Contains(p.Part)) continue;
+                p.Position = Body(offset + pivot + turn * (p.Position - pivot));
+                p.Rotation = tilt * turn * p.Rotation;
+            }
+            // The barrel of an aiming robot points where the rounds go: Recoil's direction on the full slope.
+            if (aiming > 0f)
+                foreach (var s in clipSways)
+                    if (s.Steady)
+                        s.Turn(Quaternion.Slerp(Quaternion.identity, full * s.Aimed * Quaternion.Inverse(s.Piece.Rotation), aiming));
+            foreach (var p in pieces)
+                if (!owned.Contains(p.Part)) p.Part.SetLocalPositionAndRotation(p.Position, p.Rotation);
         }
 
         internal void SetMode(bool useUnity)

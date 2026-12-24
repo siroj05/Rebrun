@@ -188,7 +188,7 @@ namespace Rts.Ui
                 // 6. Close combat: everything with a machine gun or a fast cannon.
                 Look(centre, 62f);
                 var left = new[] { "medium_tank", "riot_tank", "heavy_tank", "pengintai", "tank_ringan", "robot_infanteri" };
-                var right = new[] { "medium_tank_f2", "riot_tank_f2", "heavy_tank_f2", "pengintai_f2", "robot_penyerbu_f2", "robot_infanteri_f2" };
+                var right = new[] { "medium_tank_f2", "robot_riot_f2", "heavy_tank_f2", "pengintai_f2", "robot_penyerbu_f2", "robot_infanteri_f2" };
                 for (int i = 0; i < left.Length; i++) { Spawn(left[i], 0, centre + new Vector3(-8f, 0f, (i - 2.5f) * 9f)); Spawn(right[i], 1, centre + new Vector3(8f, 0f, (i - 2.5f) * 9f)); }
                 Look(centre, 34f);
                 StartMix(); yield return Wait(12f); SaveMix("suara-jarak-dekat");

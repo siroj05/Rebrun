@@ -2644,10 +2644,10 @@
    "hit": "ringan"
   },
   {
-   "weapon": "rts_riot_tank_f2",
-   "fire": "meriam_ringan_f2",
+   "weapon": "rts_robot_riot_f2",
+   "fire": "mg_berat",
    "fire2": "",
-   "hit": "ringan"
+   "hit": "peluru"
   },
   {
    "weapon": "rts_meriam_menara",
@@ -2943,13 +2943,13 @@
    "size": 0.9
   },
   {
-   "unit": "riot_tank_f2",
+   "unit": "robot_riot_f2",
    "idle": "mesin_kecil_diam",
    "move": "mesin_kecil_jalan",
    "work": "",
-   "death": "mati_ringan",
-   "select": "pilih_kendaraan",
-   "size": 0.9
+   "death": "mati_robot",
+   "select": "pilih_robot",
+   "size": 0.95
   },
   {
    "unit": "artileri_ringan",

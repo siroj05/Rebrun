@@ -17,7 +17,10 @@ namespace Rts.Ui
         // Both factions. Faction I's engineer is a robot; Faction II's is a tank.
         private static readonly HashSet<string> Engineers = new() { "robot_insinyur", "tank_insinyur_f2" };
         // Units that play their Blender demo walk (RobotGait.UseClip) instead of the procedural gait.
-        private static readonly HashSet<string> GaitClips = new() { "robot_artileri", "robot_artileri_f2", "robot_raider_f2", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "robot_mg_t2_f1", "robot_sniper_t2_f1" };
+        private static readonly HashSet<string> GaitClips = new() { "robot_artileri", "robot_artileri_f2", "robot_raider_f2", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "robot_mg_t2_f1", "robot_sniper_t2_f1", "robot_riot_f2" };
+        // Machine guns that fire a round every second snapshot. Showing the unit at the newest snapshot for each round (see
+        // LaunchSnapshot) would make it stutter all burst long; the flash comes out of the drawn barrel instead.
+        private static readonly HashSet<string> RapidGuns = new() { "robot_riot_f2" };
         // Robot & tank shoulder/turret rocket pods and roof missile rails using the dedicated pod-rocket launch VFX.
         // Rocket artillery units (artileri_roket_t2_f1, robot_artileri_f2) are intentionally excluded.
         private static readonly HashSet<string> PodRocketUnits = new() { "robot_penyerbu_f2", "robot_assault_t2_f2", "tank_mbt_t2_f2", "tank_mbt_t2_f1" };
@@ -29,7 +32,7 @@ namespace Rts.Ui
             return key switch
             {
                 "tank_ringan"
-                    or "riot_tank" or "riot_tank_f2"
+                    or "riot_tank"
                     or "menara_pertahanan" or "menara_pertahanan_f2" => 1,
                 "medium_tank" or "medium_tank_f2"
                     or "tank_ringan_f2"   // a short howitzer: the light flash is narrower than its 45 cm muzzle
@@ -47,11 +50,11 @@ namespace Rts.Ui
         private static string ScarOf(int blast) => blast < 10 ? "small" : "tier" + blast / 10;
         // Models whose mask carries Blender's own roughness (G) and metallic (B) instead of Recoil's reflection strength.
         private static readonly HashSet<string> PbrModels = new() { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2",
-            "artileri_ringan_f2", LightTank };
+            "artileri_ringan_f2", LightTank, "robot_riot_f2" };
         private static readonly HashSet<string> MobileUnits = new()
         {
             "tank_insinyur_f2", "pengintai_f2", LightTank, "medium_tank_f2", "heavy_tank_f2",
-            "medium_tank_destroyer_f2", "riot_tank_f2", "artileri_ringan_f2", "medium_artileri_f2",
+            "medium_tank_destroyer_f2", "artileri_ringan_f2", "medium_artileri_f2", "robot_riot_f2",
             "robot_infanteri_f2", "robot_roket_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2", "robot_artileri_f2",
             "robot_raider_f2",
             "robot_insinyur", "pengintai", "tank_ringan", "medium_tank", "heavy_tank",
@@ -1977,7 +1980,8 @@ namespace Rts.Ui
             switch (p[2])
             {
                 case "v2_muzzle":
-                    if (units.TryGetValue(int.Parse(p[10]), out var shooter)) shooter.LaunchSnapshot = frame;
+                    bool rapidGun = units.TryGetValue(int.Parse(p[10]), out var shooter) && RapidGuns.Contains(shooter.Definition.Key);
+                    if (shooter != null && !rapidGun) shooter.LaunchSnapshot = frame;
                     // A squad's burst comes out of its troopers' guns, one trooper per shot.
                     // Each shot leaves the barrel of the trooper firing it; its tracer joins Recoil's real path by the
                     // end of the weapon's range.
@@ -1991,8 +1995,8 @@ namespace Rts.Ui
                         squadRounds[int.Parse(p[13])] = (shooter.Squad, trooperIndex);
                     }
                     if (!squadShot)
-                        muzzle = shooter?.Infantry != null && shooter.Parts.TryGetValue("moncong", out var soloMuzzle)
-                            ? soloMuzzle.position : source;
+                        muzzle = (shooter?.Infantry != null || rapidGun && shooter.Visible && !shooter.PosesStale)
+                            && shooter.Parts.TryGetValue("moncong", out var soloMuzzle) ? soloMuzzle.position : source;
                     shooter?.Infantry?.Fire();
                     bool rotary = p.Length > 16 && p[16] == "rotary";
                     SoundShot(p, shooter, trooperIndex, muzzle);
@@ -2017,7 +2021,7 @@ namespace Rts.Ui
                         : artRoketF2 ? 1f : F(p[9]);
                     int cannonTier = CannonTierOf(shooter?.Definition?.Key, muzzleStyle);
                     combat.Muzzle(int.Parse(p[13]), muzzle, Vector(p, 6), muzzleScale, muzzleStyle, seed,
-                        squadShot ? .12f : rotary ? .25f : 1f, cannonTier, rapid: shooter?.Definition?.Key == "riot_tank");
+                        squadShot ? .12f : rotary || rapidGun ? .25f : 1f, cannonTier, rapid: shooter?.Definition?.Key == "riot_tank", light: rapidGun ? .22f : 1f);
                     if (squadShot)
                     {
                         // Recoil starts the shot at the trooper's hit box (a few tenths of a metre from the barrel).

@@ -1752,14 +1752,16 @@ namespace Rts.Ui
         // smoke < 1: lighter gun smoke (squad troopers: six small guns firing in turn).
         // cannonTier: 1..4 selects baked 4-tier tank cannon VFX (0 = auto by style/scale).
         // rapid: autocannon (Riot Tank F1), drawn as a large machine-gun flash instead of a full cannon blast per round.
+        // light: how much of the flash's light falls on what stands around it; a gun with 15 rounds per second gets less,
+        // or its own unit turns yellow for the whole burst.
         internal void Muzzle(int id, Vector3 point, Vector3 direction, float scale, string style, int seed,
-            float smoke = 1f, int cannonTier = 0, bool rapid = false)
+            float smoke = 1f, int cannonTier = 0, bool rapid = false, float light = 1f)
         {
             int type = Style(style);
             if (id >= 0)
                 flights[id] = new Flight { Origin = point, Previous = point, Frame = snapshot, Born = snapshot,
                     Style = type, Scale = scale, FromMuzzle = true, Smoked = FirstPuff, Passed = clock };
-            if (cards != null) { Discharge(type, style, point, direction, scale, seed, smoke, cannonTier, rapid); return; }
+            if (cards != null) { Discharge(type, style, point, direction, scale, seed, smoke, cannonTier, rapid, light); return; }
             if (type is 5 or 9) return;   // the baked launch (RocketLaunch) carries the flames, backblast and smoke
             if (type == 8 && artF2Data != null)
             {
@@ -2119,7 +2121,7 @@ namespace Rts.Ui
             flash.Source.enabled = true;
         }
 
-        private void IlluminateRifle(Vector3 position, float rifleScale, Color colour)
+        private void IlluminateRifle(Vector3 position, float rifleScale, Color colour, float strength = 1f)
         {
             LaunchLight flash = lights.Find(light => !light.Source.enabled);
             if (flash == null && lights.Count < MaxLaunchLights)
@@ -2142,7 +2144,7 @@ namespace Rts.Ui
             flash.Ground = false;
             flash.TerrainGlow = true;
             flash.Lifetime = .12f;
-            flash.Peak = 22f * rifleScale;
+            flash.Peak = 22f * rifleScale * strength;
             flash.Source.color = colour;
             flash.Source.transform.position = position;
             flash.Source.range = 6.0f * rifleScale;

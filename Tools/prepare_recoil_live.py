@@ -1832,6 +1832,94 @@ end
 """, 1)
 
 
+def prepare_riot_robot_f2(game, defs_code):
+    """Riot Robot F2 "370" (user 2026-12-24, blender-assets/riot-robot-370: "ini pengganti tank riot fraksi 2, jadi gada tank riot
+    adanya robot riot, perannya dipindah ke robot", "senapannya senjata mesin"). Built after two drawings, packaged 1:1 by
+    paket_robot_riot_f2.py. v3's Riot Tank F2 leaves the game: Faction II's version of riot_tank is this robot now
+    (customparams.dasar), so rules that ask for the riot unit find it, and the robot factory builds it. The chest lasers and
+    the rocket rack on its back do nothing yet. Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/robot_riot_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (game / folder).glob("riot-tank-f2*"):     # the tank it replaces (this is the copy of v3's game)
+            file.unlink()
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "robot_riot_f2-rig.lua", game / "gamedata/robot_riot_f2-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_robot_riot_f2.lua", game / "scripts/robot_riot_f2.lua")
+    file = game / "gamedata/ikon_unit.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    old = '    robot_skirmisher = "robot",\n'
+    assert code.count(old) == 1, "ikon_unit.lua changed in v3"
+    file.write_text(code.replace(old, old + '    robot_riot_f2 = "robot",\n', 1), encoding="utf-8")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Riot Robot F2 "370" in place of the Riot Tank F2 (2026-12-24). Speed is the walk of the Blender demo, 3.0 m/s
+-- (user: yes); the other numbers are Claude's proposal. Cost, build time, sight, range and armour class are the tank's. It
+-- walks half as fast as the tank drove, so it is tougher (1000 instead of 700) and its gun beats infantry a little faster:
+-- bursts of 12 rounds, 15 per second like the demo, one burst every 1.8 s.
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local function cabut(daftar, kunci)
+        for i = #daftar, 1, -1 do if daftar[i] == kunci then table.remove(daftar, i) end end
+    end
+    local elmo, fps = 8, 30
+    local tank, meriam = assert(units.riot_tank_f2, "riot_tank_f2 missing"), assert(weapons.rts_riot_tank_f2)
+    units.riot_tank_f2, weapons.rts_riot_tank_f2, padananF2.riot_tank_f2 = nil, nil, nil
+    cabut(units.pabrik_kendaraan_f2.buildOptions, "riot_tank_f2")
+    cabut(fraksi.armor.ringan, "riot_tank_f2")
+
+    local def = salin(units.robot_skirmisher)
+    def.name, def.description = "Riot Robot", "Anti-infantry walker. Heavy machine gun"
+    def.objectname, def.buildpic, def.script = "robot-riot-f2.glb", "robot-riot-f2.png", "robot_riot_f2.lua"
+    def.health = 1000
+    def.metalcost, def.energycost, def.buildtime, def.sightdistance = tank.metalcost, tank.energycost, tank.buildtime, tank.sightdistance
+    def.speed, def.maxacc, def.turnrate = 3 * elmo, 4 * elmo / (fps * fps), 100 * 65536 / (360 * fps)
+    def.footprintx, def.footprintz, def.movementclass = 2, 2, "robot_riot_f2"
+    -- shoulder to shoulder with gun and shield, without barrel, antenna and rocket rack: 3.2 x 2.5 m, 3.6 m tall
+    def.collisionvolumescales, def.collisionvolumeoffsets = "26 29 20", "0 14.5 0"
+    def.customparams = {duduki = "1", turret_speed = "115", dasar = "riot_tank", fraksi = "2"}
+    def.weapons = {{name = "rts_robot_riot_f2", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}}
+    units.robot_riot_f2 = def
+    -- "Heavy Machine Gun" on an rts_robot_ key: the small-arms rule below sets x.4 for light vehicles and x.25 for heavy ones.
+    local gun = salin(weapons.rts_pengintai)
+    gun.name, gun.range, gun.reloadtime = "Heavy Machine Gun", meriam.range, 1.8
+    gun.burst, gun.burstrate = 12, .066
+    gun.accuracy, gun.sprayangle = 150, 500
+    gun.damage = {default = 6, ringan = 6, bangunan = 1.4, anti_swarm_infanteri = 9}
+    weapons.rts_robot_riot_f2 = gun
+    movement[#movement + 1] = {name = "robot_riot_f2", footprintx = 2, footprintz = 2, speedmodclass = 1,
+        maxslope = 28, maxwaterdepth = 0}
+    table.insert(units.pabrik_robot_f2.buildOptions, "robot_riot_f2")
+    -- Its factory has the door in the middle, but the way out came from Faction I's factory, whose door is 2 m to the side: every
+    -- robot was pushed against the door frame, and this one is 3.2 m wide. Now a 6 m lane in the middle, like the vehicle factory.
+    assert(units.pabrik_robot_f2.yardMap, "pabrik_robot_f2 yardMap missing")
+    units.pabrik_robot_f2.yardMap = "h" .. ("oooooooooooooooo"):rep(5) .. ("oooooccccccooooo"):rep(11)
+    table.insert(fraksi.armor.ringan, "robot_riot_f2")      -- moves on to "kendaraan" with the light vehicles (see below)
+    padananF2.robot_riot_f2 = "riot_tank"
+end
+""", 1)
+
+
+def riot_robot_ai_patches():
+    """AI production of the Riot Robot F2: the weight the Riot Tank has in the vehicle list, now in the robot list. Faction II's
+    vehicle factory can no longer build its riot unit, so its list keeps only what it can build. After t2_ai_patches (bisaDibuat)."""
+    return [
+        ("""    {nama = "robot_infanteri", dasar = 2, lawanBerat = 0, lawanRingan = .3},
+""", """    {nama = "robot_riot_f2", dasar = 1, lawanBerat = 0, lawanRingan = 0, antiGerombolan = true, lawanRaider = .25},
+    {nama = "robot_infanteri", dasar = 2, lawanBerat = 0, lawanRingan = .3},
+"""),
+        ("""    local bobotKendaraan = versiBobot(tim, bobotKendaraan)
+""", """    local bobotKendaraan = bisaDibuat(pabrik, versiBobot(tim, bobotKendaraan))
+"""),
+    ]
+
+
 def prepare_scout_f1(game, defs_code):
     """Scout F1 with the user's new tracked model (user 2026-12-19, blender-assets/fraksi-1/scout-f1: 360 degree turret
     gun plus a hull gun, F1 grey camo baked in, the painted number "7" kept), replacing the Scout Halftrack. Same file
@@ -2786,6 +2874,7 @@ end
     defs_code = prepare_medium_artillery_f2(game, defs_code)
     defs_code = prepare_light_artillery_f2(game, defs_code)
     defs_code = prepare_light_tank_f2(game, defs_code)
+    defs_code = prepare_riot_robot_f2(game, defs_code)
     defs_code = prepare_light_tank_f1(game, defs_code)
     defs_code = prepare_walker_mg_f1(game, defs_code)
     defs_code = prepare_sniper_f1(game, defs_code)
@@ -2832,7 +2921,8 @@ do
         local key = armor.ringan[i]
         local unit = source.unitdefs[key]
         local moving = unit and ((unit.speed or unit.maxvelocity or 0) > 0)
-        if moving and not key:match("^robot_") and not (unit.customparams or {}).regu then
+        -- The Riot Robot F2 keeps the class of the Riot Tank it replaced (2026-12-24).
+        if moving and (key == "robot_riot_f2" or not key:match("^robot_")) and not (unit.customparams or {}).regu then
             table.remove(armor.ringan, i)
             table.insert(armor.kendaraan, key)
         end
@@ -2933,7 +3023,7 @@ return {{
                     local kx, _, kz = sp.GetUnitPosition(kerja)
                     local dekat, d0
                     for _, f in ipairs(bantuPabrik) do"""
-    patches = [(v3_order, robot_first), (v3_assist, assist_either), passive_rocket_ai_patch()] + marksman_ai_patches() + artillery_robot_ai_patches() + raider_robot_ai_patches() + assault_robot_ai_patches() + t2_ai_patches() + economy_ai_patches()
+    patches = [(v3_order, robot_first), (v3_assist, assist_either), passive_rocket_ai_patch()] + marksman_ai_patches() + artillery_robot_ai_patches() + raider_robot_ai_patches() + assault_robot_ai_patches() + t2_ai_patches() + riot_robot_ai_patches() + economy_ai_patches()
     for old, new in patches:
         assert ai_code.count(old) == 1, f"lawan_skenario.lua changed in v3: {old[:60]!r}"
         ai_code = ai_code.replace(old, new, 1)

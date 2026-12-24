@@ -31,7 +31,7 @@ Tiap ukuran punya tiga variasi: semburan tanah, bola api, dan semburan lebar.
 | 0 | debu kecil | semua peluru senapan dan senapan mesin |
 | 1 | ±5 m | Riot Tank F1, roket kecil |
 | 2 | ±8 m | Light Tank, Medium Tank F2, Siege Walker, Defense Tower, roket dan granat infanteri |
-| 3 | ±12 m | Medium Tank F1, Heavy Tank F2, Riot Tank F2 (selalu semburan lebar) |
+| 3 | ±12 m | Medium Tank F1, Heavy Tank F2 |
 | 4 | ±17 m | Heavy Tank F1, Tank Destroyer, Heavy Assault Robot, semua artileri |
 | 5 | ±26 m | Siege Tank, MBT F2, Heavy Tank Destroyer |
 

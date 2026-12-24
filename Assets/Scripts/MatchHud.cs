@@ -768,6 +768,9 @@ namespace Rts.Ui
             evt.StopPropagation();
         }
 
+        // Check hook: turns the wheel over the build buttons.
+        internal void TestScroll(int rows) => scroll = Mathf.Clamp(scroll + rows, 0, scrollMax);
+
         // Check hook: v3-coordinate rectangles of the panels currently drawn.
         internal string TestLayout() => FormattableString.Invariant(
             $"w {w:0} h {h:0} map {mapPanel} res {resources} score {score} left {leftActive} cmds {commandPanel} grid {grid} hits {hits.Count}");

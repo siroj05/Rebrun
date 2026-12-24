@@ -105,7 +105,7 @@ namespace Rts.Ui
 
         /// <summary>Everything at the barrel when a round leaves it. smoke: 1 = full gun smoke, less for guns that fire in turn.</summary>
         private void Discharge(int type, string style, Vector3 point, Vector3 direction, float scale, int seed, float smoke,
-            int cannonTier, bool rapid)
+            int cannonTier, bool rapid, float light)
         {
             var r = new Random(seed);
             Vector3 aim = direction.sqrMagnitude > 1e-4f ? direction.normalized : Vector3.forward;
@@ -122,7 +122,7 @@ namespace Rts.Ui
                 var manner = new SmokeCards.Manner(.7f) { Smoke = Mathf.Clamp(.35f + .5f * smoke, .35f, .85f), Pull = .5f, Far = true };
                 if (red) (manner.Tint, manner.Glow) = (RedFlame, RedHalo);
                 cards.Fire(rifleClips[r.Next(3)], point, aim, height, flash * Range(r, .9f, 1.12f), 1f, ImpactStart, manner, terrain.View);
-                IlluminateRifle(point + aim * (.25f * flash), flash, red ? RifleRedLight : new Color(1f, .60f, .16f));
+                IlluminateRifle(point + aim * (.25f * flash), flash, red ? RifleRedLight : new Color(1f, .60f, .16f), light);
                 if (rapid) { testCannonShots[tier]++; return; }
                 SpawnCasing(point, aim, rifle, r);
                 testRifleShots++;
