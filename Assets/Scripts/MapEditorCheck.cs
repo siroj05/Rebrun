@@ -79,7 +79,7 @@ namespace Rts.Ui
             Application.runInBackground = true;   // the project setting is off: without this the check stands still while another window is in front
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("tanah" or "loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             yield return Guarded(Stages(ui));
             foreach (string error in errors) Note("ERROR " + error);
@@ -167,6 +167,8 @@ namespace Rts.Ui
             if (request.stage is "artilleryringanf2") yield return ArtilleryF2Run(true);
             if (request.stage is "lightf2") yield return LightTankF2Run();
             if (request.stage is "riotf2" && ui != null) yield return RiotRobotF2Run(ui);
+            if (request.stage is "tanah" && ui != null) yield return BuildingGroundRun(ui);
+            if (request.stage is "tanahlaga") yield return BuildingGroundBattle();
             if (request.stage is "mediumtank" && ui != null) yield return RiotTankRun(ui, "medium_tank", "mg", "medium-f1");
             if (request.stage is "heavytank" && ui != null) yield return RiotTankRun(ui, "heavy_tank", "mg", "heavy-f1");
             // Tech 2 tank F1 with the user's Super Heavy model (2026-12-19): second part = front right MG station.

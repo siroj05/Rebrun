@@ -212,6 +212,25 @@ namespace Rts.Ui
             if (points.Count > MaxPointsPerStrip) points.RemoveFirst(1);
         }
 
+        // The ground inside this rectangle (x, z in metres) moved: the marks on it lie on it again.
+        internal void Reseat(Rect area)
+        {
+            void Lower(List<Strip> from)
+            {
+                foreach (var strip in from)
+                    for (int i = 0; i < strip.Points.Count; i++)
+                    {
+                        ref var point = ref strip.Points[i];
+                        if (!area.Contains(new Vector2(point.Position.x, point.Position.z))) continue;
+                        point.Left.y = terrain.SurfaceHeight(point.Left) + Lift;
+                        point.Right.y = terrain.SurfaceHeight(point.Right) + Lift;
+                        dirty = true;
+                    }
+            }
+            Lower(strips);
+            Lower(stamps);
+        }
+
         private static readonly Unity.Profiling.ProfilerMarker Mark = new("RTS.MarkMesh");
 
         private void LateUpdate()

@@ -44,6 +44,12 @@ namespace Rts.Ui
         private string mapKey;
         private TerrainData terrainData;
         private int heightColumns, heightRows;
+        // Level ground under buildings. Editor maps only: the older maps come with ready-made terrain meshes.
+        private BuildingGround ground;
+        private MapTerrainChunks groundChunks;
+        private FloraRenderer kitFlora;
+        private readonly List<(BuildingGround.Area Area, bool Still)> groundChanges = new();
+        private readonly List<(Transform Place, Mesh Mesh, Vector3[] Flat)> draped = new();
         private float halfWidth, halfDepth;
         private GameObject gate, vehicleModel;
         private GameObject ironDepositSource;
@@ -168,6 +174,68 @@ namespace Rts.Ui
 
         internal float SurfaceHeight(Vector3 position) => HeightAt(position.x, position.z);
 
+        internal bool LevelsGround => ground != null;
+        /// <summary>The drawn ground changed inside this rectangle (x, z in metres).</summary>
+        internal event Action<Rect> GroundMoved;
+        internal float FloorHeight(Rect footprint) => ground.HeightFor(footprint);
+        internal float LevelGround(Rect footprint, Rect covered, bool glide)
+        {
+            const float edge = .5f;
+            kitFlora.Clear(Rect.MinMaxRect(Mathf.Min(footprint.xMin, covered.xMin) - edge, Mathf.Min(footprint.yMin, covered.yMin) - edge,
+                Mathf.Max(footprint.xMax, covered.xMax) + edge, Mathf.Max(footprint.yMax, covered.yMax) + edge));
+            return ground.Level(footprint, covered, glide);
+        }
+        internal int TestPlants(Rect area) => kitFlora != null ? kitFlora.TestCount(area) : 0;
+        internal void LeaveGround(Rect footprint) => ground?.Leave(footprint);
+        /// <summary>Recoil's ground: the map without the level ground under buildings.</summary>
+        internal float NaturalHeight(Vector3 position) => HeightIn(ground?.Natural ?? terrainData.heights, position.x, position.z);
+        /// <summary>How far the drawn ground lies above Recoil's (below: negative). Zero at a building: both have its floor.</summary>
+        internal float GroundShift(Vector3 position)
+        {
+            if (ground == null) return 0f;
+            float shift = SurfaceHeight(position) - NaturalHeight(position);
+            return shift != 0f && ground.Built(position.x, position.z) ? 0f : shift;
+        }
+
+        // Once per frame, before anything is put on the ground.
+        internal void StepGround(float deltaTime)
+        {
+            if (ground == null) return;
+            ground.Step(deltaTime, groundChanges);
+            foreach (var (area, still) in groundChanges)
+            {
+                groundChunks.Reshape(area.C0, area.R0, area.C1, area.R1);
+                if (still) groundChunks.Cook(area.C0, area.R0, area.C1, area.R1);
+                var metres = ground.Metres(area);
+                kitFlora.Reseat(metres);
+                foreach (var (place, mesh, flat) in draped)
+                {
+                    var bounds = mesh.bounds;
+                    var at = place.position;
+                    if (metres.Overlaps(Rect.MinMaxRect(at.x + bounds.min.x, at.z + bounds.min.z, at.x + bounds.max.x, at.z + bounds.max.z)))
+                        Drape(place, mesh, flat);
+                }
+                GroundMoved?.Invoke(metres);
+            }
+            groundChunks.TakeCooked();
+        }
+
+        // Lays a flat mesh on the ground around its place.
+        private void Drape(Transform place, Mesh mesh, Vector3[] flat)
+        {
+            var at = place.position;
+            at.y = SurfaceHeight(at);
+            place.position = at;
+            var vertices = new Vector3[flat.Length];
+            for (int i = 0; i < flat.Length; i++)
+            {
+                vertices[i] = flat[i];
+                vertices[i].y += HeightAt(at.x + flat[i].x, at.z + flat[i].z) - at.y;
+            }
+            mesh.vertices = vertices;
+            mesh.RecalculateBounds();
+        }
+
         internal GameObject AddIronDeposit(Vector3 position)
         {
             if (ironDepositSource == null)
@@ -186,14 +254,9 @@ namespace Rts.Ui
                 var mesh = Instantiate(filter.sharedMesh);
                 assets.Add(mesh);
                 filter.sharedMesh = mesh;
-                var vertices = mesh.vertices;
-                for (int i = 0; i < vertices.Length; i++)
-                {
-                    var v = vertices[i];
-                    vertices[i].y += HeightAt(position.x + v.x, position.z + v.z) - position.y;
-                }
-                mesh.vertices = vertices;
-                mesh.RecalculateBounds();
+                var flat = mesh.vertices;
+                draped.Add((deposit.transform, mesh, flat));
+                Drape(deposit.transform, mesh, flat);
                 if (filter.name != "ore")
                     filter.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
             }
@@ -1367,14 +1430,15 @@ namespace Rts.Ui
             return points;
         }
 
-        private float HeightAt(float x, float z)
+        private float HeightAt(float x, float z) => HeightIn(terrainData.heights, x, z);
+
+        private float HeightIn(float[] heights, float x, float z)
         {
             float column = Mathf.Clamp((x + halfWidth) / terrainData.grid, 0f, heightColumns - 1f);
             float row = Mathf.Clamp((z + halfDepth) / terrainData.grid, 0f, heightRows - 1f);
             int c = Mathf.Min((int)column, heightColumns - 2), r = Mathf.Min((int)row, heightRows - 2);
             int a = r * heightColumns + c, b = a + heightColumns;
             float u = column - c, v = row - r;
-            float[] heights = terrainData.heights;
             // The terrain mesh splits each quad along the southwest-to-northeast diagonal.
             return u >= v
                 ? (1f - u) * heights[a] + (u - v) * heights[a + 1] + v * heights[b + 1]
@@ -1463,13 +1527,14 @@ namespace Rts.Ui
             var material = MapKit.TerrainMaterial(splat1, splat2, mapKey);
             if (material == null) return false;
             assets.Add(material);
-            var chunks = new MapTerrainChunks(transform, terrainData.width, terrainData.depth, terrainData.grid,
+            groundChunks = new MapTerrainChunks(transform, terrainData.width, terrainData.depth, terrainData.grid,
                 terrainData.heights, material, true);
-            groundColliders.AddRange(chunks.Colliders);
-            assets.AddRange(chunks.Meshes);
+            ground = new BuildingGround(terrainData.width, terrainData.depth, terrainData.grid, terrainData.heights);
+            groundColliders.AddRange(groundChunks.Colliders);
+            assets.AddRange(groundChunks.Meshes);
             var instances = Resources.Load<TextAsset>(path + "Instances");
             var flora = instances == null ? new List<FloraInstance>() : FloraInstance.Read(instances.bytes, out _);
-            FloraRenderer.Attach(gameObject, flora, HeightAt, () => matchCamera);
+            kitFlora = FloraRenderer.Attach(gameObject, flora, HeightAt, () => matchCamera);
             return true;
         }
 
@@ -1557,6 +1622,7 @@ namespace Rts.Ui
             if (cursorNormal != null) Destroy(cursorNormal);
             if (cursorMove != null) Destroy(cursorMove);
             live?.Dispose();
+            groundChunks?.StopCooking();
             foreach (var asset in assets) Destroy(asset);
         }
     }

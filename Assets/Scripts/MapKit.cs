@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
+using Unity.Jobs;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -135,6 +137,14 @@ namespace Rts.Ui
 
         private float H(int c, int r) => heights[Mathf.Clamp(r, 0, rows - 1) * columns + Mathf.Clamp(c, 0, columns - 1)];
 
+        // Central differences, one-sided at the map edge (numpy.gradient, as in make_puncak.py).
+        private Vector3 Normal(int c, int r)
+        {
+            float dx = (H(c + 1, r) - H(c - 1, r)) / (grid * (c == 0 || c == columns - 1 ? 1f : 2f));
+            float dz = (H(c, r + 1) - H(c, r - 1)) / (grid * (r == 0 || r == rows - 1 ? 1f : 2f));
+            return new Vector3(-dx, 1f, -dz).normalized;
+        }
+
         private void Fill(int cx, int cz, bool topology)
         {
             int sc = ChunkColumns(cx), sr = ChunkRows(cz);
@@ -148,10 +158,7 @@ namespace Rts.Ui
                 int gc = c0 + c, gr = r0 + r;
                 float x = gc * grid - width * .5f, z = gr * grid - depth * .5f;
                 positions[r * sc + c] = new Vector3(x, heights[gr * columns + gc], z);
-                // Central differences, one-sided at the map edge (numpy.gradient, as in make_puncak.py).
-                float dx = (H(gc + 1, gr) - H(gc - 1, gr)) / (grid * (gc == 0 || gc == columns - 1 ? 1f : 2f));
-                float dz = (H(gc, gr + 1) - H(gc, gr - 1)) / (grid * (gr == 0 || gr == rows - 1 ? 1f : 2f));
-                normal[r * sc + c] = new Vector3(-dx, 1f, -dz).normalized;
+                normal[r * sc + c] = Normal(gc, gr);
             }
             var mesh = meshes[cz * chunksX + cx];
             mesh.SetVertices(positions, 0, count);
@@ -194,8 +201,86 @@ namespace Rts.Ui
             }
         }
 
+        // During a match (BuildingGround): only the vertices from c0, r0 to c1, r1 (inclusive) changed height. Their colliders keep
+        // the old shape until Cook, because cooking one takes milliseconds.
+        internal void Reshape(int c0, int r0, int c1, int r1)
+        {
+            // The normals next to them change too, and a vertex on a chunk border belongs to both chunks.
+            (c0, r0, c1, r1) = (Mathf.Max(0, c0 - 1), Mathf.Max(0, r0 - 1), Mathf.Min(columns - 1, c1 + 1), Mathf.Min(rows - 1, r1 + 1));
+            foreach (int index in Touched(c0, r0, c1, r1))
+            {
+                int cx = index % chunksX, cz = index / chunksX, west = cx * Quads, south = cz * Quads, sc = ChunkColumns(cx);
+                int waiting = cooking.FindIndex(job => job.Index == index);
+                if (waiting >= 0) { cooking[waiting].Job.Complete(); cooking.RemoveAt(waiting); }
+                var mesh = meshes[index];
+                mesh.GetVertices(someVertices);
+                mesh.GetNormals(someNormals);
+                for (int r = Mathf.Max(r0, south); r <= Mathf.Min(r1, south + ChunkRows(cz) - 1); r++)
+                for (int c = Mathf.Max(c0, west); c <= Mathf.Min(c1, west + sc - 1); c++)
+                {
+                    int i = (r - south) * sc + c - west;
+                    var p = someVertices[i];
+                    p.y = heights[r * columns + c];
+                    someVertices[i] = p;
+                    someNormals[i] = Normal(c, r);
+                }
+                mesh.SetVertices(someVertices);
+                mesh.SetNormals(someNormals);
+                mesh.RecalculateBounds();
+            }
+        }
+
+        private readonly List<Vector3> someVertices = new(), someNormals = new();
+        private readonly List<int> touched = new();
+        private List<int> Touched(int c0, int r0, int c1, int r1)
+        {
+            touched.Clear();
+            for (int cz = Mathf.Max(0, r0 - 1) / Quads; cz <= Mathf.Min(chunksZ - 1, r1 / Quads); cz++)
+            for (int cx = Mathf.Max(0, c0 - 1) / Quads; cx <= Mathf.Min(chunksX - 1, c1 / Quads); cx++)
+                touched.Add(cz * chunksX + cx);
+            return touched;
+        }
+
+        private struct CookJob : IJob
+        {
+            public EntityId Mesh;
+            public void Execute() => Physics.BakeMesh(Mesh, false);
+        }
+        private readonly List<(int Index, JobHandle Job)> cooking = new();
+
+        // Brings the colliders of these vertices up to date on a worker thread; TakeCooked hands them over when they are ready.
+        internal void Cook(int c0, int r0, int c1, int r1)
+        {
+            if (colliders == null) return;
+            foreach (int index in Touched(c0, r0, c1, r1))
+                if (!cooking.Exists(job => job.Index == index))
+                    cooking.Add((index, new CookJob { Mesh = meshes[index].GetEntityId() }.Schedule()));
+            JobHandle.ScheduleBatchedJobs();
+        }
+
+        internal void TakeCooked()
+        {
+            for (int i = cooking.Count - 1; i >= 0; i--)
+            {
+                if (!cooking[i].Job.IsCompleted) continue;
+                cooking[i].Job.Complete();
+                var collider = colliders[cooking[i].Index];
+                collider.sharedMesh = null;
+                collider.sharedMesh = meshes[cooking[i].Index];
+                cooking.RemoveAt(i);
+            }
+        }
+
+        // Before the meshes go away.
+        internal void StopCooking()
+        {
+            foreach (var (_, job) in cooking) job.Complete();
+            cooking.Clear();
+        }
+
         internal void Destroy()
         {
+            StopCooking();
             foreach (var mesh in meshes) UnityEngine.Object.Destroy(mesh);
             UnityEngine.Object.Destroy(root);
         }
@@ -298,8 +383,9 @@ namespace Rts.Ui
         {
             internal Bounds Bounds;
             internal readonly List<Matrix4x4>[] ByType;
+            internal readonly List<float>[] Lifts;   // height of each plant above the ground, for Reseat
             internal Matrix4x4[][] Packed;
-            internal Cell(int types) { ByType = new List<Matrix4x4>[types]; Packed = new Matrix4x4[types][]; }
+            internal Cell(int types) { ByType = new List<Matrix4x4>[types]; Lifts = new List<float>[types]; Packed = new Matrix4x4[types][]; }
         }
 
         private static readonly List<Part>[] NoParts = Array.Empty<List<Part>>();
@@ -311,6 +397,7 @@ namespace Rts.Ui
         private Func<float, float, float> height;
         private Func<Camera> view;
         private IReadOnlyList<FloraInstance> source;
+        private readonly List<Rect> cleared = new();   // ground under buildings
         private bool dirty;
 
         internal bool Visible { get; set; } = true;
@@ -439,7 +526,7 @@ namespace Rts.Ui
             if (source == null) return;
             foreach (var item in source)
             {
-                if (item.Type < 0 || item.Type >= types.Length) continue;
+                if (item.Type < 0 || item.Type >= types.Length || Cleared(item.X, item.Z)) continue;
                 var key = new Vector2Int(Mathf.FloorToInt(item.X / CellSize), Mathf.FloorToInt(item.Z / CellSize));
                 if (!cells.TryGetValue(key, out var cell))
                 {
@@ -448,12 +535,62 @@ namespace Rts.Ui
                 }
                 float ground = height(item.X, item.Z);
                 (cell.ByType[item.Type] ??= new List<Matrix4x4>()).Add(Matrix(item, ground));
+                (cell.Lifts[item.Type] ??= new List<float>()).Add(item.Lift);
                 cell.Bounds.Encapsulate(new Bounds(new Vector3(item.X, ground + 10f, item.Z), new Vector3(16f, 34f, 16f)));
             }
             foreach (var cell in cells.Values)
                 for (int t = 0; t < cell.ByType.Length; t++)
                     cell.Packed[t] = cell.ByType[t]?.ToArray();
         }
+
+        private IEnumerable<Cell> CellsIn(Rect area)
+        {
+            for (int kx = Mathf.FloorToInt(area.xMin / CellSize); kx <= Mathf.FloorToInt(area.xMax / CellSize); kx++)
+                for (int kz = Mathf.FloorToInt(area.yMin / CellSize); kz <= Mathf.FloorToInt(area.yMax / CellSize); kz++)
+                    if (cells.TryGetValue(new Vector2Int(kx, kz), out var cell)) yield return cell;
+        }
+
+        private bool Cleared(float x, float z)
+        {
+            foreach (var area in cleared) if (area.Contains(new Vector2(x, z))) return true;
+            return false;
+        }
+
+        // The ground inside this rectangle (x, z in metres) moved: its plants stand on it again.
+        internal void Reseat(Rect area)
+        {
+            if (dirty) return;   // everything is placed anew this frame
+            foreach (var cell in CellsIn(area))
+                for (int t = 0; t < cell.Packed.Length; t++)
+                {
+                    var plants = cell.Packed[t];
+                    if (plants == null) continue;
+                    for (int i = 0; i < plants.Length; i++)
+                        if (area.Contains(new Vector2(plants[i].m03, plants[i].m23)))
+                            plants[i].m13 = height(plants[i].m03, plants[i].m23) + cell.Lifts[t][i];
+                }
+        }
+
+        // A building stands on this rectangle: no tree or rock grows through its floor. Recoil has neither, so it allows the place.
+        internal void Clear(Rect area)
+        {
+            cleared.Add(area);
+            if (dirty) return;   // Rebuild leaves them out
+            foreach (var cell in CellsIn(area))
+                for (int t = 0; t < cell.Packed.Length; t++)
+                {
+                    var plants = cell.Packed[t];
+                    if (plants == null || !plants.Any(p => area.Contains(new Vector2(p.m03, p.m23)))) continue;
+                    var kept = Enumerable.Range(0, plants.Length).Where(i => !area.Contains(new Vector2(plants[i].m03, plants[i].m23))).ToArray();
+                    var lifts = kept.Select(i => cell.Lifts[t][i]).ToArray();
+                    cell.Packed[t] = kept.Select(i => plants[i]).ToArray();
+                    cell.Lifts[t].Clear();
+                    cell.Lifts[t].AddRange(lifts);
+                }
+        }
+
+        internal int TestCount(Rect area) => CellsIn(area).Sum(cell =>
+            cell.Packed.Sum(plants => plants?.Count(p => area.Contains(new Vector2(p.m03, p.m23))) ?? 0));
 
         private static readonly Unity.Profiling.ProfilerMarker MarkKit = new("RTS.Trees");
 

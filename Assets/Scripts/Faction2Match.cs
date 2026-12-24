@@ -90,6 +90,8 @@ namespace Rts.Ui
             internal string[] SquadModels = Array.Empty<string>();
             internal float SquadWidth = 1f;   // formation scale (customParams.regu_lebar)
             internal string InfantryModel = "";
+            internal Vector2 Footprint;     // metres, x and z at heading 0; zero in archived captures
+            internal Rect? Covered;         // ground its model covers (GroundCover)
             internal int[] Options;
             internal TrackedVehicleMotion.Rig Rig;
             internal WalkerMotion.Rig Gait;
@@ -118,8 +120,10 @@ namespace Rts.Ui
             internal float SlopePitch, SlopeRoll;
             internal bool Grounded;
             internal string Line;       // last UNIT line (RepeatedUnit)
-            internal float BiasOffset;  // Recoil's ground minus Unity's at the unit
+            internal float BiasOffset;  // Recoil's ground minus Unity's (as made) at the unit
             internal bool Settled;      // building already standing at its final spot
+            internal float Floor = float.NaN;   // building: height of the ground levelled under it (SettleGround)
+            internal Rect Footprint;
             internal bool Covered;      // far zoom: hidden behind its own icon
             internal MeshRenderer[] Meshes;
             internal bool PosesStale;   // out of view: pieces hold an older snapshot pose
@@ -348,6 +352,7 @@ namespace Rts.Ui
             match.construction = ConstructionEffects.Attach(world.transform, world.View);
             match.lasers = LaserBeams.Attach(world.transform, world.View);
             match.trackMarks = TrackMarks.Attach(world);
+            world.GroundMoved += match.trackMarks.Reseat;
             match.scars = ScarMap.Attach(world);
             CloudShadows.Attach(match.gameObject, wideSky: mapKey == MapKit.SunderingPassKey);
             match.fog = new FogOfWar(-world.HalfWidth, -world.HalfDepth);
@@ -762,6 +767,15 @@ namespace Rts.Ui
             return q;
         }
 
+        // Where a building would stand: on the floor it gets there (SettleGround), not on the ground in its middle.
+        private Vector3 Site(int def, Vector3 at)
+        {
+            var size = definitions[def].Footprint;
+            at.y = terrain.LevelsGround && size.x > 0f ? terrain.FloorHeight(new Rect(at.x - size.x * .5f, at.z - size.y * .5f, size.x, size.y))
+                : terrain.SurfaceHeight(at);
+            return at;
+        }
+
         // Building chosen: its silhouette follows the cursor, snapped where Recoil would put it, teal or red.
         private void UpdatePlacement()
         {
@@ -791,8 +805,7 @@ namespace Rts.Ui
                 if (!placementGhost.activeSelf)
                 {
                     // Until Recoil answers: Recoil's 16-elmo (2 m) build grid.
-                    var snapped = new Vector3(Mathf.Round(point.x / 2f) * 2f, 0f, Mathf.Round(point.z / 2f) * 2f);
-                    snapped.y = terrain.SurfaceHeight(snapped);
+                    var snapped = Site(building, new Vector3(Mathf.Round(point.x / 2f) * 2f, 0f, Mathf.Round(point.z / 2f) * 2f));
                     placementGhost.transform.SetPositionAndRotation(snapped, Quaternion.identity);
                     placementGhost.SetActive(true);
                 }
@@ -802,7 +815,7 @@ namespace Rts.Ui
         private void ReceiveGhost(string[] p)
         {
             if (placementGhost == null || int.Parse(p[1]) != placementDef || building != placementDef) return;
-            placementGhost.transform.SetPositionAndRotation(Ground(F(p[2]), F(p[4])), Quaternion.identity);
+            placementGhost.transform.SetPositionAndRotation(Site(placementDef, Ground(F(p[2]), F(p[4]))), Quaternion.identity);
             Tint(placementGhost, p[5] == "1" ? GhostValid : GhostBlocked);
             placementGhost.SetActive(PointerOverWorld || TestPointer != null);
         }
@@ -825,7 +838,7 @@ namespace Rts.Ui
                     if (!siteGhosts.ContainsKey(key))
                     {
                         var ghost = Ghost(def, GhostQueued);
-                        ghost.transform.SetPositionAndRotation(at, Quaternion.identity);
+                        ghost.transform.SetPositionAndRotation(Site(def, at), Quaternion.identity);
                         siteGhosts[key] = ghost;
                     }
                 }
@@ -983,6 +996,7 @@ namespace Rts.Ui
         internal bool TestSquadInside(int id) => units.TryGetValue(id, out var u) && u.Squad != null && u.Squad.AnyInside();
         // Squad test hook (sandbox): kill one trooper in Recoil (Tools/recoil_regu.lua).
         internal void TestKillTrooper(int unit, int slot) => live?.Send($"REGUKILL {unit} {slot}");
+        internal float TestRange(int id) => units.TryGetValue(id, out var u) ? u.Definition.Range : 0f;
         internal float TestBuild(int id) => units.TryGetValue(id, out var u) ? u.Build : -1f;
         internal void TestSelectIds(params int[] ids)
         {
@@ -1011,6 +1025,10 @@ namespace Rts.Ui
             foreach (var unit in units.Values)
                 into.Add((unit.Definition.Key, unit.Team, unit.Model.position, unit.Visible && unit.Model.gameObject.activeInHierarchy));
         }
+        // Buildings in sight with the ground levelled for them (no floor: NaN).
+        internal IEnumerable<(string Key, Rect Footprint, float Floor, float Build)> TestFloors() =>
+            units.Values.Where(u => u.Visible && u.Definition.Speed <= 0f && !Mobile(u.Definition.Key))
+                .Select(u => (u.Definition.Key, u.Footprint, u.Floor, u.Build));
         internal void TestAttack(string key, string enemyKey)
         {
             var enemy = units.Values.First(unit => unit.Team == 1 && unit.Definition.Key == enemyKey);
@@ -1417,6 +1435,8 @@ namespace Rts.Ui
             if (!Mathf.Approximately(budget, QualitySettings.streamingMipmapsMemoryBudget)) QualitySettings.streamingMipmapsMemoryBudget = budget;
         }
 
+        private static readonly Unity.Profiling.ProfilerMarker MarkGround = new("RTS.Ground");
+
         private void Update()
         {
             FitTextureBudget();
@@ -1425,6 +1445,7 @@ namespace Rts.Ui
             UpdateRingWidths();
             using (MarkFog.Auto()) fog.Update(Time.unscaledDeltaTime);
             using (MarkTick.Auto()) live.Tick();
+            using (MarkGround.Auto()) terrain.StepGround(Time.unscaledDeltaTime);
             // Interpolate between authoritative ticks. Blending from a lagging wheel
             // transform can take the shortest arc in the wrong direction.
             float blend = consecutiveSnapshot
@@ -1629,6 +1650,7 @@ namespace Rts.Ui
                         SquadModels = p.Length > 15 && p[15].Length > 0 ? p[15].Split(',') : Array.Empty<string>(),
                         SquadWidth = p.Length > 17 && p[17].Length > 0 ? F(p[17]) : 1f,
                         Jammer = p.Length > 18 ? F(p[18]) / 8f : 0f,
+                        Footprint = p.Length > 20 ? new Vector2(F(p[19]), F(p[20])) : Vector2.zero,
                     };
                     if (definitions[id].InfantryModel.Length > 0)
                         trooperModels.Add(definitions[id].InfantryModel);
@@ -1779,7 +1801,7 @@ namespace Rts.Ui
                     if (p.Length > 8) SoundFlight(int.Parse(p[7]), p[8], shotAt, shotVelocity);
                     break;
                 case "HIT":
-                    var impact = World(p, 1);
+                    var impact = Struck(p, 1);
                     if (Spectator) lastImpact = impact;
                     // Archived captures predate the original v3 effect events.
                     if (!nativeEffects)
@@ -1817,6 +1839,7 @@ namespace Rts.Ui
                             removed.Infantry.PlayDeath();
                         }
                         else if (!Linger(unitId, removed)) Destroy(removed.Model.gameObject);
+                        if (!float.IsNaN(removed.Floor)) terrain.LeaveGround(removed.Footprint);
                         if (units[unitId].Blip != null) Destroy(units[unitId].Blip);
                         units.Remove(unitId);
                         changed |= selection.Remove(unitId);
@@ -1919,40 +1942,123 @@ namespace Rts.Ui
             new(F(values[index]) / 8f - terrain.HalfWidth, F(values[index+1]) / 8f - (float.IsNaN(groundBias) ? 0f : groundBias),
                 F(values[index+2]) / 8f - terrain.HalfDepth);
 
-        // Puts a unit on the Unity terrain. Vehicles tilt with the ground under their footprint,
-        // walkers stay upright, and buildings sit on the lowest footprint corner so no edge floats.
+        // A place on a unit in Recoil -> the same place on the unit as drawn: next to a building it stands higher or lower and
+        // tilts another way, because the drawn ground was levelled there.
+        private Vector3 OnDrawn(Unit unit, Vector3 at)
+        {
+            if (!terrain.LevelsGround) return at;
+            if (!float.IsNaN(unit.Floor))
+            {
+                at.y += unit.Floor - (terrain.NaturalHeight(unit.Position) + unit.BiasOffset - (float.IsNaN(groundBias) ? 0f : groundBias));
+                return at;
+            }
+            float yaw = unit.Rotation.eulerAngles.y;
+            var drawn = Stand(unit, unit.Position, yaw, false);
+            var made = Stand(unit, unit.Position, yaw, true);
+            if (drawn == made) return at;
+            Vector3 foot = unit.Position;
+            foot.y = made.Y;
+            at = Quaternion.Inverse(Quaternion.Euler(made.Pitch, yaw, made.Roll)) * (at - foot);
+            foot.y = drawn.Y;
+            return foot + Quaternion.Euler(drawn.Pitch, yaw, drawn.Roll) * at;
+        }
+
+        // Where something hit: next to a building the drawn ground lies a little above or below Recoil's.
+        private Vector3 Struck(string[] values, int index)
+        {
+            var at = World(values, index);
+            at.y += terrain.GroundShift(at);
+            return at;
+        }
+
+        // Metres around the pivot that a model covers on the ground: everything lower than half a metre. Mostly less than its
+        // footprint, but the Iron Extractor is 10 m wide on 8 m.
+        private Rect GroundCover(Definition def)
+        {
+            if (def.Covered is Rect known) return known;
+            var min = Vector2.zero;
+            var max = Vector2.zero;
+            foreach (var filter in LoadModel(ModelKey(def)).GetComponentsInChildren<MeshFilter>(true))
+                foreach (var vertex in filter.sharedMesh.vertices)
+                {
+                    var p = filter.transform.localPosition + vertex;
+                    if (p.y > .5f) continue;
+                    min = Vector2.Min(min, new Vector2(p.x, p.z));
+                    max = Vector2.Max(max, new Vector2(p.x, p.z));
+                }
+            def.Covered = Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+            return def.Covered.Value;
+        }
+
+        // The ground under a building in sight becomes level (BuildingGround). It glides there while the building goes up in view.
+        private void SettleGround(Unit unit)
+        {
+            var def = unit.Definition;
+            if (!float.IsNaN(unit.Floor) || !unit.Visible || !terrain.LevelsGround || def.Footprint.x <= 0f || def.Speed > 0f || Mobile(def.Key)) return;
+            var cover = GroundCover(def);
+            Vector3 a = unit.Rotation * new Vector3(cover.xMin, 0f, cover.yMin), b = unit.Rotation * new Vector3(cover.xMax, 0f, cover.yMax);
+            var size = Mathf.Abs((unit.Rotation * Vector3.forward).x) > .7f ? new Vector2(def.Footprint.y, def.Footprint.x) : def.Footprint;
+            var at = Planar(unit.Position);
+            unit.Footprint = new Rect(at - size * .5f, size);
+            unit.Floor = terrain.LevelGround(unit.Footprint, Rect.MinMaxRect(at.x + Mathf.Min(a.x, b.x), at.y + Mathf.Min(a.z, b.z),
+                at.x + Mathf.Max(a.x, b.x), at.y + Mathf.Max(a.z, b.z)), unit.Build < 1f && SquadTroopers.InView(unit.Position));
+            unit.Settled = false;
+        }
+
+        // Puts a unit on the Unity terrain. Vehicles tilt with the ground under their footprint, walkers stay upright, and
+        // buildings stand on the ground levelled for them (older maps: on the lowest footprint corner, so no edge floats).
         private void Seat(Unit unit, float deltaTime)
         {
             var t = unit.Model;
             Vector3 p = t.position;
+            if (!float.IsNaN(unit.Floor))
+            {
+                p.y = unit.Floor;
+                t.position = p;
+                return;
+            }
             float yaw = t.eulerAngles.y;
-            var heading = Quaternion.Euler(0f, yaw, 0f);
-            Vector3 size = unit.Hit.size;
-            Vector3 forward = heading * Vector3.forward * Mathf.Max(.5f, size.z * .4f);
-            Vector3 right = heading * Vector3.right * Mathf.Max(.5f, size.x * .4f);
-            float frontLeft = terrain.SurfaceHeight(p + forward - right), frontRight = terrain.SurfaceHeight(p + forward + right);
-            float backLeft = terrain.SurfaceHeight(p - forward - right), backRight = terrain.SurfaceHeight(p - forward + right);
-            float center = terrain.SurfaceHeight(p);
             if (!Mobile(unit.Definition.Key))
             {
-                p.y = Mathf.Min(center, Mathf.Min(Mathf.Min(frontLeft, frontRight), Mathf.Min(backLeft, backRight)));
+                var heading = Quaternion.Euler(0f, yaw, 0f);
+                Vector3 size = unit.Hit.size;
+                Vector3 forward = heading * Vector3.forward * Mathf.Max(.5f, size.z * .4f);
+                Vector3 right = heading * Vector3.right * Mathf.Max(.5f, size.x * .4f);
+                p.y = Mathf.Min(terrain.SurfaceHeight(p), Mathf.Min(
+                    Mathf.Min(terrain.SurfaceHeight(p + forward - right), terrain.SurfaceHeight(p + forward + right)),
+                    Mathf.Min(terrain.SurfaceHeight(p - forward - right), terrain.SurfaceHeight(p - forward + right))));
                 t.position = p;
                 return;
             }
+            float pitch, roll;
+            (p.y, pitch, roll) = Stand(unit, p, yaw, false);
             if (unit.Definition.Gait != null || unit.RobotGait != null)
             {
-                p.y = center;
                 t.position = p;
                 return;
             }
-            float pitch = -Mathf.Atan((frontLeft + frontRight - backLeft - backRight) / (4f * forward.magnitude)) * Mathf.Rad2Deg;
-            float roll = Mathf.Atan((frontRight + backRight - frontLeft - backLeft) / (4f * right.magnitude)) * Mathf.Rad2Deg;
             float follow = unit.Grounded ? 1f - Mathf.Exp(-12f * deltaTime) : 1f;
             unit.SlopePitch = Mathf.Lerp(unit.SlopePitch, pitch, follow);
             unit.SlopeRoll = Mathf.Lerp(unit.SlopeRoll, roll, follow);
             unit.Grounded = true;
-            p.y = Mathf.Max(center, (frontLeft + frontRight + backLeft + backRight) * .25f);
             t.SetPositionAndRotation(p, Quaternion.Euler(unit.SlopePitch, yaw, unit.SlopeRoll));
+        }
+
+        // Height and tilt (degrees) of a unit that moves, at p on the drawn ground or on the map as made (Recoil's ground).
+        private (float Y, float Pitch, float Roll) Stand(Unit unit, Vector3 p, float yaw, bool made)
+        {
+            float Height(Vector3 at) => made ? terrain.NaturalHeight(at) : terrain.SurfaceHeight(at);
+            float center = Height(p);
+            if (unit.Definition.Gait != null || unit.RobotGait != null) return (center, 0f, 0f);
+            var heading = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 size = unit.Hit.size;
+            Vector3 forward = heading * Vector3.forward * Mathf.Max(.5f, size.z * .4f);
+            Vector3 right = heading * Vector3.right * Mathf.Max(.5f, size.x * .4f);
+            float frontLeft = Height(p + forward - right), frontRight = Height(p + forward + right);
+            float backLeft = Height(p - forward - right), backRight = Height(p - forward + right);
+            return (Mathf.Max(center, (frontLeft + frontRight + backLeft + backRight) * .25f),
+                -Mathf.Atan((frontLeft + frontRight - backLeft - backRight) / (4f * forward.magnitude)) * Mathf.Rad2Deg,
+                Mathf.Atan((frontRight + backRight - frontLeft - backLeft) / (4f * right.magnitude)) * Mathf.Rad2Deg);
         }
 
         private static Vector3 Vector(string[] values, int index) =>
@@ -1973,6 +2079,7 @@ namespace Rts.Ui
         }
 
         internal Action<string[]> TestCombatEvent;   // editor check: every effect event as Recoil sent it
+        internal (int Shooter, Vector3 Drawn, Vector3 Native) TestMuzzle;   // editor check: where the last flash was put
         private void ReceiveCombatEffect(string[] p)
         {
             TestCombatEvent?.Invoke(p);
@@ -1984,7 +2091,7 @@ namespace Rts.Ui
                     if (shooter != null && !rapidGun) shooter.LaunchSnapshot = frame;
                     // A squad's burst comes out of its troopers' guns, one trooper per shot.
                     // Each shot leaves the barrel of the trooper firing it; its tracer joins Recoil's real path by the
-                    // end of the weapon's range.
+                    // end of the weapon's range. The same for a unit that stands on ground levelled for a building (OnDrawn).
                     Vector3 source = World(p, 3), muzzle = source;
                     int trooperIndex = -1;
                     int explicitSlot = p.Length > 15 && int.TryParse(p[15], out int parsedSlot) ? parsedSlot : -1;
@@ -1994,9 +2101,11 @@ namespace Rts.Ui
                         if (squadRounds.Count > 4000) squadRounds.Clear();
                         squadRounds[int.Parse(p[13])] = (shooter.Squad, trooperIndex);
                     }
+                    Vector3 shift = squadShot || shooter == null ? Vector3.zero : OnDrawn(shooter, source) - source;
+                    if (shift.magnitude < .03f) shift = Vector3.zero;
                     if (!squadShot)
                         muzzle = (shooter?.Infantry != null || rapidGun && shooter.Visible && !shooter.PosesStale)
-                            && shooter.Parts.TryGetValue("moncong", out var soloMuzzle) ? soloMuzzle.position : source;
+                            && shooter.Parts.TryGetValue("moncong", out var soloMuzzle) ? soloMuzzle.position : source + shift;
                     shooter?.Infantry?.Fire();
                     bool rotary = p.Length > 16 && p[16] == "rotary";
                     SoundShot(p, shooter, trooperIndex, muzzle);
@@ -2022,6 +2131,9 @@ namespace Rts.Ui
                     int cannonTier = CannonTierOf(shooter?.Definition?.Key, muzzleStyle);
                     combat.Muzzle(int.Parse(p[13]), muzzle, Vector(p, 6), muzzleScale, muzzleStyle, seed,
                         squadShot ? .12f : rotary || rapidGun ? .25f : 1f, cannonTier, rapid: shooter?.Definition?.Key == "riot_tank", light: rapidGun ? .22f : 1f);
+                    if (shooter != null) TestMuzzle = (shooter.Id, muzzle, source);
+                    if (shift != Vector3.zero)
+                        combat.OffsetProjectile(int.Parse(p[13]), shift, Mathf.Max(8f, shooter.Definition.Range));
                     if (squadShot)
                     {
                         // Recoil starts the shot at the trooper's hit box (a few tenths of a metre from the barrel).
@@ -2044,13 +2156,13 @@ namespace Rts.Ui
                             if (laserShooter.PosesStale) PoseNow(laserShooter);
                             laserShooter.Parts.TryGetValue("moncong", out laserMuzzle);
                         }
-                        lasers?.Fire(laserMuzzle, World(p, 4), World(p, 7));
+                        lasers?.Fire(laserMuzzle, World(p, 4), Struck(p, 7));
                         SoundLaser(laserMuzzle != null ? laserMuzzle.position : World(p, 4), World(p, 7));
                     }
                     break;
                 case "rts_benturan":
                     int surfaceProj = int.Parse(p[7]);
-                    Vector3 surfaceHit = World(p, 4);
+                    Vector3 surfaceHit = Struck(p, 4);
                     float surfaceScale = F(p[9]);
                     combat.FinishProjectile(surfaceProj, surfaceHit);
                     bool openGround = p[3] != "baja" && p.Length > 12 && p[12] == "true";
@@ -2077,7 +2189,7 @@ namespace Rts.Ui
                     break;
                 case "v2_impact":
                     int projectile = int.Parse(p[6]);
-                    Vector3 hit = World(p, 3);
+                    Vector3 hit = Struck(p, 3);
                     bool small = p[7] == "true", ground = p[8] == "true";
                     combat.FinishProjectile(projectile, hit);
                     bool openTerrain = ground && p.Length > 10 && p[10] == "true";
@@ -2103,7 +2215,7 @@ namespace Rts.Ui
                     break;
                 case "v2_hit_unit":
                     int artProj = int.Parse(p[12]);
-                    Vector3 artHit = World(p, 3);
+                    Vector3 artHit = Struck(p, 3);
                     combat.FinishProjectile(artProj, artHit);
                     var artScout = ClassifyImpactTarget(artHit, out _, out bool artBldg);
                     SoundHit(artProj, artHit, false, artBldg, false);
@@ -2185,11 +2297,8 @@ namespace Rts.Ui
             if (!definitions.TryGetValue(type, out var def)) return;
             Vector3 position = World(p, 4);
             float surface = terrain.SurfaceHeight(position);
-            if (Mobile(def.Key))
-            {
-                float offset = F(p[5]) / 8f - surface;
-                groundBias = float.IsNaN(groundBias) ? offset : Mathf.Lerp(groundBias, offset, .02f);
-            }
+            float bias = F(p[5]) / 8f - terrain.NaturalHeight(position);
+            if (Mobile(def.Key)) groundBias = float.IsNaN(groundBias) ? bias : Mathf.Lerp(groundBias, bias, .02f);
             position.y = surface;
             if (def.Key == "ekstraktor_besi") occupiedDeposits.Add(Planar(position));
             Quaternion rotation = Quaternion.Euler(0f, F(p[7]) * (360f / 65536f), 0f);
@@ -2311,7 +2420,7 @@ namespace Rts.Ui
                     focusedSlope = true;
                 }
             }
-            unit.BiasOffset = F(p[5]) / 8f - surface;
+            unit.BiasOffset = bias;
             unit.PreviousPosition = unit.Seen > 0 ? unit.Position : position;
             unit.PreviousRotation = unit.Seen > 0 ? unit.Rotation : rotation;
             unit.Seen = frame;
@@ -2339,6 +2448,7 @@ namespace Rts.Ui
             }
             construction.Progress(unit.Model, unit.Build);
             SetVisible(unit, p.Length <= 11 || p[11] != "0");
+            SettleGround(unit);
         }
 
         private void SetVisible(Unit unit, bool visible)

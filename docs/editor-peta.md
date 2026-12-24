@@ -116,6 +116,33 @@ Pilih Putar 180° (bawaan), Cermin X, atau Cermin Z. Goresan, flora, start (1↔
 - 7.687 flora dibawa, 4.074 di antaranya pohon penghalang.
 - Hasil tes (2026-12-08): 38/38 perjalanan sampai, 30/30 deposit bisa dibangun dan terjangkau dari keempat start, base ke base 100–124 s.
 
+## Tanah di bawah bangunan
+
+Sejak 2026-12-24 tanah di game mengikuti bangunan. Recoil membolehkan bangunan berdiri di tanah yang tingginya beda sampai 0,70 m dari rata-rata tepi tapaknya, dan tanahnya tidak diubah. Dulu Unity menaruh bangunan di titik terendah tapaknya, jadi sisi yang lebih tinggi menimbun bangunan (terukur sampai 1,2 m).
+
+- Yang berubah hanya tanah yang digambar Unity (`Assets/Scripts/BuildingGround.cs`). Tanah Recoil tetap, jadi jalur, pandangan, dan kena-tidaknya tembakan sama seperti sebelumnya.
+- Tapak bangunan jadi rata setinggi rata-rata tepinya. Itu juga tinggi bangunan di Recoil. Perubahannya habis di tanggul selebar 6 m di sekelilingnya, atau sampai 16 m kalau bedanya besar.
+- Kalau bangunannya dibangun di depan kamera, tanahnya bergeser halus selama sekitar 0,7 detik. Selain itu langsung berubah.
+- Pohon dan batu di tapaknya hilang. Yang berdiri di tanggul ikut naik-turun, begitu juga deposit besi dan jejak roda.
+- Tanahnya tetap rata setelah bangunannya hancur.
+- Peta lama yang bukan dari editor (`galangan`, `puncak`, `wadi`, `pasir`) tidak ikut, karena mesh tanahnya sudah jadi.
+
+Untuk kode yang menaruh sesuatu di tanah:
+
+| Fungsi | Isi |
+|---|---|
+| `SurfaceHeight` | Tanah yang digambar. Dipakai untuk menaruh model dan efek. |
+| `NaturalHeight` | Tanah Recoil. Dipakai untuk membandingkan dengan tinggi yang dikirim Recoil. |
+| `Struck` | Titik kena dari Recoil, digeser ke tanah yang digambar. |
+| `OnDrawn` | Titik di unit (mis. ujung laras) dari Recoil, dipindah ke unit yang digambar. |
+
+Tes di Unity:
+
+- `tanah`: bangunan di lahan paling miring yang masih boleh dibangun. `map` memilih bagiannya (`lereng, rapat, besi, bangun, tembak`), `unit` memilih peta lain.
+- `tanahlaga`: laga AI 4v4, semua bangunan diperiksa tiap 30 detik.
+
+Hasil 2026-12-24: di kedua peta tidak ada lagi bangunan yang tenggelam. Di laga AI, 218 bangunan rata semua (0 yang meleset lebih dari 5 cm) dengan beban rata-rata di bawah 0,1 ms per frame; frame terberat 4 ms, waktu bangunan baru muncul. Bangunan yang tapaknya saling menempel di lereng masih bisa beda sampai 0,16 m di tepi bersamanya, karena grid tanahnya 2 m.
+
 ## Batasan
 
 - Hanya untuk Unity Editor. Simpan memakai `AssetDatabase.Refresh`, dan file ditulis langsung ke `Assets/`.

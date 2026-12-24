@@ -171,11 +171,12 @@ local function catalog()
         -- Distances in elmos (Unity divides by 8): weapon range, minimum range, sight, radar; then the v3 icon type and
         -- the squad size (customParams.regu: Unity draws that many troopers for one unit, 0 = not a squad), the
         -- trooper type per slot (regu_jenis, 1-based) and the model per type (regu_model), see Tools/recoil_regu.lua.
+        -- Last the footprint in heightmap squares (1 m): Unity levels the ground under buildings (BuildingGround.cs).
         local cp = def.customParams or {}
         send(table.concat({"DEF", id, def.name, title, def.speed, def.metalCost, def.energyCost,
             table.concat(options, ","), range, minimum, def.sightDistance or 0, def.radarDistance or 0,
             def.iconType or "default", tonumber(cp.regu) or 0, cp.regu_jenis or "", cp.regu_model or "", cp.solo_infantry or "",
-            cp.regu_lebar or "", def.radarDistanceJam or def.jammerRadius or 0}, "|"))
+            cp.regu_lebar or "", def.radarDistanceJam or def.jammerRadius or 0, def.xsize or 0, def.zsize or 0}, "|"))
         driveRig(id, def)
         send(hudData.Card(def))
         for _, option in ipairs(options) do add(option) end
