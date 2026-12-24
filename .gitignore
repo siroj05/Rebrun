@@ -98,6 +98,9 @@ desktop.ini
 # Scout wreck pieces (Tools/bake_scout_fx.py)
 /Assets/Resources/CombatFx/scout-pecahan.bytes
 /Assets/Resources/CombatFx/scout-pecahan.bytes.meta
+# Table of the recorded effects, only valid with its own efek3-*.png pages (docs/efek.md)
+/Assets/Resources/CombatFx/efek3.bytes
+/Assets/Resources/CombatFx/efek3.bytes.meta
 
 # ---- Local test maps ----
 /Assets/Resources/PathTest/aiuji/

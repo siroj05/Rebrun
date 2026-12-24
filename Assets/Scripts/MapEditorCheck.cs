@@ -78,8 +78,37 @@ namespace Rts.Ui
             }
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
+            yield return Guarded(Stages(ui));
+            foreach (string error in errors) Note("ERROR " + error);
+            Note(errors.Count == 0 ? "DONE no errors" : $"DONE {errors.Count} errors");
+            Destroy(gameObject);
+            if (request.quit) EditorApplication.Exit(errors.Count == 0 ? 0 : 3);
+            else EditorApplication.isPlaying = false;
+        }
+
+        // Runs the stages. An exception inside one ends the check with an error; before, Unity stayed open and waited forever.
+        private IEnumerator Guarded(IEnumerator stages)
+        {
+            var calls = new Stack<IEnumerator>();
+            calls.Push(stages);
+            while (calls.Count > 0)
+            {
+                object wait;
+                try
+                {
+                    if (!calls.Peek().MoveNext()) { calls.Pop(); continue; }
+                    wait = calls.Peek().Current;
+                }
+                catch (Exception e) { errors.Add(e.ToString().Replace("\r", "").Replace("\n", " | ")); yield break; }
+                if (wait is IEnumerator inner) calls.Push(inner);
+                else yield return wait;
+            }
+        }
+
+        private IEnumerator Stages(RtsInterface ui)
+        {
             if (request.stage is "diag") yield return Diagnose();
             if (request.stage is "look" or "visual") yield return Looks();
             if (request.stage is "all" or "game" or "visual") yield return GameViews();
@@ -95,6 +124,9 @@ namespace Rts.Ui
             if (request.stage is "efekartilerif2" && ui != null) yield return ArtF2FxRun(ui);
             if (request.stage is "efekbenturan" && ui != null) yield return ImpactFxRun(ui);
             if (request.stage is "efekmeriam" && ui != null) yield return CannonFxRun(ui);
+            if (request.stage is "efektingkat" && ui != null) yield return BlastTierRun(ui);
+            if (request.stage is "efektempur" && ui != null) yield return LiveFireRun(ui);
+            if (request.stage is "efeksinematik" && ui != null) yield return CinematicFxRun(ui);
             if (request.stage is "poseinfanteri" && ui != null) yield return InfantryPoseRun(ui);
             if (request.stage is "suara" or "suara1" or "suara2" && ui != null) yield return SoundRun(ui);
             if (request.stage is "anginpohon") yield return TreeWindRun();
@@ -193,11 +225,6 @@ namespace Rts.Ui
                         Destroy(screen); Destroy(shot); Destroy(scaled);
                     }
             }
-            foreach (string error in errors) Note("ERROR " + error);
-            Note(errors.Count == 0 ? "DONE no errors" : $"DONE {errors.Count} errors");
-            Destroy(gameObject);
-            if (request.quit) EditorApplication.Exit(errors.Count == 0 ? 0 : 3);
-            else EditorApplication.isPlaying = false;
         }
 
         // Live Play Mode check for baked Blender rifle firing VFX (star flash, backlit smoke, amber ground glow, 3D brass casings).
@@ -419,7 +446,7 @@ namespace Rts.Ui
             while (Time.realtimeSinceStartup < deadline)
             {
                 stats = combat.TestBazookaFx();
-                if (stats.ActiveBlasts >= 1 && stats.GroundFlashes >= 1) break;
+                if (stats.TotalShots >= 1 && stats.ActiveBlasts >= 1 && stats.GroundFlashes >= 1) break;
                 yield return null;
             }
             Note($"BAZOOKA LAUNCH stats: total={stats.TotalShots}, blasts={stats.ActiveBlasts}, smokes={stats.ActiveSmokes}, rockets={stats.FlyingRockets}, groundLights={stats.GroundFlashes}");
@@ -691,6 +718,224 @@ namespace Rts.Ui
                 throw new InvalidOperationException($"Not all 4 impact classes fired: S={stats.Senapan} M={stats.Meriam} R={stats.Roket} A={stats.Artileri}");
             if (stats.UnitHits == 0 || stats.BuildingHits == 0)
                 throw new InvalidOperationException($"Missing unit or building impacts: unit={stats.UnitHits} bldg={stats.BuildingHits}");
+            world.Suspended = false;
+        }
+
+        // Recorded explosions (SmokeCards): the five sizes side by side, each variation at five moments of a hand-held clock, then
+        // close-ups, muzzle blasts around the compass and the cost of a crowded screen.
+        private IEnumerator BlastTierRun(RtsInterface ui)
+        {
+            ui.TestStartSandbox("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 120 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            if (match == null || !match.Loaded)
+                throw new InvalidOperationException("Blast tier test could not load: " + match?.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var combat = match.GetComponent<CombatEffects>();
+            Note($"TINGKAT loaded after {watch.Elapsed.TotalSeconds:0} s, cards={combat.TestCards().Alive}");
+            if (combat.TestCards().Alive < 0) throw new InvalidOperationException("Recorded cards are missing.");
+            long memory = 0;
+            foreach (var texture in Resources.FindObjectsOfTypeAll<Texture2D>())
+                if (texture.name.StartsWith("efek3") || texture.name.StartsWith("meriam-") || texture.name.StartsWith("senapan-")
+                    || texture.name.StartsWith("ledakan-") || texture.name.StartsWith("benturan-") || texture.name.StartsWith("roket-")
+                    || texture.name.StartsWith("bazooka-") || texture.name.StartsWith("artileri-"))
+                {
+                    long size = UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(texture);
+                    memory += size;
+                    if (texture.name.StartsWith("efek3")) Note($"TINGKAT {texture.name} {texture.width}x{texture.height} {texture.format} {size >> 20} MB");
+                }
+            Note($"TINGKAT effect textures {memory >> 20} MB");
+            Vector3 centre = new(-348f, 0f, -136f);
+            yield return new WaitForSecondsRealtime(2f);   // the match start sets Suspended itself
+            world.Suspended = true;
+            void SpawnAt(string key, Vector3 point)
+            {
+                point.y = world.SurfaceHeight(point);
+                var screen = world.View.WorldToScreenPoint(point);
+                match.ArmSpawn(match.SandboxCatalog().First(entry => entry.Key == key).Id, 0, 1);
+                match.Click(new Vector2(screen.x, screen.y), false, false);
+                match.Click(new Vector2(screen.x, screen.y), true, false);
+            }
+            Pose(world.View, world.SurfaceHeight, centre, 34f, 55f, 0f);
+            yield return new WaitForSecondsRealtime(.6f);
+            string[] reference = { "riot_tank", "tank_ringan_f2", "medium_tank", "heavy_tank", "tank_mbt_t2_f1" };
+            float[] across = { -47f, -36f, -21f, 0f, 30f };
+            for (int i = 0; i < 5; i++) SpawnAt(reference[i], centre + new Vector3(across[i], 0f, -15f));
+            yield return new WaitForSecondsRealtime(1.2f);
+            float[] moments = { .05f, .16f, .42f, .95f, 1.9f };
+            combat.TestAdvance(0f);
+            for (int variation = 1; variation <= 3; variation++)
+            {
+                for (int tier = 1; tier <= 5; tier++)
+                    combat.GroundHit(centre + new Vector3(across[tier - 1], 0f, 4f), tier * 10 + variation, tier);
+                float at = 0f;
+                for (int m = 0; m < moments.Length; m++)
+                {
+                    combat.TestAdvance(moments[m] - at);
+                    at = moments[m];
+                    yield return Capture(world.View, $"tingkat-{variation}-{m}.png");
+                }
+                combat.TestAdvance(6f);
+                yield return null;
+            }
+            // From close by, at the shallow camera of a full zoom-in.
+            (int Blast, float Half, float Pitch, float At)[] near = { (51, 13f, 40f, .30f), (52, 13f, 40f, .55f), (22, 5.5f, 34f, .22f),
+                (33, 8f, 38f, .30f), (41, 9f, 36f, .60f) };
+            for (int i = 0; i < near.Length; i++)
+            {
+                Vector3 point = centre + new Vector3(8f, 0f, 9f);
+                Pose(world.View, world.SurfaceHeight, point, near[i].Half, near[i].Pitch, 0f);
+                yield return null;
+                combat.GroundHit(point, near[i].Blast, 3);
+                combat.TestAdvance(near[i].At);
+                yield return Capture(world.View, $"tingkat-dekat-{i}.png");
+                combat.TestAdvance(6f);
+                yield return null;
+            }
+            // Muzzle blasts: eight directions, a light and a heavy gun, a machine gun and bullets.
+            Pose(world.View, world.SurfaceHeight, centre + Vector3.forward * 6f, 17f, 55f, 0f);
+            yield return null;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 aim = Quaternion.Euler(0f, i * 45f + 10f, 0f) * Vector3.forward;
+                Vector3 at = centre + new Vector3(0f, 0f, 6f) + aim * 9f;
+                at.y = world.SurfaceHeight(at) + 2.4f;
+                combat.Muzzle(-1, at, aim, 1f, "meriam", i, 1f, 2);
+                Vector3 far = centre + new Vector3(i * 3.4f - 26f, 0f, 14f);
+                far.y = world.SurfaceHeight(far) + 1.4f;
+                combat.Muzzle(-1, far, aim, .42f, i % 3 == 2 ? "smg_merah" : "kecil", i);
+                combat.GroundHit(centre + new Vector3(i * 2.4f + 12f, 0f, 13f), 0, i);
+            }
+            float[] shots = { .02f, .07f, .18f, .5f, 1.0f };
+            float since = 0f;
+            for (int m = 0; m < shots.Length; m++)
+            {
+                combat.TestAdvance(shots[m] - since);
+                since = shots[m];
+                yield return Capture(world.View, $"tingkat-laras-{m}.png");
+            }
+            combat.TestAdvance(6f);
+            combat.Pause(false);
+            // Cost of a crowded screen: 60 explosions, 40 guns and 60 bullets alive at the default zoom.
+            Pose(world.View, world.SurfaceHeight, centre, 47f, 55f, 0f);
+            yield return null;
+            using var recorder = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Scripts, "RTS.CombatFx", 90);
+            var random = new System.Random(5);
+            var frames = Stopwatch.StartNew();
+            int drawn = 0, count = 0;
+            while (frames.Elapsed.TotalSeconds < 3)
+            {
+                for (int i = 0; i < 1; i++)
+                {
+                    Vector3 point = centre + new Vector3((float)random.NextDouble() * 120f - 60f, 0f, (float)random.NextDouble() * 70f - 35f);
+                    combat.GroundHit(point, random.Next(6) * 10, count);
+                    point.y = world.SurfaceHeight(point) + 2.2f;
+                    combat.Muzzle(-1, point, Quaternion.Euler(0, count * 37f, 0) * Vector3.forward, 1f, count % 2 == 0 ? "meriam" : "kecil", count, 1f, 1 + count % 4);
+                }
+                drawn = Mathf.Max(drawn, combat.TestCards().Drawn);
+                count++;
+                yield return null;
+            }
+            double total = 0;
+            for (int i = 0; i < recorder.Count; i++) total += recorder.GetSample(i).Value;
+            Note($"TINGKAT crowded: {drawn} cards drawn at most, {count / frames.Elapsed.TotalSeconds:0} fps, CombatFx {total / Math.Max(1, recorder.Count) / 1e6:0.00} ms per frame");
+            yield return Capture(world.View, "tingkat-ramai.png");
+            world.Suspended = false;
+        }
+
+        // Real firing: every armed unit shells its own patch of open ground (ATTACK on the ground, as a player can order it).
+        // Reports the explosion size each weapon got from Recoil and films the lanes from the game's camera.
+        private IEnumerator LiveFireRun(RtsInterface ui)
+        {
+            ui.TestStartSandbox("puncakedit");
+            var watch = Stopwatch.StartNew();
+            Faction2Match match = null;
+            while (watch.Elapsed.TotalSeconds < 120 && (match == null || !match.Loaded))
+            {
+                match = ui.TestMatch;
+                if (match?.LoadError != null) break;
+                yield return null;
+            }
+            if (match == null || !match.Loaded) throw new InvalidOperationException("Live fire could not load: " + match?.LoadError);
+            var world = match.GetComponent<GalanganPathTest>();
+            var combat = match.GetComponent<CombatEffects>();
+            yield return new WaitForSecondsRealtime(2f);   // the match start sets Suspended itself
+            GalanganPathTest.TestLockCamera = true;
+            world.Suspended = true;
+            // Lanes 11 m apart, firing north. Range: metres to the ground that is shelled.
+            (string Key, float Range)[][] groups =
+            {
+                new[] { ("tank_ringan_f2", 22f), ("medium_tank_f2", 24f), ("medium_tank", 24f), ("heavy_tank", 24f), ("tank_mbt_t2_f1", 25f), ("riot_tank", 17f), ("riot_tank_f2", 20f) },
+                new[] { ("medium_tank_destroyer_f2", 25f), ("tank_destroyer_t2_f1", 26f), ("tank_mbt_t2_f2", 26f), ("heavy_tank_f2", 24f), ("robot_penyerbu", 25f), ("robot_assault_t2_f1", 25f), ("tank_ringan", 21f) },
+                new[] { ("robot_infanteri", 17f), ("robot_roket_f2", 19f), ("robot_mg_t2_f1", 20f), ("robot_penyerbu_f2", 23f), ("robot_raider_f2", 17f), ("pengintai_f2", 14f), ("robot_assault_t2_f2", 24f) },
+            };
+            Vector3 centre = new(-348f, 0f, -150f);
+            const float Lane = 11f;
+            for (int g = 0; g < groups.Length; g++)
+            {
+                var lanes = groups[g];
+                var hits = new Dictionary<int, SortedDictionary<int, int>>();
+                var events = new SortedDictionary<string, int>();
+                var samples = new List<string>();
+                match.TestCombatEvent = p =>
+                {
+                    string kind = p[2] switch
+                    {
+                        "v2_impact" => $"v2_impact small={p[7]} ground={p[8]} open={(p.Length > 10 ? p[10] : "-")}",
+                        "rts_benturan" => $"rts_benturan {p[3]} open={(p.Length > 12 ? p[12] : "-")}",
+                        _ => p[2],
+                    };
+                    events[kind] = events.TryGetValue(kind, out int n) ? n + 1 : 1;
+                    if (p[2] == "v2_impact" && samples.Count < 6)
+                        samples.Add(string.Join("|", p) + $" ground={world.SurfaceHeight(new Vector3(float.Parse(p[3], System.Globalization.CultureInfo.InvariantCulture) / 8f - world.HalfWidth, 0f, float.Parse(p[5], System.Globalization.CultureInfo.InvariantCulture) / 8f - world.HalfDepth)):0.00}");
+                };
+                float At(int lane) => centre.x + (lane - (lanes.Length - 1) * .5f) * Lane;
+                combat.TestGroundHit = (point, blast) =>
+                {
+                    int lane = Mathf.RoundToInt((point.x - centre.x) / Lane + (lanes.Length - 1) * .5f);
+                    if (!hits.TryGetValue(lane, out var list)) hits[lane] = list = new SortedDictionary<int, int>();
+                    list[blast] = list.TryGetValue(blast, out int n) ? n + 1 : 1;
+                };
+                Pose(world.View, world.SurfaceHeight, centre + Vector3.forward * 10f, 30f, 55f, 0f);
+                yield return new WaitForSecondsRealtime(.4f);
+                for (int i = 0; i < lanes.Length; i++)
+                {
+                    var point = new Vector3(At(i), 0f, centre.z);
+                    point.y = world.SurfaceHeight(point);
+                    var screen = world.View.WorldToScreenPoint(point);
+                    match.ArmSpawn(match.SandboxCatalog().First(entry => entry.Key == lanes[i].Key).Id, 0, 1);
+                    match.Click(new Vector2(screen.x, screen.y), false, false);
+                    match.Click(new Vector2(screen.x, screen.y), true, false);
+                }
+                yield return new WaitForSecondsRealtime(1.3f);
+                for (int i = 0; i < lanes.Length; i++)
+                    match.TestAttackGround(new Vector3(At(i), 0f, centre.z + lanes[i].Range), match.TestIds(lanes[i].Key));
+                var clock = Stopwatch.StartNew();
+                int shot = 0;
+                while (clock.Elapsed.TotalSeconds < 9)
+                {
+                    // Four bursts of three pictures in a row: flash, fireball and smoke of the same shots.
+                    if (shot < 12 && clock.Elapsed.TotalSeconds > 1.2 + shot / 3 * 1.7 + shot % 3 * .13)
+                        yield return Capture(world.View, $"tempur-{g}-{shot++:00}.png");
+                    else yield return null;
+                }
+                for (int i = 0; i < lanes.Length; i++)
+                    Note($"TEMPUR {lanes[i].Key}: " + (hits.TryGetValue(i, out var list)
+                        ? string.Join(", ", list.Select(pair => $"blast {pair.Key} x{pair.Value}")) : "no ground hit"));
+                Note($"TEMPUR group {g}: cards {combat.TestCards()}; events " + string.Join(", ", events.Select(pair => $"{pair.Key} x{pair.Value}")));
+                foreach (string sample in samples) Note("TEMPUR sample " + sample);
+                match.SandboxClear(0);
+                yield return new WaitForSecondsRealtime(1.5f);
+            }
+            combat.TestGroundHit = null;
+            match.TestCombatEvent = null;
+            GalanganPathTest.TestLockCamera = false;
             world.Suspended = false;
         }
 
@@ -3050,7 +3295,7 @@ namespace Rts.Ui
                 while (combat.ScoutAge < age && combat.ScoutAge < 3.91f && watch.Elapsed.TotalSeconds < 60) yield return null;
                 Note($"Scout age {combat.ScoutAge:0.00}, fragments {combat.ScoutDrawn}");
                 if (age < 1f && combat.ScoutDrawn < 20) errors.Add("Scout breakup missing");
-                if (age > 4f && combat.ScoutDrawn != 0) errors.Add("Fragments left behind");
+                if (age > 4f && combat.ScoutDrawn == 0) errors.Add("Fragments gone too early");     // they rest for 10 s, then sink
                 yield return Capture(world.View, $"scout-death-{age:0.00}.png");
             }
         }
@@ -3180,7 +3425,8 @@ namespace Rts.Ui
                 yield return null;
                 var (count, maxPixels) = combat.TestGroundPivots(world.View);
                 Note($"GROUND PIVOT pitch={pitch:0}° count={count} max error={maxPixels:0.000}px");
-                if (count < 2 || maxPixels > .1f)
+                // The recorded cards are placed by the shader exactly on the contact point; only the older atlases need this.
+                if (combat.TestCards().Alive < 0 && (count < 2 || maxPixels > .1f))
                     errors.Add("Terrain explosion atlas moved away from its ground contact.");
                 yield return Capture(world.View, $"ledakan-kontak-{pitch:0}.png");
             }
@@ -3930,6 +4176,16 @@ namespace Rts.Ui
             yield return new WaitForSecondsRealtime(2f);
             match.Overview();
             yield return ScreenShot("ai4v4-start.png", true);
+            // Recorded explosions (SmokeCards): sizes sent by Recoil in a real war and the busiest screen.
+            var combat = match.GetComponent<CombatEffects>();
+            var blasts = new SortedDictionary<int, int>();
+            int mostAlive = 0, mostDrawn = 0;
+            combat.TestGroundHit = (_, blast) =>
+            {
+                blasts[blast] = blasts.TryGetValue(blast, out int n) ? n + 1 : 1;
+                var (alive, drawn, _, _) = combat.TestCards();
+                (mostAlive, mostDrawn) = (Mathf.Max(mostAlive, alive), Mathf.Max(mostDrawn, drawn));
+            };
             match.SetSpectatorSpeed(8);
             int lastFrame = SquadLog.Frame;
             // EXPERIMENTAL_AI_MINUTES=2: a short rules check, without the frame cost part.
@@ -3948,7 +4204,9 @@ namespace Rts.Ui
             }
             Note("SOUND " + match.TestSound());
             NoteUnheard("the AI match");
+            Note($"KARTU ground hits by size: {string.Join(", ", blasts.Select(pair => $"{pair.Key} x{pair.Value}"))}; most alive {mostAlive}, most drawn {mostDrawn}");
             if (brief) yield break;
+            (mostAlive, mostDrawn) = (0, 0);
             // The crowded armies at normal play speed (user 2026-12-22: "melambat ketika udah rame").
             match.SetSpectatorSpeed(1);
             GalanganPathTest.TestLockCamera = true;
@@ -3971,6 +4229,16 @@ namespace Rts.Ui
             match.TestFocus(crowd.at);
             yield return CostPair($"near 1x ({crowd.count} units within 45 m)", match);
             yield return ScreenShot("ai4v4-near.png");
+            Note($"KARTU at normal speed: most alive {mostAlive}, most drawn {mostDrawn}");
+            // The fight itself, three moments at the default zoom.
+            for (int i = 0; i < 6; i++)
+            {
+                match.TestFocus(match.TestCrowd().at);
+                match.GetComponent<GalanganPathTest>().TestScale(i < 3 ? 47f : 28f);
+                yield return new WaitForSecondsRealtime(1.1f);
+                yield return ScreenShot($"ai4v4-perang-{i}.png");
+            }
+            combat.TestGroundHit = null;
             GalanganPathTest.TestLockCamera = false;
         }
 

@@ -1,0 +1,103 @@
+# Efek tempur
+
+Semua tembakan, ledakan, benturan, unit hancur, bangunan runtuh, dan roket memakai rekaman simulasi gas 3D buatan sendiri. Arah gayanya Company of Heroes 2 (permintaan 2026-12-24): kilat putih panas, api kontras, asap gelap yang menipis, cahaya jingga di udara. CoH2 hanya dilihat sebagai acuan, tidak ada gambar atau tekstur yang diambil.
+
+Demo Blender-nya ada di `blender-assets/efek/efek-tempur-3/` (`Demo-Efek-Sinematik.blend` dan `.mp4`). Ukuran dan letak efek di game disalin dari demo itu.
+
+## Alur
+
+| Bagian | Isi |
+|---|---|
+| `efek-tempur-3/resep.py` | Resep tiap simulasi: bentuk, kecepatan, asap, debu, api, percikan |
+| `efek-tempur-3/kartu.py` | Merekam simulasi dari kamera RTS dengan matahari game (Blender headless + NVIDIA Warp). `sudut=36` merekam dari kamera rendah |
+| `efek-tempur-3/kemas.py` | Warna asap, debu, dan api (`setelan`) |
+| `efek-tempur-3/halaman.py` | Mengemas semua rekaman jadi `efek3-*.png`, `efek3-bayangan.png`, `efek3.bytes`, sekaligus mengoreksi warna api untuk tampilan game (`LAYAR`) |
+| `efek-tempur-3/pasang.py` | Menyalin hasil kemasan ke `Assets/Resources/CombatFx` beserta pengaturan impornya |
+| `Tools/recoil_unity_faction2_fx.lua` | Menentukan ukuran ledakan tiap senjata (`blasts`, `blastOf`) |
+| `Assets/Scripts/SmokeCards.cs` | Menggambar semua kartu, cahaya udara, dan bayangan asap dalam dua panggilan gambar |
+| `Assets/Scripts/Beams.cs` | Garis peluru, api roket, dan jejak uap |
+| `Assets/Scripts/TieredCombatEffects.cs` | Kejadian game menjadi kartu, cahaya, dan sisa api |
+| `Assets/Scripts/ScoutCombatEffects.cs` | Titik kena di badan, percikan, potongan unit yang terlempar |
+| `Assets/Scripts/Faction2Match.cs` | `Linger` dan `Fell`: model bertahan sesaat sampai tertutup ledakannya, bangunan amblas ke dalam debunya |
+
+Halaman PNG dan tabelnya (`efek3.bytes`) tidak masuk git, sama seperti aset gambar lain. Keduanya harus dari kemasan yang sama. Kalau `efek3` tidak ada, game kembali memakai atlas lama.
+
+## Ukuran ledakan di tanah
+
+Tiap ukuran punya tiga variasi: semburan tanah, bola api, dan semburan lebar.
+
+| Ukuran | Lebar | Senjata |
+|---|---|---|
+| 0 | debu kecil | semua peluru senapan dan senapan mesin |
+| 1 | ±5 m | Riot Tank F1, roket kecil |
+| 2 | ±8 m | Light Tank, Medium Tank F2, Siege Walker, Defense Tower, roket dan granat infanteri |
+| 3 | ±12 m | Medium Tank F1, Heavy Tank F2, Riot Tank F2 (selalu semburan lebar) |
+| 4 | ±17 m | Heavy Tank F1, Tank Destroyer, Heavy Assault Robot, semua artileri |
+| 5 | ±26 m | Siege Tank, MBT F2, Heavy Tank Destroyer |
+
+Ukuran dipilih dari daya rusak per tembakan. Untuk mengubah satu senjata, tambahkan satu baris di tabel `blasts`, misalnya `rts_tank_ringan = 30`. Angkanya ukuran × 10 + variasi, dan variasi 0 berarti acak. Tidak perlu compile, cukup mulai pertandingan baru. Yang berubah hanya tampilan dan kawahnya. Area kerusakan tetap di data senjata.
+
+Ukuran yang sama dipakai untuk kilat di badan unit (`HullHits`) dan di tembok (`WallHits`).
+
+## Unit hancur dan bangunan runtuh
+
+| Kelas | Tapak unit | Isi |
+|---|---|---|
+| kecil | sampai 2 petak | ledakan pendek, tanpa sisa api |
+| sedang | 3 petak | ledakan + api yang menyala ±8 detik |
+| besar | 4 petak ke atas | ledakan besar + api ±10 detik |
+
+- Potongan asli unit (turret, laras, roda) dan serpihan gosong tetap terlempar, diam sebentar, lalu tenggelam.
+- Kendaraan Tech 2 fraksi 1 mendapat kilat teal dari inti energinya.
+- Bangunan: `CollapseOf` menghitung ukuran debu dari lebar tapaknya. Modelnya turun dan miring 7° di dalam debu itu, lalu tersisa tiga titik api.
+
+## Mengubah tampilan
+
+- **Warna, terang api, tebal debu:** `setelan` di `kemas.py`, lalu `halaman.py` (±5 menit) dan `pasang.py`. Simulasi tidak perlu diulang selama rekaman `.npz` masih ada.
+- **Bentuk atau kecepatan:** ubah `resep.py`, rekam ulang resep itu dengan `kartu.py`, lalu kemas dan pasang. Rekaman `.npz` (±8 GB) tidak disimpan permanen. Merekam ulang semuanya ±25 menit.
+- **Kilat laras:** `Cannons` (meriam per kelas), `RapidFlash` (Riot Tank F1), dan `Discharge` di `TieredCombatEffects.cs`.
+- **Roket:** tabel `Rockets` (luncuran, ekor, cahaya) dan `Rounds` di `CombatEffects.cs`.
+
+Urutan perintahnya:
+
+```
+python halaman.py <folder hasil> <folder npz> [<folder npz> ...]
+python pasang.py <folder hasil> <folder Assets/Resources/CombatFx>
+```
+
+## Beban
+
+Diukur 2026-12-24 di Editor, 1920×1080, RTX 4060 dan i5-12400F.
+
+| Hal | Hasil |
+|---|---|
+| Memori video | 554 MB (enam halaman 8192² BC7 dan satu halaman bayangan BC4). Atlas lama ±940 MB |
+| 587 kartu di layar sekaligus | 0,57 ms CPU per frame, 182 fps |
+| Perang AI 4v4, ±650 unit, kecepatan normal | kamera jauh 34 fps, kamera dekat 38–40 fps. Versi sebelumnya 33 dan 36–40 |
+| Kartu dalam perang itu | paling banyak 215 hidup, 186 tergambar |
+
+Batasnya 2.048 kartu. Kalau penuh, kartu yang paling dekat ke akhir rekamannya diganti yang baru.
+
+## Uji
+
+Tahap di `MapEditorCheck`:
+
+- `efeksinematik`: unit hancur, bangunan runtuh, roket, dan perang kecil dengan unit sungguhan. Isi `map` dengan `mati`, `bangunan`, `roket`, atau `perang` untuk menjalankan satu bagian saja.
+- `efektingkat`: lima ukuran × tiga variasi, jarak dekat, delapan arah laras, memori, dan biaya layar ramai.
+- `artileriroket`: salvo roket T2. Gambar `fx-b` diambil setelah kamera diputar, jadi jejak yang tidak ikut berputar langsung kelihatan.
+- `efektempur`: 21 jenis unit menembak tanah. Laporannya mencatat ukuran yang diterima tiap senjata.
+- `ai4v4`: baris `KARTU` menghitung ledakan per ukuran selama perang AI.
+
+## Batasan
+
+- Arah matahari direkam untuk kamera menghadap utara. Kalau kamera diputar, asap hanya dicerminkan ke sisi matahari yang benar, jadi terang-gelapnya tidak lagi persis. Bayangannya di tanah selalu mengikuti matahari. Arah semburan laras dan jejak roket dihitung ulang setiap kali kamera berputar (`Face` di `SmokeCards.cs`).
+- Ledakan sedang dan besar direkam dari kemiringan kamera 55° dan 36°, yang kecil hanya dari 55°, tembakan dari 50°.
+- `v2_impact` dan `v2_hit_unit` dari Recoil berakhir dengan `GetGameFrame()`, yang mengembalikan dua angka. Karena itu `valueCount` di Lua membatasi jumlah nilai yang diteruskan. Tanpa itu, nilai tambahan di belakangnya bergeser satu tempat.
+
+## Kekurangan yang ditunda
+
+Dicatat 2026-12-24, belum dikerjakan:
+
+- **Terang-gelap asap saat kamera diputar.** Sisi terangnya tidak selalu pas dengan matahari (lihat Batasan). Perbaikannya merekam arah matahari tambahan, dan itu menambah memori video.
+- **Demo Blender.** Asap peluncur roket di `Demo-Efek-Sinematik` masih versi sebelum resep `roket` diubah. Perbaikannya merender ulang babak roket.
+- **Pembagian ukuran ledakan.** Ukuran tiap senjata baru dihitung dari daya rusaknya dan belum dinilai dari permainan. Yang terasa kebesaran atau kekecilan diubah di tabel `blasts`.

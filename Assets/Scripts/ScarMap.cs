@@ -73,8 +73,10 @@ namespace Rts.Ui
             return scars;
         }
 
-        // A shell landing on the ground. kind: "artileri" big crater, "small" bullet pit, anything else a normal
-        // shell; scale = the effect scale Recoil sends (about 1). Air bursts well above the ground leave nothing.
+        // A shell landing on the ground. kind: "tier1".."tier5" the crater of that explosion size (SmokeCards),
+        // "artileri" big crater, "small" bullet pit, "scout" and "bangunan" the scorch of a vehicle and of a building (no
+        // crater), anything else a normal shell; scale = the effect scale Recoil sends
+        // (about 1). Air bursts well above the ground leave nothing.
         internal void Hit(Vector3 point, string kind, float scale, int seed)
         {
             if (map == null) return;
@@ -85,9 +87,15 @@ namespace Rts.Ui
             float jitter = .85f + .3f * (float)r.NextDouble();
             Pending scar = kind switch
             {
+                "tier1" => new Pending { Radius = 1f, Depth = .1f, Soot = .8f, Bowl = .3f },
+                "tier2" => new Pending { Radius = 1.6f, Depth = .22f, Soot = .9f, Bowl = .32f },
+                "tier3" => new Pending { Radius = 2.2f, Depth = .34f, Soot = .95f, Bowl = .33f },
+                "tier4" => new Pending { Radius = 3.2f, Depth = .56f, Soot = 1f, Bowl = .36f },
+                "tier5" => new Pending { Radius = 4.7f, Depth = .85f, Soot = 1f, Bowl = .38f },
                 "artileri" => new Pending { Radius = 3.4f, Depth = .62f, Soot = 1f, Bowl = .36f },
                 "small" => new Pending { Radius = .75f, Depth = .06f, Soot = .7f, Bowl = .3f },
-                "scout" => new Pending { Radius = 3.1f * scale, Depth = 0f, Soot = 1f, Bowl = .25f },
+                "scout" => new Pending { Radius = 3.1f * scale, Depth = 0f, Soot = 1f, Bowl = .42f },
+                "bangunan" => new Pending { Radius = 8.2f * scale, Depth = 0f, Soot = .95f, Bowl = .45f },
                 "roket" => new Pending { Radius = 2.2f * scale, Depth = .3f, Soot = 1f, Bowl = .3f },
                 _ => new Pending { Radius = 1.7f * scale, Depth = .26f * Mathf.Min(scale, 1.6f), Soot = .9f, Bowl = .32f },
             };

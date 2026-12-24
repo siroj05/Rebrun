@@ -15,12 +15,33 @@ local largeShellWeapons = {
     "rts_tank_mbt_t2_f2_meriam",
     "rts_tank_destroyer_t2_f1_meriam",
 }
+-- Ground explosion Unity draws for each weapon: size * 10 + variation (0 = any of the three; 1 burst of earth,
+-- 2 fireball, 3 wide burst). Sizes: 0 bullet, 1 small, 2 light gun, 3 medium gun, 4 heavy gun and artillery, 5 Tech 2 gun.
+-- Looks only: damage and its area stay in the weapon defs. Weapons not listed here follow the rule in blastOf.
+local blasts = {
+    rts_riot_tank_f2 = 33,      -- little damage per shell but a 9 m area: always the wide burst
+}
+local blastProfiles = {}
+local function blastOf(def, style)
+    if blasts[def.name] then return blasts[def.name] end
+    if style == "kecil" or style == "smg_biru" or style == "smg_merah" or style == "laser" then return 0 end
+    if style == "artileri" or style == "roket_t2" then return 40 end
+    if style == "roket_kecil" then return 10 end
+    local damage = def.damages and def.damages[0] or 50
+    return damage < 10 and 10 or damage < 82 and 20 or damage < 125 and 30 or damage < 190 and 40 or 50
+end
 local projectileProfiles = {}
 local rotaryWeapon
 local mediumTank, mediumCannon
 -- Tanks whose extra weapons (machine guns) must not kick the main barrel: unitDefID -> main weapon def.
 local mainGunOnly = {}
 local forwarded = {v2_muzzle = true, v2_death = true, v2_impact = true, v2_hit_unit = true, rts_benturan = true, laser = true}
+-- These two end with GetGameFrame(), which returns two numbers; what this gadget appends must keep its place. (With the
+-- eighth value of v2_impact Unity took every bullet in the dirt for a hit on a unit.)
+local valueCount = {
+    v2_impact = 7,      -- x, y, z, projectile, small, ground, frame
+    v2_hit_unit = 10,   -- x, y, z, normal, velocity, projectile
+}
 -- Hitscan lasers (fx_unity = "laser", Sniper Mech F1): no projectile sample; Explosion reports muzzle -> hit instead.
 local laserWeapons = {}
 -- A BeamLaser with beamtime fires every frame of the beam (about 10 explosions per shot): one event per shot.
@@ -47,7 +68,7 @@ local function overlapsCollider(ids, position, volume, radius, owner, x, y, z)
     return false
 end
 
-local impactX, impactY, impactZ, impactOwner
+local impactX, impactY, impactZ, impactOwner, impactWeapon
 local function isTerrainContact(x, y, z)
     if x == nil then return false end
     local ground = sp.GetGroundHeight(x, z)
@@ -66,7 +87,7 @@ function gadget:Initialize()
         if action == "v2_muzzle" and GG.ReguSuppress and GG.ReguSuppress[select(11, ...)] then return end
         fxSerial = fxSerial + 1
         local fields = {fxSerial, action}
-        for i = 1, select("#", ...) do
+        for i = 1, valueCount[action] or select("#", ...) do
             local value = select(i, ...)
             fields[#fields + 1] = value == nil and "-1" or tostring(value)
         end
@@ -76,11 +97,16 @@ function gadget:Initialize()
             fields[#fields + 1] = WeaponDefs[weapon].customParams.fx_unity or WeaponDefs[weapon].customParams.fx_jejak
             fields[#fields + 1] = GG.ReguShooter ~= nil and tostring(GG.ReguShooter) or "-1"
             if rotaryWeapon and weapon == rotaryWeapon.id then fields[#fields + 1] = "rotary" end
-        elseif action == "rts_benturan" and (...) ~= "baja" then
+        -- Every hit ends with "open ground" (true / false) and the size of its explosion (blastOf).
+        elseif action == "rts_benturan" then
             -- The original ground event snaps y to terrain, so use the original explosion coordinates.
-            fields[#fields + 1] = tostring(isTerrainContact(impactX, impactY, impactZ))
-        elseif action == "v2_impact" and select(6, ...) then
-            fields[#fields + 1] = tostring(isTerrainContact(...))
+            fields[#fields + 1] = tostring((...) ~= "baja" and isTerrainContact(impactX, impactY, impactZ))
+            fields[#fields + 1] = tostring(blastProfiles[impactWeapon] or 30)
+        elseif action == "v2_impact" then
+            fields[#fields + 1] = tostring(select(6, ...) == true and isTerrainContact(...))
+            fields[#fields + 1] = tostring(blastProfiles[impactWeapon] or (select(5, ...) and 0 or 20))
+        elseif action == "v2_hit_unit" then
+            fields[#fields + 1] = tostring(blastProfiles[impactWeapon] or 40)
         end
         combatEvents[#combatEvents + 1] = table.concat(fields, ",")
         if #combatEvents > 192 then table.remove(combatEvents, 1) end
@@ -116,6 +142,7 @@ function gadget:Initialize()
         if style == "laser" then laserWeapons[id] = true end
         local scale = enlarged[id] and 2 or 1
         projectileProfiles[id] = string.format("%s,%.2f", style, scale)
+        blastProfiles[id] = blastOf(def, style)
         Script.SetWatchProjectile(id, true)
         Script.SetWatchExplosion(id, true)
     end
@@ -174,7 +201,7 @@ function gadget:Explosion(weapon, x, y, z, owner)
             GG.ExperimentalCombatEvent("laser", owner, mx, my, mz, x, y, z, frame)
         end
     end
-    impactX, impactY, impactZ, impactOwner = x, y, z, owner
+    impactX, impactY, impactZ, impactOwner, impactWeapon = x, y, z, owner, weapon
     impacts[#impacts+1] = string.format("%.2f,%.2f,%.2f", x, y, z)
     return false
 end

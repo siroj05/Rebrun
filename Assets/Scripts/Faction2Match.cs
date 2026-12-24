@@ -41,6 +41,10 @@ namespace Rts.Ui
                 _ => style == "artileri" ? 3 : 2,
             };
         }
+        // Size of a ground explosion as sent by recoil_unity_faction2_fx.lua (blastOf): tier * 10 + variation.
+        private static int BlastOf(string[] p, int at, int otherwise) =>
+            p.Length > at && int.TryParse(p[at], out int blast) ? blast : otherwise;
+        private static string ScarOf(int blast) => blast < 10 ? "small" : "tier" + blast / 10;
         // Models whose mask carries Blender's own roughness (G) and metallic (B) instead of Recoil's reflection strength.
         private static readonly HashSet<string> PbrModels = new() { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2",
             "artileri_ringan_f2", LightTank };
@@ -158,6 +162,19 @@ namespace Rts.Ui
         private readonly Dictionary<int, (GameObject model, int frame)> wrecks = new();
         // A final Recoil FX batch can follow the snapshot that removed the unit.
         private readonly Dictionary<int, (CombatEffects.ScoutPose pose, int frame)> departingScouts = new();
+        // Destroyed models stay a moment longer: a vehicle until its own explosion covers it, a building while it falls into
+        // its dust. The death event comes in the snapshot that lacks the unit, or up to a few frames after it.
+        private sealed class Leaving
+        {
+            internal Transform Model;
+            internal Vector3 Place, Axis;
+            internal Quaternion Turn;
+            internal float Blast = -1f, Gone, Height, Rate;
+            internal bool Building;
+        }
+        private readonly Dictionary<int, Leaving> leaving = new();
+        private readonly Dictionary<int, (float Clock, float Size)> felled = new();   // deaths heard before the unit was gone
+        private readonly List<int> left = new();
         private readonly List<string> snapshot = new();
         private readonly HashSet<int> selection = new();
         private readonly List<UnityEngine.Object> assets = new();
@@ -996,6 +1013,9 @@ namespace Rts.Ui
             var enemy = units.Values.First(unit => unit.Team == 1 && unit.Definition.Key == enemyKey);
             live.Send($"TARGET {enemy.Id} {string.Join(",", TestIds(key))}");
         }
+        internal void TestAttackGround(Vector3 point, IEnumerable<int> ids) =>
+            live.Send(FormattableString.Invariant(
+                $"ORDERPOS {CmdAttack} {(point.x + terrain.HalfWidth) * 8f:0.000} {(point.z + terrain.HalfDepth) * 8f:0.000} {string.Join(",", ids)}"));
         internal void TestMove(Vector3 point, IEnumerable<int> ids) =>
             live.Send(FormattableString.Invariant(
                 $"MOVE {(point.x + terrain.HalfWidth) * 8f:0.000} {(point.z + terrain.HalfDepth) * 8f:0.000} {string.Join(",", ids)}"));
@@ -1271,6 +1291,7 @@ namespace Rts.Ui
         private void LateUpdate()
         {
             if (live == null) return;
+            UpdateLeaving();
             UpdateCovered();
             CatchUpPoses();
             using (MarkRanges.Auto()) UpdateRanges();
@@ -1328,6 +1349,7 @@ namespace Rts.Ui
         internal string TestDriveRigs() => string.Join(", ", definitions.Values.Where(d => d.Speed > 0).OrderBy(d => d.Key)
             .Select(d => $"{d.Key}={(d.Rig == null ? "none" : $"t{d.Rig.Tracks.Count}/b{d.Rig.Tires.Count}")}{(d.Gait != null ? "+walk" : "")}"));
         internal int TestScarCount() => scars.Count;
+        internal int TestLeaving() => leaving.Count;
         internal Color TestScarPeak() => scars.TestPeak();
         internal string TestScarInfo() => $"soot centre {scars.TestSootCentre} rect {scars.TestRect} on {Shader.GetGlobalFloat("_ScarOn")}";
         internal void TestScar(Vector3 point, string kind, int seed) => scars.Hit(point, kind, 1f, seed);
@@ -1791,7 +1813,7 @@ namespace Rts.Ui
                             removed.Ring.gameObject.SetActive(false);
                             removed.Infantry.PlayDeath();
                         }
-                        else Destroy(removed.Model.gameObject);
+                        else if (!Linger(unitId, removed)) Destroy(removed.Model.gameObject);
                         if (units[unitId].Blip != null) Destroy(units[unitId].Blip);
                         units.Remove(unitId);
                         changed |= selection.Remove(unitId);
@@ -1803,6 +1825,58 @@ namespace Rts.Ui
                     if (changed) RefreshSelection();
                     break;
             }
+        }
+
+        // Keeps the model of a unit that is gone from the match for the blast that destroyed it. False: remove it now.
+        private bool Linger(int id, Unit unit)
+        {
+            bool heard = felled.Remove(id, out var death), structure = unit.Definition != null && unit.Definition.Speed <= 0f;
+            if (!combat.Recorded || !unit.Visible || unit.Build < 1f || !structure && !VehicleFx(unit)) return false;
+            unit.Hit.enabled = false;
+            unit.Ring.gameObject.SetActive(false);
+            var model = leaving[id] = new Leaving
+            {
+                Model = unit.Model, Place = unit.Model.position, Turn = unit.Model.rotation, Height = unit.Hit.size.y,
+                Building = structure, Gone = combat.Clock + .25f,
+            };
+            if (heard) Fell(model, death.Clock, death.Size);
+            return true;
+        }
+
+        // size: footprint of a building (m), or the bulk of a vehicle (CombatEffects.DeathOf).
+        private static void Fell(Leaving model, float clock, float size)
+        {
+            if (!model.Building)
+            {
+                model.Gone = clock + CombatEffects.DeathOf(size, 1f).Class switch { 0 => .07f, 1 => .10f, _ => .13f };
+                return;
+            }
+            model.Rate = CombatEffects.CollapseOf(size).Rate * 30f;    // frames of the recording per second
+            (model.Blast, model.Gone) = (clock, clock + 18f / model.Rate);
+            model.Axis = Quaternion.Euler(0f, UnityEngine.Random.Range(0f, 360f), 0f) * Vector3.right;
+        }
+
+        private void UpdateLeaving()
+        {
+            if (leaving.Count == 0) return;
+            left.Clear();
+            foreach (var (id, model) in leaving)
+            {
+                if (model.Model == null || combat.Clock >= model.Gone)
+                {
+                    if (model.Model != null) Destroy(model.Model.gameObject);
+                    left.Add(id);
+                }
+                else if (model.Blast >= 0f)
+                {
+                    // Gives way slowly, then drops with a lean.
+                    float at = (combat.Clock - model.Blast) * model.Rate;
+                    float drop = at < 8f ? .22f * Mathf.InverseLerp(2f, 8f, at) : Mathf.Lerp(.22f, 1.02f, (at - 8f) / 9f);
+                    model.Model.SetPositionAndRotation(model.Place + Vector3.down * (drop * model.Height),
+                        Quaternion.AngleAxis(7f * Mathf.InverseLerp(2f, 17f, at), model.Axis) * model.Turn);
+                }
+            }
+            foreach (int id in left) leaving.Remove(id);
         }
 
         private static TrackedVehicleMotion.Rig RigFor(Definition def) => def.Rig ??= new TrackedVehicleMotion.Rig
@@ -1895,8 +1969,10 @@ namespace Rts.Ui
                 unit.Definition.Key.EndsWith("_t2_f1"));
         }
 
+        internal Action<string[]> TestCombatEvent;   // editor check: every effect event as Recoil sent it
         private void ReceiveCombatEffect(string[] p)
         {
+            TestCombatEvent?.Invoke(p);
             int seed = int.Parse(p[1]);
             switch (p[2])
             {
@@ -1941,7 +2017,7 @@ namespace Rts.Ui
                         : artRoketF2 ? 1f : F(p[9]);
                     int cannonTier = CannonTierOf(shooter?.Definition?.Key, muzzleStyle);
                     combat.Muzzle(int.Parse(p[13]), muzzle, Vector(p, 6), muzzleScale, muzzleStyle, seed,
-                        squadShot ? .12f : rotary ? .25f : 1f, cannonTier);
+                        squadShot ? .12f : rotary ? .25f : 1f, cannonTier, rapid: shooter?.Definition?.Key == "riot_tank");
                     if (squadShot)
                     {
                         // Recoil starts the shot at the trooper's hit box (a few tenths of a metre from the barrel).
@@ -1977,9 +2053,11 @@ namespace Rts.Ui
                     if (openGround)
                     {
                         SoundHit(surfaceProj, surfaceHit, true, false, surfaceScale < .6f);
-                        if (!combat.GroundImpact(surfaceHit, p[3] == "artileri" ? 1.1f : .85f * surfaceScale))
+                        int shellBlast = BlastOf(p, 13, p[3] == "artileri" ? 40 : 30);
+                        if (!combat.GroundHit(surfaceHit, shellBlast, seed)
+                            && !combat.GroundImpact(surfaceHit, p[3] == "artileri" ? 1.1f : .85f * surfaceScale))
                             combat.Impact(p[3], surfaceHit, new Vector3(F(p[10]), 0, F(p[11])), surfaceScale, seed);
-                        scars.Hit(surfaceHit, p[3], surfaceScale, seed);
+                        scars.Hit(surfaceHit, ScarOf(shellBlast), 1f, seed);
                     }
                     else
                     {
@@ -1989,7 +2067,7 @@ namespace Rts.Ui
                             ? CombatEffects.ImpactClass.Artileri
                             : surfaceScale < .6f ? CombatEffects.ImpactClass.Senapan : CombatEffects.ImpactClass.Meriam;
                         if (!combat.SurfaceImpact(surfaceProj, surfaceHit, surfNorm, new Vector3(F(p[10]), 0, F(p[11])),
-                            surfaceScale, isBldg, seed, fallbackKind, scout))
+                            surfaceScale, isBldg, seed, fallbackKind, scout, BlastOf(p, 13, 0)))
                             combat.Impact(p[3], surfaceHit, new Vector3(F(p[10]), 0, F(p[11])), surfaceScale, seed);
                     }
                     break;
@@ -2002,10 +2080,12 @@ namespace Rts.Ui
                     if (openTerrain)
                     {
                         SoundHit(projectile, hit, true, false, small);
-                        if (!combat.GroundImpact(hit, combat.GroundImpactScale(projectile, small)) &&
-                            !combat.RocketImpact(projectile, hit, seed))
+                        int blast = BlastOf(p, 11, small ? 0 : 20);
+                        if (!combat.GroundHit(hit, blast, seed)
+                            && !combat.GroundImpact(hit, combat.GroundImpactScale(projectile, small))
+                            && !combat.RocketImpact(projectile, hit, seed))
                             combat.FallbackImpact(hit, small, ground, seed);
-                        scars.Hit(hit, small ? "small" : "", 1f, seed);
+                        if (blast >= 10) scars.Hit(hit, ScarOf(blast), 1f, seed);   // bullets only raise dust
                     }
                     else
                     {
@@ -2013,7 +2093,7 @@ namespace Rts.Ui
                         SoundHit(projectile, hit, false, isBldg, small);
                         var fallbackKind = small ? CombatEffects.ImpactClass.Senapan : CombatEffects.ImpactClass.Meriam;
                         if (!combat.SurfaceImpact(projectile, hit, surfNorm, Vector3.zero, small ? .45f : 1f,
-                            isBldg, seed, fallbackKind, scout) && !combat.RocketImpact(projectile, hit, seed))
+                            isBldg, seed, fallbackKind, scout, BlastOf(p, 11, 0)) && !combat.RocketImpact(projectile, hit, seed))
                             combat.FallbackImpact(hit, small, ground, seed);
                     }
                     break;
@@ -2024,7 +2104,7 @@ namespace Rts.Ui
                     var artScout = ClassifyImpactTarget(artHit, out _, out bool artBldg);
                     SoundHit(artProj, artHit, false, artBldg, false);
                     if (!combat.SurfaceImpact(artProj, artHit, Vector(p, 6), Vector(p, 9), 1f, artBldg, seed,
-                        CombatEffects.ImpactClass.Artileri, artScout))
+                        CombatEffects.ImpactClass.Artileri, artScout, BlastOf(p, 13, 40)))
                         combat.ArtilleryUnitImpact(artHit, Vector(p, 6), Vector(p, 9), seed);
                     break;
                 case "v2_death":
@@ -2035,17 +2115,21 @@ namespace Rts.Ui
                     if (known && dying.Squad != null) { dying.Squad.Health(0f, 1f); break; }
                     if (known && dying.Infantry != null) { dying.Infantry.Dying = true; SoundTrooperDeath(World(p, 3)); break; }
                     SoundDeath(known ? dying : null, World(p, 3), F(p[6]), building);
+                    if (leaving.TryGetValue(deadId, out var stays)) Fell(stays, combat.Clock, F(p[building ? 10 : 6]));
+                    else if (known) felled[deadId] = (combat.Clock, F(p[building ? 10 : 6]));
                     if (!building)
                     {
                         CombatEffects.ScoutPose pose = default;
                         if (known && VehicleFx(dying)) pose = ScoutPose(dying);
                         else if (!known && departingScouts.Remove(deadId, out var previous)) pose = previous.pose;
-                        if (combat.ScoutDeath(pose, seed))
+                        if (combat.ScoutDeath(pose, seed, F(p[6])))
                         {
-                            scars.Hit(pose.Position, "scout", pose.Baked ? 1f : pose.Size, seed);
+                            scars.Hit(pose.Position, "scout", combat.Recorded
+                                ? CombatEffects.DeathOf(F(p[6]), pose.Size).Scorch / 3.1f : pose.Baked ? 1f : pose.Size, seed);
                             break;
                         }
                     }
+                    else scars.Hit(World(p, 3), "bangunan", CombatEffects.CollapseOf(F(p[10])).Scale, seed);
                     bool energy = known && dying.Definition != null && dying.Definition.Key.EndsWith("_t2_f1");
                     combat.Death(World(p, 3), building ? .55f * F(p[10]) : 3.8f * F(p[6]), building, seed, energy);
                     break;

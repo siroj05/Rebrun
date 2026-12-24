@@ -8,8 +8,9 @@ using Random = System.Random;
 
 namespace Rts.Ui
 {
-    // F1 pengintai only. The smoke is a camera-facing bake, the flying parts are 3D and share
-    // the actual scout material. All instances run on the combat clock, including in pause.
+    // Hits on vehicles and robots, and what flies off them when they blow up (first made for the F1 scout, hence the names).
+    // Fire and smoke are the recordings of TieredCombatEffects.cs; the flying parts are 3D and share the material of the
+    // unit. All instances run on the combat clock, including in pause.
     internal sealed partial class CombatEffects
     {
         private Material scoutBlast, scoutMark;
@@ -46,10 +47,10 @@ namespace Rts.Ui
 #endif
         private void InitializeScoutFx()
         {
-            scoutBlast = AtlasMaterial("scout-hancur", 8, 8);
             CreateSparkMesh();
 
             scoutMark = MaterialOf(0);
+            scoutMark.renderQueue = 2975;   // under the recorded smoke and fire
             var verts = new Vector3[13];
             var colors = new Color[13];
             var indices = new int[36];
@@ -64,7 +65,9 @@ namespace Rts.Ui
             }
             dent = MeshOf("Scout impact scorch", verts, indices);
             dent.colors = colors;
+            if (cards != null) return;
 
+            scoutBlast = AtlasMaterial("scout-hancur", 8, 8);
             var data = Resources.Load<TextAsset>(Assets + "scout-pecahan");
             if (data == null || scoutBlast.mainTexture == null)
             {
@@ -141,7 +144,9 @@ namespace Rts.Ui
             return surface;
         }
 
-        private void ScoutHit(Dictionary<string, Transform> parts, ref Vector3 point, Vector3 incoming, Vector3 normal, float scale, Random r)
+        // Moves the contact onto the visible hull and leaves a dent there, with a few 3D sparks. The older look (no recorded
+        // cards) also draws its fire and smoke here.
+        private void ScoutHit(Dictionary<string, Transform> parts, ref Vector3 point, Vector3 incoming, ref Vector3 normal, float scale, Random r)
         {
             var part = Strike(parts, incoming, ref point, ref normal);
             if (part == null && parts.TryGetValue("badan", out var hull))
@@ -155,9 +160,15 @@ namespace Rts.Ui
             Vector3 origin = point + normal * .045f;
             Vector3 reflection = Vector3.Reflect(incoming, normal);
             float power = Mathf.Clamp(scale * 1.26f, .82f, 1.45f);
-            IlluminateBazooka(origin + normal * .32f, 27f * power, 5f * power, .165f, new Color(1f, .51f, .12f));
-            Emit(fire, origin, normal * .56f, .44f * power, .125f, new Color(1,.74f,.27f));
-            int count = Mathf.RoundToInt(64 * power);
+            if (cards == null)
+            {
+                IlluminateBazooka(origin + normal * .32f, 27f * power, 5f * power, .165f, new Color(1f, .51f, .12f));
+                Emit(fire, origin, normal * .56f, .44f * power, .125f, new Color(1,.74f,.27f));
+                for (int i = 0; i < 4; ++i)
+                    Emit(cloud, origin, normal * Range(r, .4f, 1.2f) + Wind * .67f, .39f * power,
+                        Range(r, .4f, .79f), WithAlpha(BlackSmoke, .52f));
+            }
+            int count = Mathf.RoundToInt((cards == null ? 64 : scale < .65f ? 8 : 24) * power);
             for (int i = 0; i < count; ++i)
             {
                 Vector3 d = Direction(r, -1f);
@@ -167,9 +178,6 @@ namespace Rts.Ui
                 float velocity = Range(r, 4f, 20f) * power;
                 AddSpark(r, origin, d * velocity, power);
             }
-            for (int i = 0; i < 4; ++i)
-                Emit(cloud, origin, normal * Range(r, .4f, 1.2f) + Wind * .67f, .39f * power,
-                    Range(r, .4f, .79f), WithAlpha(BlackSmoke, .52f));
 #if UNITY_EDITOR
             ScoutHits++;
             ScoutContact = point;
@@ -255,9 +263,24 @@ namespace Rts.Ui
         private const float DebrisRest = 10f, DebrisSink = 4f;
         private MaterialPropertyBlock thrownPaint;   // created on first use (not allowed in a field initializer)
 
-        internal bool ScoutDeath(ScoutPose pose, int seed)
+        /// <summary>bulk: footprint of the unit as Recoil sends it with the death (squares / 3), for the size of the explosion.</summary>
+        internal bool ScoutDeath(ScoutPose pose, int seed, float bulk)
         {
-            if (pose.Material == null || scoutBlast == null || scoutBlast.mainTexture == null) return false;
+            if (pose.Material == null) return false;
+            if (cards != null)
+            {
+                var random = new Random(seed);
+                Vector3 place = pose.Position;
+                place.y = terrain.SurfaceHeight(place);
+                UnitBlast(place, bulk, pose.Size, pose.Energy, random);
+                Throw(pose, pose.Size, random);
+#if UNITY_EDITOR
+                ScoutDeaths++;
+                ScoutAge = 0f;
+#endif
+                return true;
+            }
+            if (scoutBlast == null || scoutBlast.mainTexture == null) return false;
             bool baked = pose.Baked && scoutPieces != null;
             float s = baked ? 1f : pose.Size;
             float root = Mathf.Sqrt(s);
@@ -285,7 +308,7 @@ namespace Rts.Ui
 #endif
             if (!baked)
             {
-                Throw(pose, pos, s, r);
+                Throw(pose, s, r);
                 return true;
             }
             Breakup fx = breakups.Find(b => b.Material == null);
@@ -320,10 +343,10 @@ namespace Rts.Ui
         }
 
         // Ballistic parts with spin, one damped bounce, then they rest until the smoke clears (3.9 s like the scout).
-        private void Throw(ScoutPose pose, Vector3 ground, float s, Random r)
+        private void Throw(ScoutPose pose, float s, Random r)
         {
             Vector3 centre = pose.Position;
-            Chunks(centre + Vector3.up * .9f * s, s, r);
+            Chunks(centre + Vector3.up * .9f * s, s, r, Mathf.RoundToInt(Range(r, 38f, 52f) * Mathf.Clamp(s, .6f, 2.2f)), 0f, .34f);
             if (pose.Pieces == null) return;
             foreach (var piece in pose.Pieces)
             {
@@ -350,7 +373,8 @@ namespace Rts.Ui
         private Mesh[] chunkMeshes;
         private Material chunkMaterial;
 
-        private void Chunks(Vector3 origin, float s, Random r)
+        // spread: radius of the area they start from (a building); largest: size of the biggest piece (m) for s = 1.
+        private void Chunks(Vector3 origin, float s, Random r, int count, float spread, float largest)
         {
             if (chunkMeshes == null)
             {
@@ -362,16 +386,15 @@ namespace Rts.Ui
                 chunkMaterial.SetTexture("_Mask", Texture2D.blackTexture);
             }
             float root = Mathf.Sqrt(s);
-            int count = Mathf.RoundToInt(Range(r, 38f, 52f) * Mathf.Clamp(s, .6f, 2.2f));
             for (int i = 0; i < count && thrown.Count < 640; ++i)
             {
                 var d = Direction(r, .05f);
-                float size = Mathf.Lerp(.07f, .34f, Mathf.Pow((float)r.NextDouble(), 2.2f)) * root;
+                float size = Mathf.Lerp(.07f, largest, Mathf.Pow((float)r.NextDouble(), 2.2f)) * root;
                 var scale = new Vector3(size * Range(r, .7f, 1.6f), size * Range(r, .25f, .8f), size * Range(r, .7f, 1.4f));
                 thrown.Add(new Thrown
                 {
                     Mesh = chunkMeshes[r.Next(chunkMeshes.Length)], Material = chunkMaterial,
-                    Position = origin + d * Range(r, .2f, 1.2f) * s, Rotation = Quaternion.Euler(Range(r, 0, 360), Range(r, 0, 360), Range(r, 0, 360)),
+                    Position = origin + d * Range(r, .2f, 1.2f) * s + new Vector3(d.x, 0f, d.z) * (spread * (float)r.NextDouble()), Rotation = Quaternion.Euler(Range(r, 0, 360), Range(r, 0, 360), Range(r, 0, 360)),
                     Scale = scale, Pivot = Vector3.zero, Radius = scale.y * .5f,
                     Velocity = new Vector3(d.x, 0f, d.z) * Range(r, 3f, 13f) * root + Vector3.up * Range(r, 4f, 14f) * root,
                     Axis = Direction(r, -1f), Spin = Range(r, 400f, 1300f),

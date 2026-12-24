@@ -23,51 +23,36 @@ namespace Rts.Ui
         private static readonly Color BlackSmoke = new(.18f, .19f, .21f, 1);
         private static readonly Color Hot = new(1f, .44f, .08f, 1);
         private static readonly Color Steel = new(.18f, .16f, .13f, 1);
-        // Shell dash colour. The tracer material glows above 1, so bloom keeps the dash readable from the RTS camera.
-        private static readonly Color ShellYellow = new(1f, .82f, .32f, 1);
-        // Rocket Artillery T2 F1 front SMGs (fx_unity "smg_biru"): white-blue dash (user 2026-12-15).
-        private static readonly Color SmgBlue = new(.78f, .9f, 1f, 1);
-        // Elite Raider Squad F1 SMGs (fx_unity "smg_merah"): glowing red dash (user 2026-12-20: "warna merah menyala").
-        private static readonly Color SmgRed = new(1f, .14f, .06f, 1);
-        private static readonly AnimationCurve TaperWidth =
-            new(new Keyframe(0, .22f), new Keyframe(.13f, 1), new Keyframe(1, .015f));
-        private static readonly AnimationCurve DashWidth = new(new Keyframe(0, 1), new Keyframe(1, 1));
+        // Light of a round in flight: the hot centre and the glow around it (demo efek-tempur-3, "Peluru jejak").
+        private static readonly Vector4 HotCore = new(1f, .76f, .36f), RifleGlow = new(1f, .42f, .10f), ShellGlow = new(1f, .45f, .12f),
+            FlameGlow = new(1f, .40f, .09f);
+        // Rocket Artillery T2 F1 front SMGs (fx_unity "smg_biru"): white-blue (user 2026-12-15).
+        private static readonly Vector4 BlueCore = new(.72f, .88f, 1f), BlueGlow = new(.25f, .55f, 1f);
+        // Elite Raider Squad F1 SMGs (fx_unity "smg_merah"): glowing red (user 2026-12-20: "warna merah menyala").
+        private static readonly Vector4 RedCore = new(1f, .34f, .20f), RedGlow = new(1f, .08f, .03f);
         // Grenade (fx_unity "granat", Elite F1 launchers): a round glowing ball, not a dash (user 2026-12-20: "tracernya
-        // bentuk bola jangan panjang"). The camera-facing line is as long as it is wide with a circular width profile.
-        private static readonly AnimationCurve BallWidth = new(new Keyframe(0, .05f), new Keyframe(.07f, .51f),
-            new Keyframe(.18f, .77f), new Keyframe(.33f, .94f), new Keyframe(.5f, 1), new Keyframe(.67f, .94f),
-            new Keyframe(.82f, .77f), new Keyframe(.93f, .51f), new Keyframe(1, .05f));
+        // bentuk bola jangan panjang").
         private const float GrenadeBall = .42f;   // ball diameter (m) at the default zoom
-        private static readonly Color GrenadeGlow = new(1f, .62f, .22f, 1);
-        // Per style: length (m), halo width, core width, smoke life. Shells (cannon, small gun, artillery) are drawn as
-        // one short yellowish dash (user 2026-12-11: "bentuknya - aja warna kekuningan"); only rockets keep the halo.
-        private static readonly Vector4[] TracerWidths =
+        private static readonly Vector4 BallCore = new(1f, .80f, .45f);
+
+        // Per projectile style. Shells (0 cannon, 1 small arms, 2 artillery) are one glowing streak; rockets (3 to 9) are a 3D
+        // body with a flame behind it: length and half width in metres, brightness.
+        private static readonly (float Length, float Half, float Power)[] Rounds =
         {
-            new(2.4f, 0, .15f, .36f), new(1.4f, 0, .075f, .18f),
-            new(2.0f, 0, .13f, .26f), new(1.4f, .62f, .23f, 1.5f),
-            new(1.4f, .43f, .15f, .9f),
-            // roket_t2 (Rocket Artillery T2 F1): Gemini's FX5, 3D rocket body + yellow-white to orange tail exhaust
-            // and a thin white-grey smoke trail that widens and fades in about 3 s.
-            new(2.4f, .62f, .24f, 3f),
-            // bazooka (Anti-Armour Squad F1/F2): 3D red-tipped anti-tank rocket + blazing golden-orange tail flame
-            // + graceful thin white-grey continuous curling smoke ribbon (~1.55 s).
-            new(1.55f, .44f, .16f, 1.55f),
-            // roket_pod (Robot & Tank Pod/Rail Homing Missiles): 3D homing missile + blazing tail flame
-            // + sleek continuous curving white-grey smoke ribbon (~1.65 s).
-            new(1.75f, .46f, .18f, 1.65f),
-            // artileri_roket_f2 (Faction 2 Rocket Artillery Walker): 3D F2 artillery barrage rocket + blazing motor jet
-            // + silky continuous high-arcing white-grey barrage smoke ribbon (~2.25 s).
-            new(2.05f, .52f, .21f, 2.25f),
-            // roket_t2_f2 (Rocket Artillery T2 F2): dedicated 3D F2 MLRS rocket + blazing golden-orange motor jet
-            // + silky continuous unbroken white-grey smoke ribbon (~2.80 s).
-            new(2.25f, .56f, .22f, 2.80f)
+            (2.6f, .15f, 8f), (2.5f, .05f, 3.2f), (2.6f, .15f, 8f),
+            (1.7f, .27f, 11f), (1.05f, .17f, 10f),
+            (2.3f, .37f, 11f),      // roket_t2 (Rocket Artillery T2 F1)
+            (1.25f, .20f, 10f),     // bazooka (Anti-Armour Squad F1/F2)
+            (1.45f, .24f, 10f),     // roket_pod (robot and tank pods, roof rails)
+            (1.7f, .27f, 11f),      // artileri_roket_f2 (Rocket Artillery Walker F2)
+            (2.1f, .34f, 11f),      // roket_t2_f2 (Rocket Artillery T2 F2)
         };
-        private static readonly (float Spacing, float Diameter, float Opacity)[] SmokeProfiles =
+        // Particle smoke of rockets (style 3 and up) when the recorded cards are missing.
+        private static readonly (float Spacing, float Diameter, float Opacity, float Life)[] SmokeProfiles =
         {
-            (.20f, .28f, .30f), (.09f, .13f, .12f), (.13f, .19f, .16f),
-            (.41f, .75f, .57f), (.27f, .42f, .33f), (.44f, .42f, .36f),
-            (.19f, .32f, .34f), (.19f, .33f, .35f), (.18f, .38f, .38f),
-            (.20f, .38f, .36f)
+            (.41f, .75f, .57f, 1.5f), (.27f, .42f, .33f, .9f), (.44f, .42f, .36f, 3f),
+            (.19f, .32f, .34f, 1.55f), (.19f, .33f, .35f, 1.65f), (.18f, .38f, .38f, 2.25f),
+            (.20f, .38f, .36f, 2.8f)
         };
 
         private sealed class AtlasBurst
@@ -91,23 +76,40 @@ namespace Rts.Ui
             internal bool Ready => Material != null && Material.mainTexture != null;
         }
 
+        // A round in flight. Beams.cs draws the light; rockets also have a 3D body.
         private sealed class Trace
         {
-            internal LineRenderer Halo, Core;
-            internal Transform RocketTransform, BazookaTransform, PodMissileTransform, ArtF2RocketTransform, F2T2RocketTransform;
-            internal MeshRenderer RocketRenderer, BazookaRenderer, PodMissileRenderer, ArtF2RocketRenderer, F2T2RocketRenderer;
+            internal MeshRenderer Body;
+            internal int BodyStyle = -1;
             // Latest Recoil sample: position (m), travel per game frame (m), drawing settings.
-            internal Vector3 Point, Step, Direction;
-            internal float Length, HaloWidth, CoreWidth, MeshScale;
+            internal Vector3 Point, Step, Direction, Origin;
+            internal float MaxLength, Half, Power, MeshScale;
+            internal Vector4 Core, Glow;
             internal int Style, Frame;    // Frame: the Recoil frame of the sample
-            internal bool Dash;   // Core currently carries the flat dash width curve
-            internal bool Blue;   // smg_biru: white-blue instead of the yellow shell dash
-            internal bool Red;    // smg_merah: glowing red instead of the yellow shell dash
-            internal bool Ball, BallCurve;   // granat: drawn as a round ball; BallCurve: Core carries BallWidth
+            internal bool Ball;           // granat: drawn as a round ball
             internal bool FromMuzzle;     // never drawn behind Origin (the barrel)
-            internal Vector3 Origin;
-            internal float MaxLength;
+            // As drawn this frame. Head: tip of a shell, nozzle of a rocket.
+            internal bool Shown;
+            internal Vector3 Head;
+            internal float Length;
         }
+
+        private sealed class RocketBody
+        {
+            internal Mesh Mesh;
+            internal Material[] Materials;
+            internal float Length, Zoom, Nozzle;    // m; how much it grows when zoomed out; nozzle as part of the length
+        }
+
+        // Thin smoke a shell leaves along its path, in pieces of a few frames so that a lobbed shell keeps its arc.
+        private struct Wake
+        {
+            internal int Serial;
+            internal Vector3 From, To;
+            internal float Born, Last, Size;    // clock when the drawn round passed From and To
+        }
+        private const float WakeLife = .67f, WakePiece = .17f, WakeOpacity = .24f;
+        private static readonly Vector4 WakeColour = new(.84f, .80f, .74f);
 
         // Tracer clock in Recoil frames. Advances smoothly with real time (30 per second) and is only steered gently
         // toward half a frame behind the newest sample. Snapshots reach Unity unevenly (two in one rendered frame, then
@@ -226,7 +228,7 @@ namespace Rts.Ui
         private readonly List<BazookaFx> bazookaEffects = new();
         private Mesh bazookaRocketMesh;
         private Material[] bazookaRocketMaterials;
-        private readonly List<Light> bazookaFlightLights = new();
+        private readonly List<Light> rocketLamps = new();
         private int testBazookaShots, testLastGroundFlashes;
 
         // Robot & Tank Pod/Rail Homing Rocket VFX (blender-assets/efek/efek-tembakan/efek-tembakan-roket-pod.blend,
@@ -341,6 +343,8 @@ namespace Rts.Ui
             internal float OffsetRange, Scale;
             internal int Frame, Style, Born;
             internal bool FromMuzzle, Finished;
+            internal float Flown, Smoked, Passed;   // metres flown, place of the next puff of smoke, clock at Previous
+            internal int Wake, Puffs;
         }
 
         private readonly struct Sand
@@ -360,6 +364,10 @@ namespace Rts.Ui
         private readonly ParticleSystem.Particle[] sandParticles = new ParticleSystem.Particle[SandCapacity];
         private readonly List<AtlasBurst> atlases = new();
         private readonly List<Trace> traces = new();
+        private readonly RocketBody[] bodies = new RocketBody[10];    // per projectile style
+        private readonly Wake[] wakes = new Wake[1024];
+        private int wakeSerial;
+        private Beams beams;
         private readonly List<LaunchLight> lights = new();
         private readonly Dictionary<int, Flight> flights = new();
         private readonly List<int> expired = new();
@@ -370,14 +378,14 @@ namespace Rts.Ui
         private Sand[] sand;
         private Shader shader;
         private Mesh quad, shard;
-        private Material tracer, groundAtlas, metalAtlas, artilleryAtlas;
+        private Material groundAtlas, metalAtlas, artilleryAtlas;
         private Baked shellBlast, rocketBlast, tankBlast, buildingBlast, energyBlast;
         private readonly Material[] groundPages = new Material[4];
         private bool groundReady;
         private const int GroundFrames = 155;
         private const int GroundPageOffset = 39; // Adjacent pages share a boundary frame.
         private readonly Vector4[] flashPositions = new Vector4[MaxLaunchLights];
-        private readonly float[] flashPowers = new float[MaxLaunchLights];
+        private readonly float[] flashPowers = new float[MaxLaunchLights], flashWeights = new float[MaxLaunchLights];
         private static readonly int FlashCount = Shader.PropertyToID("_GroundFlashCount");
         private static readonly int FlashPositions = Shader.PropertyToID("_GroundFlashPositions");
         private static readonly int FlashPowers = Shader.PropertyToID("_GroundFlashPowers");
@@ -398,9 +406,43 @@ namespace Rts.Ui
                 new[] { new Vector3(0,1.1f,0), new Vector3(0,-.87f,0), new Vector3(-.65f,-.035f,-.45f),
                     new Vector3(.86f,.06f,-.42f), new Vector3(.54f,.13f,.75f), new Vector3(-.74f,-.14f,.49f) },
                 new[] { 0,3,2, 0,4,3, 0,5,4, 0,2,5, 1,2,3, 1,3,4, 1,4,5, 1,5,2 });
+            beams = new Beams();
+            LoadCards();
+            if (cards == null) LoadAtlases();
+
+            var sphereObject = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            var sphere = sphereObject.GetComponent<MeshFilter>().sharedMesh;
+            sphereObject.SetActive(false);
+            Destroy(sphereObject);
+            cloud = Emitter("Smoke and dust", MaterialOf(1), 4000, null, 0, 2.4f);
+            trailSmoke = Emitter("Continuous projectile smoke", cloud.GetComponent<ParticleSystemRenderer>().sharedMaterial,
+                6400, null, 0, 2.4f);
             // Hot effects go above 1 so the camera bloom picks them up against a bright daylight scene.
-            tracer = MaterialOf(0);
-            tracer.SetFloat("_Glow", 3.2f);
+            fire = Emitter("Volumetric fire", Glowing(MaterialOf(2), 2.4f), 260, sphere, -.03f, 1.35f, cooling: true);
+            sparks = Emitter("Burning sparks", Glowing(MaterialOf(0), 2.6f), 22000, shard, .85f, .62f);
+            InitializeScoutFx();
+            debris = Emitter("Debris", MaterialOf(0), 24000, shard, 1f, .82f);
+            sandEmitter = Emitter("Baked artillery sand", MaterialOf(0), SandCapacity, shard, 0, 1);
+            sandEmitter.Pause();
+            BuildRocketAsset();
+            BuildF2T2RocketAsset();
+            BuildBazookaRocketAsset();
+            BuildPodMissileAsset();
+            BuildArtF2RocketAsset();
+            BuildCasingAsset();
+            RocketBody Body(Mesh mesh, Material[] materials, float length, float zoom) =>
+                new() { Mesh = mesh, Materials = materials, Length = length, Zoom = zoom, Nozzle = .94f };
+            bodies[5] = Body(rocketMesh, rocketMaterials, RocketLength, .45f);
+            bodies[6] = Body(bazookaRocketMesh, bazookaRocketMaterials, BazookaRocketLength, .40f);
+            bodies[7] = Body(podMissileMesh, podMissileMaterials, PodMissileLength, .42f);
+            bodies[8] = Body(artF2RocketMesh, artF2RocketMaterials, ArtF2RocketLength, .44f);
+            bodies[9] = Body(f2T2RocketMesh, f2T2RocketMaterials, F2T2RocketLength, .44f);
+        }
+
+        // The older baked effects, only for a copy of the game without the recorded cards (CombatFx/efek3*): they need twice the
+        // video memory of the cards.
+        private void LoadAtlases()
+        {
             groundAtlas = AtlasMaterial("ledakan-tanah", 8);
             metalAtlas = AtlasMaterial("benturan-baja", 4);
             artilleryAtlas = AtlasMaterial("artileri-tanah-debu", 8);
@@ -553,26 +595,6 @@ namespace Rts.Ui
                 sand = new Sand[data.BaseStream.Length / 64];
                 for (int i = 0; i < sand.Length; i++) sand[i] = new Sand(data);
             }
-
-            var sphereObject = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            var sphere = sphereObject.GetComponent<MeshFilter>().sharedMesh;
-            sphereObject.SetActive(false);
-            Destroy(sphereObject);
-            cloud = Emitter("Smoke and dust", MaterialOf(1), 4000, null, 0, 2.4f);
-            trailSmoke = Emitter("Continuous projectile smoke", cloud.GetComponent<ParticleSystemRenderer>().sharedMaterial,
-                6400, null, 0, 2.4f);
-            fire = Emitter("Volumetric fire", Glowing(MaterialOf(2), 2.4f), 260, sphere, -.03f, 1.35f, cooling: true);
-            sparks = Emitter("Burning sparks", Glowing(MaterialOf(0), 2.6f), 22000, shard, .85f, .62f);
-            InitializeScoutFx();
-            debris = Emitter("Debris", MaterialOf(0), 24000, shard, 1f, .82f);
-            sandEmitter = Emitter("Baked artillery sand", MaterialOf(0), SandCapacity, shard, 0, 1);
-            sandEmitter.Pause();
-            BuildRocketAsset();
-            BuildF2T2RocketAsset();
-            BuildBazookaRocketAsset();
-            BuildPodMissileAsset();
-            BuildArtF2RocketAsset();
-            BuildCasingAsset();
         }
 
         // Procedural 3D artillery rocket matching F1-T2 Salvo 01..15 (metallic grey fuselage + vivid red warhead + 4 fins).
@@ -1319,15 +1341,7 @@ namespace Rts.Ui
         internal void EndSnapshot()
         {
             for (int i = traceCount; i < traces.Count; i++)
-            {
-                traces[i].Halo.enabled = false;
-                traces[i].Core.enabled = false;
-                if (traces[i].RocketRenderer != null) traces[i].RocketRenderer.enabled = false;
-                if (traces[i].BazookaRenderer != null) traces[i].BazookaRenderer.enabled = false;
-                if (traces[i].PodMissileRenderer != null) traces[i].PodMissileRenderer.enabled = false;
-                if (traces[i].ArtF2RocketRenderer != null) traces[i].ArtF2RocketRenderer.enabled = false;
-                if (traces[i].F2T2RocketRenderer != null) traces[i].F2T2RocketRenderer.enabled = false;
-            }
+                if (traces[i].Body != null) traces[i].Body.enabled = false;
             if (snapshot < nextPrune) return;
             nextPrune = snapshot + 30;
             expired.Clear();
@@ -1350,7 +1364,7 @@ namespace Rts.Ui
                 style = tagged.Style;   // preserve bazooka / pod-rocket / artileri-f2 / roket-t2-f2 flight tagged at Muzzle
                 if (tagged.Style == 7 && tagged.Scale > .1f) meshScale = tagged.Scale;
             }
-            var settings = TracerWidths[style];
+            var settings = Rounds[style];
             Vector3 direction = velocity.normalized;
             if (id >= 0 && flights.TryGetValue(id, out Flight shifted) && shifted.OffsetRange > 0f)
             {
@@ -1363,12 +1377,12 @@ namespace Rts.Ui
                     direction = (point - shifted.Origin).normalized;
             }
             // Thickness follows the barrel class. Grow dash length more gently to retain its shape at RTS zoom.
-            float maxLength = (type.Length == 0 ? 1.4f : settings.x) * Mathf.Sqrt(scale);
+            float maxLength = settings.Length * Mathf.Sqrt(scale);
             float length = maxLength;
             if (id >= 0)
             {
                 if (!flights.TryGetValue(id, out Flight state))
-                    state = new Flight { Origin = point, Previous = point, Style = style };
+                    state = new Flight { Origin = point, Previous = point, Style = style, Smoked = FirstPuff, Passed = clock };
                 if (state.Finished) return;
                 AdvanceTrail(ref state, point);
                 flights[id] = state;
@@ -1376,58 +1390,7 @@ namespace Rts.Ui
                     length = Mathf.Min(length, Mathf.Max(0, Vector3.Dot(point - state.Origin, direction)));
             }
             if (length < .04f || velocity.sqrMagnitude < .0001f) return;
-            if (traceCount == traces.Count)
-            {
-                var rocketGo = new GameObject("Rocket T2 mesh");
-                rocketGo.transform.SetParent(transform, false);
-                rocketGo.AddComponent<MeshFilter>().sharedMesh = rocketMesh;
-                var rr = rocketGo.AddComponent<MeshRenderer>();
-                rr.sharedMaterials = rocketMaterials;
-                rr.shadowCastingMode = ShadowCastingMode.On;
-                rr.receiveShadows = false;
-                rr.enabled = false;
-                var bazGo = new GameObject("Bazooka rocket mesh");
-                bazGo.transform.SetParent(transform, false);
-                bazGo.AddComponent<MeshFilter>().sharedMesh = bazookaRocketMesh;
-                var br = bazGo.AddComponent<MeshRenderer>();
-                br.sharedMaterials = bazookaRocketMaterials;
-                br.shadowCastingMode = ShadowCastingMode.On;
-                br.receiveShadows = false;
-                br.enabled = false;
-                var podGo = new GameObject("Pod missile mesh");
-                podGo.transform.SetParent(transform, false);
-                podGo.AddComponent<MeshFilter>().sharedMesh = podMissileMesh;
-                var pr = podGo.AddComponent<MeshRenderer>();
-                pr.sharedMaterials = podMissileMaterials;
-                pr.shadowCastingMode = ShadowCastingMode.On;
-                pr.receiveShadows = false;
-                pr.enabled = false;
-                var artGo = new GameObject("Artillery F2 rocket mesh");
-                artGo.transform.SetParent(transform, false);
-                artGo.AddComponent<MeshFilter>().sharedMesh = artF2RocketMesh;
-                var ar = artGo.AddComponent<MeshRenderer>();
-                ar.sharedMaterials = artF2RocketMaterials;
-                ar.shadowCastingMode = ShadowCastingMode.On;
-                ar.receiveShadows = false;
-                ar.enabled = false;
-                var f2T2Go = new GameObject("Rocket T2 F2 mesh");
-                f2T2Go.transform.SetParent(transform, false);
-                f2T2Go.AddComponent<MeshFilter>().sharedMesh = f2T2RocketMesh;
-                var f2r = f2T2Go.AddComponent<MeshRenderer>();
-                f2r.sharedMaterials = f2T2RocketMaterials;
-                f2r.shadowCastingMode = ShadowCastingMode.On;
-                f2r.receiveShadows = false;
-                f2r.enabled = false;
-                traces.Add(new Trace
-                {
-                    Halo = CreateTrace(), Core = CreateTrace(),
-                    RocketTransform = rocketGo.transform, RocketRenderer = rr,
-                    BazookaTransform = bazGo.transform, BazookaRenderer = br,
-                    PodMissileTransform = podGo.transform, PodMissileRenderer = pr,
-                    ArtF2RocketTransform = artGo.transform, ArtF2RocketRenderer = ar,
-                    F2T2RocketTransform = f2T2Go.transform, F2T2RocketRenderer = f2r
-                });
-            }
+            if (traceCount == traces.Count) traces.Add(new Trace());
             var trace = traces[traceCount++];
             // Keep tracers readable when the RTS camera zooms out (47 is the default view size).
             float widen = Mathf.Sqrt(Mathf.Max(1f, terrain.View.orthographicSize / 47f));
@@ -1440,20 +1403,43 @@ namespace Rts.Ui
             trace.FromMuzzle = id >= 0 && flights.TryGetValue(id, out drawn) && drawn.FromMuzzle;
             trace.Origin = trace.FromMuzzle ? drawn.Origin : point;
             trace.MaxLength = maxLength;
-            trace.HaloWidth = settings.y * widen * scale;
-            trace.CoreWidth = settings.z * widen * scale;
+            trace.Half = settings.Half * widen * scale * meshScale;
+            trace.Power = settings.Power;
             trace.MeshScale = meshScale;
             trace.Style = style;
-            trace.Blue = type == "smg_biru";
-            trace.Red = type == "smg_merah";
+            (trace.Core, trace.Glow) = type switch
+            {
+                "smg_biru" => (BlueCore, BlueGlow),
+                "smg_merah" => (RedCore, RedGlow),
+                _ => (HotCore, style == 1 ? RifleGlow : style <= 2 ? ShellGlow : FlameGlow),
+            };
             trace.Ball = type == "granat";
             if (trace.Ball)
             {
-                trace.MaxLength = trace.Length = GrenadeBall * widen;
-                trace.CoreWidth = GrenadeBall * widen;
+                (trace.Core, trace.Half) = (BallCore, GrenadeBall * widen);
                 trace.FromMuzzle = false;   // the whole ball shows as soon as it leaves the barrel
             }
+            Dress(trace);
             Draw(trace);
+        }
+
+        // Rockets fly as 3D models; the mesh follows the kind of rocket.
+        private void Dress(Trace trace)
+        {
+            RocketBody body = bodies[trace.Style];
+            if (body == null || trace.BodyStyle == trace.Style) return;
+            if (trace.Body == null)
+            {
+                var owner = new GameObject("Rocket");
+                owner.transform.SetParent(transform, false);
+                owner.AddComponent<MeshFilter>();
+                trace.Body = owner.AddComponent<MeshRenderer>();
+                trace.Body.shadowCastingMode = ShadowCastingMode.On;
+                trace.Body.receiveShadows = false;
+            }
+            trace.Body.GetComponent<MeshFilter>().sharedMesh = body.Mesh;
+            trace.Body.sharedMaterials = body.Materials;
+            trace.BodyStyle = trace.Style;
         }
 
         /// <summary>A squad trooper fired this projectile from offset (metres) beside Recoil's single muzzle.</summary>
@@ -1469,15 +1455,16 @@ namespace Rts.Ui
         {
             int count = 0;
             foreach (var launch in launches) if (launch.Active) count++;
+            foreach (var launcher in launchers) if (launcher.Last > 0f && clock - launcher.Last < 2f) count++;
             return count;
         }
 
-        internal int TestRockets()
+        internal int TestRockets() => Flying(5) + Flying(9);
+
+        private int Flying(int style)
         {
             int count = 0;
-            for (int i = 0; i < traceCount; i++)
-                if ((traces[i].RocketRenderer != null && traces[i].RocketRenderer.enabled) ||
-                    (traces[i].F2T2RocketRenderer != null && traces[i].F2T2RocketRenderer.enabled)) count++;
+            for (int i = 0; i < traceCount; i++) if (traces[i].Shown && traces[i].Style == style) count++;
             return count;
         }
 
@@ -1491,49 +1478,47 @@ namespace Rts.Ui
                 if (fx.AsapQuad.enabled) smokes++;
             }
             for (int i = 0; i < casings.Length; i++) if (casings[i].Active) activeCasings++;
+            if (cards != null) flashes = smokes = cards.Drawn;
             return (testRifleShots, flashes, smokes, activeCasings);
         }
 
         internal (int TotalShots, int ActiveBlasts, int ActiveSmokes, int FlyingRockets, int GroundFlashes) TestBazookaFx()
         {
-            int blasts = 0, smokes = 0, flying = 0;
+            int blasts = 0, smokes = 0;
             foreach (var fx in bazookaEffects)
             {
                 if (!fx.Active) continue;
                 if (fx.ApiQuad.enabled) blasts++;
                 if (fx.AsapQuad.enabled) smokes++;
             }
-            for (int i = 0; i < traceCount; i++)
-                if (traces[i].BazookaRenderer != null && traces[i].BazookaRenderer.enabled) flying++;
-            return (testBazookaShots, blasts, smokes, flying, testLastGroundFlashes);
+            if (cards != null) blasts = smokes = cards.Drawn;
+            return (testBazookaShots, blasts, smokes, Flying(6), testLastGroundFlashes);
         }
 
         internal (int TotalShots, int ActiveBlasts, int ActiveSmokes, int FlyingMissiles, int GroundFlashes) TestPodRocketFx()
         {
-            int blasts = 0, smokes = 0, flying = 0;
+            int blasts = 0, smokes = 0;
             foreach (var fx in podRocketEffects)
             {
                 if (!fx.Active) continue;
                 if (fx.ApiQuad.enabled) blasts++;
                 if (fx.AsapQuad.enabled) smokes++;
             }
-            for (int i = 0; i < traceCount; i++)
-                if (traces[i].PodMissileRenderer != null && traces[i].PodMissileRenderer.enabled) flying++;
-            return (testPodRocketShots, blasts, smokes, flying, testLastGroundFlashes);
+            if (cards != null) blasts = smokes = cards.Drawn;
+            return (testPodRocketShots, blasts, smokes, Flying(7), testLastGroundFlashes);
         }
 
         internal (int TotalShots, int ActiveBlasts, int ActiveSmokes, int FlyingRockets, int GroundFlashes) TestArtF2Fx()
         {
-            int blasts = 0, smokes = 0, flying = 0;
+            int blasts = 0, smokes = 0;
             foreach (var fx in artF2Effects)
             {
                 if (!fx.Active) continue;
                 if (fx.ApiQuad.enabled) blasts++;
                 if (fx.AsapQuad.enabled) smokes++;
             }
-            for (int i = 0; i < traceCount; i++)
-                if (traces[i].ArtF2RocketRenderer != null && traces[i].ArtF2RocketRenderer.enabled) flying++;
-            return (testArtF2Shots, blasts, smokes, flying, testLastGroundFlashes);
+            if (cards != null) blasts = smokes = cards.Drawn;
+            return (testArtF2Shots, blasts, smokes, Flying(8), testLastGroundFlashes);
         }
 
         internal (int T1, int T2, int T3, int T4, int ActiveApi, int ActiveAsap, int GroundFlashes) TestCannonFx()
@@ -1545,6 +1530,7 @@ namespace Rts.Ui
                 if (fx.ApiQuad.enabled) activeApi++;
                 if (fx.AsapQuad.enabled) activeAsap++;
             }
+            if (cards != null) activeApi = activeAsap = cards.Drawn;
             return (testCannonShots[0], testCannonShots[1], testCannonShots[2], testCannonShots[3],
                 activeApi, activeAsap, testLastGroundFlashes);
         }
@@ -1558,6 +1544,7 @@ namespace Rts.Ui
                 if (fx.ApiQuad.enabled) activeApi++;
                 if (fx.AsapQuad.enabled) activeAsap++;
             }
+            if (cards != null) activeApi = activeAsap = cards.Drawn;
             return (testImpactCounts[0], testImpactCounts[1], testImpactCounts[2], testImpactCounts[3],
                 testImpactUnitHits, testImpactBuildingHits, activeApi, activeAsap, testLastGroundFlashes);
         }
@@ -1568,7 +1555,7 @@ namespace Rts.Ui
         {
             origins.Clear();
             for (int i = 0; i < traceCount; i++)
-                if (traces[i].Core.enabled && traces[i].Blue) origins.Add(traces[i].Origin);
+                if (traces[i].Shown && traces[i].Core == BlueCore) origins.Add(traces[i].Origin);
             return origins.Count;
         }
 
@@ -1576,7 +1563,7 @@ namespace Rts.Ui
         {
             heads.Clear();
             for (int i = 0; i < traceCount; i++)
-                if (traces[i].Core.enabled) heads.Add(traces[i].Core.GetPosition(0));
+                if (traces[i].Shown) heads.Add(traces[i].Head);
             return heads.Count;
         }
 
@@ -1588,12 +1575,12 @@ namespace Rts.Ui
             for (int i = 0; i < traceCount; i++)
             {
                 var trace = traces[i];
-                if (!trace.Core.enabled || trace.Style > 2 || trace.MaxLength < TracerWidths[trace.Style].x * 1.4f
+                if (!trace.Shown || trace.Style > 2 || trace.MaxLength < Rounds[trace.Style].Length * 1.4f
                     || trace.Length < trace.MaxLength * .95f) continue;
                 if (count++ == 0)
                 {
-                    head = trace.Core.GetPosition(0);
-                    width = trace.CoreWidth;
+                    head = trace.Head;
+                    width = trace.Half * 2f;
                     length = trace.Length;
                 }
             }
@@ -1613,203 +1600,91 @@ namespace Rts.Ui
             for (int i = 0; i < traceCount; i++) Draw(traces[i]);
         }
 
+        // Where the round is now: moves the body of a rocket and leaves head and length for DrawRounds.
         private void Draw(Trace trace)
         {
             float ahead = TestArrivalTiming ? arrivalBlend - 1f : Mathf.Clamp(tracerClock - trace.Frame, -1.5f, 1.5f);
             TestDrawn++;
             if (!TestArrivalTiming && tracerClock - trace.Frame > 1.5f) TestHeld++;
             Vector3 point = trace.Point + trace.Step * ahead;
-            if (trace.FromMuzzle)
-            {
-                // Out of the barrel: the tail never reaches behind it, the head never behind it either.
-                float flown = Vector3.Dot(point - trace.Origin, trace.Direction);
-                if (flown <= .04f)
-                {
-                    trace.Halo.enabled = trace.Core.enabled = false;
-                    if (trace.RocketRenderer != null) trace.RocketRenderer.enabled = false;
-                    if (trace.BazookaRenderer != null) trace.BazookaRenderer.enabled = false;
-                    if (trace.PodMissileRenderer != null) trace.PodMissileRenderer.enabled = false;
-                    if (trace.ArtF2RocketRenderer != null) trace.ArtF2RocketRenderer.enabled = false;
-                    if (trace.F2T2RocketRenderer != null) trace.F2T2RocketRenderer.enabled = false;
-                    return;
-                }
-                trace.Length = Mathf.Min(trace.MaxLength, flown);
-            }
-            if (trace.Style <= 2)
-            {
-                // Shell: one flat yellowish dash, no halo.
-                trace.Halo.enabled = false;
-                if (trace.RocketRenderer != null) trace.RocketRenderer.enabled = false;
-                if (trace.BazookaRenderer != null) trace.BazookaRenderer.enabled = false;
-                if (trace.PodMissileRenderer != null) trace.PodMissileRenderer.enabled = false;
-                if (trace.ArtF2RocketRenderer != null) trace.ArtF2RocketRenderer.enabled = false;
-                if (trace.F2T2RocketRenderer != null) trace.F2T2RocketRenderer.enabled = false;
-                if (!trace.Dash || trace.BallCurve != trace.Ball)
-                {
-                    trace.Core.widthCurve = trace.Ball ? BallWidth : DashWidth;
-                    trace.Dash = true;
-                    trace.BallCurve = trace.Ball;
-                }
-                if (trace.Ball)
-                {
-                    // Centred on the round: half the ball ahead of the sample point, half behind.
-                    DrawTrace(trace.Core, point + trace.Direction * trace.Length * .5f, trace.Direction, trace.Length,
-                        trace.CoreWidth, GrenadeGlow, GrenadeGlow);
-                    return;
-                }
-                Color dash = trace.Blue ? SmgBlue : trace.Red ? SmgRed : ShellYellow;
-                DrawTrace(trace.Core, point, trace.Direction, trace.Length, trace.CoreWidth, dash, dash);
-                return;
-            }
-            if (trace.Dash) { trace.Core.widthCurve = TaperWidth; trace.Dash = false; trace.BallCurve = false; }
-            if (trace.Style == 5 && trace.RocketRenderer != null)
-            {
-                if (trace.BazookaRenderer != null) trace.BazookaRenderer.enabled = false;
-                if (trace.PodMissileRenderer != null) trace.PodMissileRenderer.enabled = false;
-                if (trace.ArtF2RocketRenderer != null) trace.ArtF2RocketRenderer.enabled = false;
-                if (trace.F2T2RocketRenderer != null) trace.F2T2RocketRenderer.enabled = false;
-                // Actual 3D F1 T2 rocket flying at the head of the projectile, with blazing exhaust flame behind its tail!
-                float zoomScale = Mathf.Lerp(1f, Mathf.Sqrt(Mathf.Max(1f, terrain.View.orthographicSize / 47f)), .45f);
-                float bodyLen = RocketLength * zoomScale;
-                trace.RocketTransform.SetPositionAndRotation(point, Quaternion.LookRotation(trace.Direction, Vector3.up));
-                trace.RocketTransform.localScale = Vector3.one * zoomScale;
-                trace.RocketRenderer.enabled = true;
-
-                float flown = trace.FromMuzzle ? Vector3.Dot(point - trace.Origin, trace.Direction) : bodyLen + trace.MaxLength;
-                float tailDist = Mathf.Min(bodyLen * .95f, Mathf.Max(0f, flown - .12f));
-                Vector3 nozzle = point - trace.Direction * tailDist;
-                float flameLen = Mathf.Min(trace.MaxLength * zoomScale, Mathf.Max(.35f, flown - bodyLen * .35f));
-                var halo = new Color(1f, .46f, .08f, .78f);
-                var core = new Color(1f, .94f, .68f, 1f);
-                DrawTrace(trace.Halo, nozzle, trace.Direction, flameLen, trace.HaloWidth, halo, WithAlpha(halo, 0));
-                DrawTrace(trace.Core, nozzle, trace.Direction, flameLen, trace.CoreWidth, core, WithAlpha(core, 0));
-                return;
-            }
-            if (trace.Style == 6 && trace.BazookaRenderer != null)
-            {
-                if (trace.RocketRenderer != null) trace.RocketRenderer.enabled = false;
-                if (trace.PodMissileRenderer != null) trace.PodMissileRenderer.enabled = false;
-                if (trace.ArtF2RocketRenderer != null) trace.ArtF2RocketRenderer.enabled = false;
-                if (trace.F2T2RocketRenderer != null) trace.F2T2RocketRenderer.enabled = false;
-                // 3D anti-tank bazooka rocket with blazing golden-orange solid-fuel motor exhaust behind tail nozzle!
-                float zoomScale = Mathf.Lerp(1f, Mathf.Sqrt(Mathf.Max(1f, terrain.View.orthographicSize / 47f)), .40f);
-                float bodyLen = BazookaRocketLength * zoomScale;
-                trace.BazookaTransform.SetPositionAndRotation(point, Quaternion.LookRotation(trace.Direction, Vector3.up));
-                trace.BazookaTransform.localScale = Vector3.one * zoomScale;
-                trace.BazookaRenderer.enabled = true;
-
-                float flown = trace.FromMuzzle ? Vector3.Dot(point - trace.Origin, trace.Direction) : bodyLen + trace.MaxLength;
-                float tailDist = Mathf.Min(bodyLen * .94f, Mathf.Max(0f, flown - .08f));
-                Vector3 nozzle = point - trace.Direction * tailDist;
-                float flameLen = Mathf.Min(trace.MaxLength * zoomScale, Mathf.Max(.30f, flown - bodyLen * .30f));
-                var bHalo = new Color(1f, .48f, .08f, .82f);
-                var bCore = new Color(1f, .95f, .72f, 1f);
-                DrawTrace(trace.Halo, nozzle, trace.Direction, flameLen, trace.HaloWidth, bHalo, WithAlpha(bHalo, 0));
-                DrawTrace(trace.Core, nozzle, trace.Direction, flameLen, trace.CoreWidth, bCore, WithAlpha(bCore, 0));
-                return;
-            }
-            if (trace.Style == 7 && trace.PodMissileRenderer != null)
-            {
-                if (trace.RocketRenderer != null) trace.RocketRenderer.enabled = false;
-                if (trace.BazookaRenderer != null) trace.BazookaRenderer.enabled = false;
-                if (trace.ArtF2RocketRenderer != null) trace.ArtF2RocketRenderer.enabled = false;
-                if (trace.F2T2RocketRenderer != null) trace.F2T2RocketRenderer.enabled = false;
-                // 3D homing pod/rail missile with blazing golden-orange exhaust strictly behind its tail nozzle!
-                float unitMul = trace.MeshScale > .1f ? trace.MeshScale : 1f;
-                float zoomScale = Mathf.Lerp(1f, Mathf.Sqrt(Mathf.Max(1f, terrain.View.orthographicSize / 47f)), .42f) * unitMul;
-                float bodyLen = PodMissileLength * zoomScale;
-                trace.PodMissileTransform.SetPositionAndRotation(point, Quaternion.LookRotation(trace.Direction, Vector3.up));
-                trace.PodMissileTransform.localScale = Vector3.one * zoomScale;
-                trace.PodMissileRenderer.enabled = true;
-
-                float flown = trace.FromMuzzle ? Vector3.Dot(point - trace.Origin, trace.Direction) : bodyLen + trace.MaxLength;
-                float tailDist = Mathf.Min(bodyLen * .94f, Mathf.Max(0f, flown - .08f));
-                Vector3 nozzle = point - trace.Direction * tailDist;
-                float flameLen = Mathf.Min(trace.MaxLength * zoomScale, Mathf.Max(.34f, flown - bodyLen * .28f));
-                var pHalo = new Color(1f, .47f, .08f, .84f);
-                var pCore = new Color(1f, .95f, .74f, 1f);
-                DrawTrace(trace.Halo, nozzle, trace.Direction, flameLen, trace.HaloWidth * unitMul, pHalo, WithAlpha(pHalo, 0));
-                DrawTrace(trace.Core, nozzle, trace.Direction, flameLen, trace.CoreWidth * unitMul, pCore, WithAlpha(pCore, 0));
-                return;
-            }
-            if (trace.Style == 8 && trace.ArtF2RocketRenderer != null)
-            {
-                if (trace.RocketRenderer != null) trace.RocketRenderer.enabled = false;
-                if (trace.BazookaRenderer != null) trace.BazookaRenderer.enabled = false;
-                if (trace.PodMissileRenderer != null) trace.PodMissileRenderer.enabled = false;
-                if (trace.F2T2RocketRenderer != null) trace.F2T2RocketRenderer.enabled = false;
-                // 3D F2 artillery barrage rocket arcing along indirect trajectory with blazing motor flame behind nozzle!
-                float zoomScale = Mathf.Lerp(1f, Mathf.Sqrt(Mathf.Max(1f, terrain.View.orthographicSize / 47f)), .44f);
-                float bodyLen = ArtF2RocketLength * zoomScale;
-                trace.ArtF2RocketTransform.SetPositionAndRotation(point, Quaternion.LookRotation(trace.Direction, Vector3.up));
-                trace.ArtF2RocketTransform.localScale = Vector3.one * zoomScale;
-                trace.ArtF2RocketRenderer.enabled = true;
-
-                float flown = trace.FromMuzzle ? Vector3.Dot(point - trace.Origin, trace.Direction) : bodyLen + trace.MaxLength;
-                float tailDist = Mathf.Min(bodyLen * .94f, Mathf.Max(0f, flown - .10f));
-                Vector3 nozzle = point - trace.Direction * tailDist;
-                float flameLen = Mathf.Min(trace.MaxLength * zoomScale, Mathf.Max(.38f, flown - bodyLen * .25f));
-                var aHalo = new Color(1f, .48f, .08f, .86f);
-                var aCore = new Color(1f, .96f, .74f, 1f);
-                DrawTrace(trace.Halo, nozzle, trace.Direction, flameLen, trace.HaloWidth, aHalo, WithAlpha(aHalo, 0));
-                DrawTrace(trace.Core, nozzle, trace.Direction, flameLen, trace.CoreWidth, aCore, WithAlpha(aCore, 0));
-                return;
-            }
-            if (trace.Style == 9 && trace.F2T2RocketRenderer != null)
-            {
-                if (trace.RocketRenderer != null) trace.RocketRenderer.enabled = false;
-                if (trace.BazookaRenderer != null) trace.BazookaRenderer.enabled = false;
-                if (trace.PodMissileRenderer != null) trace.PodMissileRenderer.enabled = false;
-                if (trace.ArtF2RocketRenderer != null) trace.ArtF2RocketRenderer.enabled = false;
-                // 3D F2 T2 MLRS rocket physically roaring straight out of its tube with blazing motor jet behind nozzle!
-                float zoomScale = Mathf.Lerp(1f, Mathf.Sqrt(Mathf.Max(1f, terrain.View.orthographicSize / 47f)), .44f);
-                float bodyLen = F2T2RocketLength * zoomScale;
-                trace.F2T2RocketTransform.SetPositionAndRotation(point, Quaternion.LookRotation(trace.Direction, Vector3.up));
-                trace.F2T2RocketTransform.localScale = Vector3.one * zoomScale;
-                trace.F2T2RocketRenderer.enabled = true;
-
-                float flown = trace.FromMuzzle ? Vector3.Dot(point - trace.Origin, trace.Direction) : bodyLen + trace.MaxLength;
-                float tailDist = Mathf.Min(bodyLen * .94f, Mathf.Max(0f, flown - .10f));
-                Vector3 nozzle = point - trace.Direction * tailDist;
-                float flameLen = Mathf.Min(trace.MaxLength * zoomScale, Mathf.Max(.42f, flown - bodyLen * .25f));
-                var fHalo = new Color(1f, .46f, .07f, .88f);
-                var fCore = new Color(1f, .95f, .72f, 1f);
-                DrawTrace(trace.Halo, nozzle, trace.Direction, flameLen, trace.HaloWidth, fHalo, WithAlpha(fHalo, 0));
-                DrawTrace(trace.Core, nozzle, trace.Direction, flameLen, trace.CoreWidth, fCore, WithAlpha(fCore, 0));
-                return;
-            }
-            if (trace.RocketRenderer != null) trace.RocketRenderer.enabled = false;
-            if (trace.BazookaRenderer != null) trace.BazookaRenderer.enabled = false;
-            if (trace.PodMissileRenderer != null) trace.PodMissileRenderer.enabled = false;
-            if (trace.ArtF2RocketRenderer != null) trace.ArtF2RocketRenderer.enabled = false;
-            if (trace.F2T2RocketRenderer != null) trace.F2T2RocketRenderer.enabled = false;
-            var rHalo = new Color(1, .55f, .17f, .62f);
-            var rCore = new Color(1, .94f, .73f, 1);
-            DrawTrace(trace.Halo, point, trace.Direction, trace.Length, trace.HaloWidth, rHalo, WithAlpha(rHalo, 0));
-            DrawTrace(trace.Core, point, trace.Direction, trace.Length, trace.CoreWidth, rCore, WithAlpha(rCore, 0));
+            // Out of the barrel: the tail never reaches behind it, the head never behind it either.
+            float flown = trace.FromMuzzle ? Vector3.Dot(point - trace.Origin, trace.Direction) : 1000f;
+            RocketBody body = bodies[trace.Style];
+            trace.Shown = flown > .04f;
+            if (trace.Body != null) trace.Body.enabled = trace.Shown && body != null;
+            if (!trace.Shown) return;
+            (trace.Head, trace.Length) = (point, Mathf.Min(trace.MaxLength, flown));
+            if (body == null) return;
+            float zoom = Mathf.Lerp(1f, Mathf.Sqrt(Mathf.Max(1f, terrain.View.orthographicSize / 47f)), body.Zoom) * trace.MeshScale;
+            float length = body.Length * zoom;
+            trace.Body.transform.SetPositionAndRotation(point, Quaternion.LookRotation(trace.Direction, Vector3.up));
+            trace.Body.transform.localScale = Vector3.one * zoom;
+            trace.Head = point - trace.Direction * Mathf.Min(length * body.Nozzle, Mathf.Max(0f, flown - .1f));
+            trace.Length = Mathf.Min(trace.MaxLength * zoom, Mathf.Max(.35f, flown - length * .3f));
         }
 
-        private LineRenderer CreateTrace()
+        // Light of everything in flight, the smoke behind shells, and the lamps of rocket motors.
+        private void DrawRounds(ref int flashCount)
         {
-            var line = new GameObject("Projectile tracer").AddComponent<LineRenderer>();
-            line.transform.SetParent(transform, false);
-            line.sharedMaterial = tracer;
-            line.positionCount = 3;
-            line.shadowCastingMode = ShadowCastingMode.Off;
-            line.widthCurve = TaperWidth;
-            return line;
+            int lamps = 0;
+            for (int i = 0; i < traceCount; i++)
+            {
+                Trace trace = traces[i];
+                if (!trace.Shown) continue;
+                if (trace.Ball) { beams.Ball(trace.Head, trace.Half, trace.Power, trace.Core, trace.Glow); continue; }
+                if (trace.Style <= 2)
+                {
+                    beams.Streak(trace.Head, trace.Head - trace.Direction * trace.Length, trace.Half, trace.Power, trace.Core, trace.Glow);
+                    continue;
+                }
+                // The flame flutters; size 1 = a heavy artillery rocket.
+                float flutter = Mathf.PerlinNoise(clock * 19f, i * 7.31f), size = Rounds[trace.Style].Half / .34f * trace.MeshScale;
+                beams.Streak(trace.Head + trace.Direction * .15f, trace.Head - trace.Direction * (trace.Length * Mathf.Lerp(.75f, 1.2f, flutter)),
+                    trace.Half, trace.Power * Mathf.Lerp(.8f, 1.2f, flutter), trace.Core, trace.Glow);
+                cards?.Shine(trace.Head, 2f * size, FlameHalo);
+                if (lamps == MaxRocketFlightLights) continue;
+                while (rocketLamps.Count <= lamps)
+                {
+                    var made = new GameObject("Rocket flight light").AddComponent<Light>();
+                    made.transform.SetParent(transform, false);
+                    made.type = LightType.Point;
+                    made.shadows = LightShadows.None;
+                    made.color = new Color(1f, .60f, .14f);
+                    rocketLamps.Add(made);
+                }
+                var lamp = rocketLamps[lamps++];
+                lamp.range = 4.5f + 5.5f * size;
+                lamp.transform.position = trace.Head;
+                lamp.intensity = (12f + 13f * size) * Mathf.Lerp(.85f, 1.1f, flutter);
+                lamp.enabled = true;
+                LightGround(lamp, ref flashCount);
+            }
+            for (int i = lamps; i < rocketLamps.Count; i++) rocketLamps[i].enabled = false;
+            for (int i = 0; i < wakes.Length; i++)
+            {
+                ref Wake wake = ref wakes[i];
+                if (wake.Serial == 0) continue;
+                float age = (clock - wake.Last) / WakeLife;
+                if (age >= 1f) { wake.Serial = 0; continue; }
+                beams.Smoke(wake.From, wake.To, (clock - wake.Born) / WakeLife, age, wake.Size, WakeOpacity, WakeColour, wake.Serial % 97 * .71f);
+            }
         }
 
-        private static void DrawTrace(LineRenderer line, Vector3 point, Vector3 direction, float length, float width,
-            Color head, Color tail)
+        // The terrain shader takes its firelight from a list of its own (GroundFlash.hlsl): the eight strongest lights.
+        private void LightGround(Light lamp, ref int flashCount)
         {
-            line.enabled = true;
-            line.widthMultiplier = width;
-            line.startColor = head;
-            line.endColor = tail;
-            line.SetPosition(0, point);
-            line.SetPosition(1, point - direction * length * .13f);
-            line.SetPosition(2, point - direction * length);
+            float weight = lamp.intensity * lamp.range;
+            int slot = flashCount;
+            if (flashCount < MaxLaunchLights) flashCount++;
+            else
+            {
+                slot = 0;
+                for (int i = 1; i < MaxLaunchLights; i++) if (flashWeights[i] < flashWeights[slot]) slot = i;
+                if (weight <= flashWeights[slot]) return;
+            }
+            Vector3 p = lamp.transform.position;
+            flashPositions[slot] = new Vector4(p.x, p.y, p.z, 1f / (lamp.range * lamp.range));
+            (flashPowers[slot], flashWeights[slot]) = (lamp.intensity, weight);
         }
 
         internal void FinishProjectile(int id, Vector3 impact)
@@ -1826,61 +1701,65 @@ namespace Rts.Ui
         private void AdvanceTrail(ref Flight state, Vector3 point)
         {
             state.Frame = snapshot;
-            // Shells (cannon, small gun, artillery) leave a thin, faint smoke line from the gun to the target that
-            // vanishes in about half a second. Rockets keep their thicker, longer trail.
             Vector3 from = state.Previous;
             float length = Vector3.Distance(from, point);
             if (length > .001f && length < 46f)
             {
-                var profile = SmokeProfiles[state.Style];
-                Vector3 pFrom = from, pTo = point;
-                if (state.Style is 5 or 6 or 7 or 8 or 9)
-                {
-                    // Emit rocket wake strictly from the tail nozzle with organic lateral curl so it widens naturally.
-                    float rLen = state.Style == 6 ? BazookaRocketLength
-                        : state.Style == 7 ? PodMissileLength * (state.Scale > .1f ? state.Scale : 1f)
-                        : state.Style == 8 ? ArtF2RocketLength
-                        : state.Style == 9 ? F2T2RocketLength
-                        : RocketLength;
-                    Vector3 dir = (point - from) / length;
-                    float backFrom = Mathf.Min(rLen * .92f, Mathf.Max(0f, Vector3.Dot(from - state.Origin, dir)));
-                    float backTo = Mathf.Min(rLen * .92f, Mathf.Max(0f, Vector3.Dot(point - state.Origin, dir)));
-                    pFrom = from - dir * backFrom;
-                    pTo = point - dir * backTo;
-                }
-                int count = Mathf.Min(Mathf.CeilToInt(length / profile.Spacing), TrailSamplesPerSegment);
-                // Cover the entire sample interval even when the particle budget reduces its density.
-                float diameter = Mathf.Max(profile.Diameter, length / count * 1.45f);
-                var tint = WithAlpha(WhiteSmoke, profile.Opacity);
-                Vector3 drift = Wind * (state.Style == 2 ? .85f : .65f);
-                for (int i = 0; i < count; i++)
-                {
-                    Vector3 puffVel = drift;
-                    float puffSize = diameter * (state.Style <= 2 ? .5f : 1f);
-                    if (state.Style is 5 or 6 or 7 or 8 or 9)
-                    {
-                        float curl = state.Style == 6 ? .22f : state.Style == 7 ? .25f : state.Style == 8 ? .28f : state.Style == 9 ? .30f : .36f;
-                        puffVel += new Vector3(Range(dustRandom, -curl, curl), Range(dustRandom, .04f, .26f), Range(dustRandom, -curl, curl));
-                        puffSize *= Range(dustRandom, .86f, 1.20f);
-                    }
-                    Emit(trailSmoke, Vector3.Lerp(pFrom, pTo, (i + .5f) / count), puffVel,
-                        puffSize,
-                        state.Style <= 2 ? .4f : TracerWidths[state.Style].w,
-                        state.Style <= 2 ? WithAlpha(GunSmoke, .1f) : tint);
-                }
+                // The drawn round runs a little behind the newest sample: when will it pass this point?
+                float now = clock + Mathf.Clamp((snapshot - tracerClock) / 30f, 0f, .1f);
+                if (state.Style is 0 or 2) ExtendWake(ref state, point, now);
+                else if (state.Style > 2 && cards != null) SmokeTrail(ref state, point, length, now);
+                else if (state.Style > 2) ParticleTrail(state, point, length);
+                (state.Passed, state.Flown) = (now, state.Flown + length);
             }
             state.Previous = point;
         }
 
+        // Shells leave a thin, faint smoke line from the gun to the target that is gone in under a second.
+        private void ExtendWake(ref Flight state, Vector3 point, float now)
+        {
+            ref Wake wake = ref wakes[state.Wake % wakes.Length];
+            if (state.Wake != 0 && wake.Serial == state.Wake && now - wake.Born < WakePiece)
+            {
+                (wake.To, wake.Last) = (point, now);
+                return;
+            }
+            state.Wake = ++wakeSerial;
+            wakes[wakeSerial % wakes.Length] = new Wake
+            {
+                Serial = wakeSerial, From = state.Previous, To = point, Born = state.Passed, Last = now,
+                Size = Mathf.Clamp(Mathf.Sqrt(state.Scale > .1f ? state.Scale : 1f), .7f, 1.4f),
+            };
+        }
+
+        // Rocket smoke without the recorded cards: puffs behind the nozzle with some lateral curl, so the tail widens naturally.
+        private void ParticleTrail(in Flight state, Vector3 point, float length)
+        {
+            var profile = SmokeProfiles[state.Style - 3];
+            Vector3 from = state.Previous, way = (point - from) / length;
+            float body = (bodies[state.Style]?.Length ?? 0f) * (state.Style == 7 && state.Scale > .1f ? state.Scale : 1f) * .92f;
+            from -= way * Mathf.Min(body, Mathf.Max(0f, Vector3.Dot(from - state.Origin, way)));
+            point -= way * Mathf.Min(body, Mathf.Max(0f, Vector3.Dot(point - state.Origin, way)));
+            int count = Mathf.Min(Mathf.CeilToInt(length / profile.Spacing), TrailSamplesPerSegment);
+            // Cover the entire sample interval even when the particle budget reduces its density.
+            float diameter = Mathf.Max(profile.Diameter, length / count * 1.45f);
+            for (int i = 0; i < count; i++)
+                Emit(trailSmoke, Vector3.Lerp(from, point, (i + .5f) / count),
+                    Wind * .65f + new Vector3(Range(dustRandom, -.3f, .3f), Range(dustRandom, .04f, .26f), Range(dustRandom, -.3f, .3f)),
+                    diameter * Range(dustRandom, .86f, 1.2f), profile.Life, WithAlpha(WhiteSmoke, profile.Opacity));
+        }
+
         // smoke < 1: lighter gun smoke (squad troopers: six small guns firing in turn).
         // cannonTier: 1..4 selects baked 4-tier tank cannon VFX (0 = auto by style/scale).
+        // rapid: autocannon (Riot Tank F1), drawn as a large machine-gun flash instead of a full cannon blast per round.
         internal void Muzzle(int id, Vector3 point, Vector3 direction, float scale, string style, int seed,
-            float smoke = 1f, int cannonTier = 0)
+            float smoke = 1f, int cannonTier = 0, bool rapid = false)
         {
             int type = Style(style);
             if (id >= 0)
                 flights[id] = new Flight { Origin = point, Previous = point, Frame = snapshot, Born = snapshot,
-                    Style = type, Scale = scale, FromMuzzle = true };
+                    Style = type, Scale = scale, FromMuzzle = true, Smoked = FirstPuff, Passed = clock };
+            if (cards != null) { Discharge(type, style, point, direction, scale, seed, smoke, cannonTier, rapid); return; }
             if (type is 5 or 9) return;   // the baked launch (RocketLaunch) carries the flames, backblast and smoke
             if (type == 8 && artF2Data != null)
             {
@@ -2070,6 +1949,7 @@ namespace Rts.Ui
         /// baked launch at the battery (it stands still while firing, so the effect stays where it started).</summary>
         internal void RocketLaunch(Transform unit, bool f2 = false)
         {
+            if (cards != null) return;    // every rocket brings its own launch (Discharge)
             LaunchData data = f2 && launchF2Data != null ? launchF2Data : launchData;
             Material[][] pages = f2 && launchF2Pages != null ? launchF2Pages : launchPages;
             if (data == null || pages == null || unit == null) return;
@@ -2199,9 +2079,7 @@ namespace Rts.Ui
                         + Vector3.up * Mathf.Lerp(curve.z[i], curve.z[i + 1], f);
                     lamp.transform.position = p;
                     lamp.intensity = watt * WattToIntensity;
-                    if (flashCount >= MaxLaunchLights) continue;
-                    flashPositions[flashCount] = new Vector4(p.x, p.y, p.z, 1f / (lamp.range * lamp.range));
-                    flashPowers[flashCount++] = lamp.intensity;
+                    LightGround(lamp, ref flashCount);
                 }
                 launch.Active = alive;
                 if (alive) continue;
@@ -2464,7 +2342,7 @@ namespace Rts.Ui
                     null, ShadowCastingMode.Off, false);
         }
 
-        private void IlluminateBazooka(Vector3 position, float peak, float range, float lifetime, Color color)
+        private void IlluminateBazooka(Vector3 position, float peak, float range, float lifetime, Color color, bool ground = true)
         {
             LaunchLight flash = lights.Find(light => !light.Source.enabled);
             if (flash == null && lights.Count < MaxLaunchLights)
@@ -2484,7 +2362,7 @@ namespace Rts.Ui
             }
             flash.Born = ImpactStart;
             flash.Ground = false;
-            flash.TerrainGlow = true;   // feeds directly into GroundFlash.hlsl to illuminate the terrain surface!
+            flash.TerrainGlow = ground;   // the terrain takes its (always warm) firelight from GroundFlash.hlsl
             flash.Lifetime = lifetime;
             flash.Peak = peak;
             flash.Source.color = color;
@@ -2835,57 +2713,11 @@ namespace Rts.Ui
         }
 
         // Moving golden-orange motor light under flying 3D bazooka, pod, and F2 artillery rockets (units + terrain!).
-        private void UpdateBazookaRocketLights(ref int flashCount)
-        {
-            int used = 0;
-            for (int i = 0; i < traceCount && used < MaxRocketFlightLights; i++)
-            {
-                var tr = traces[i];
-                bool isBaz = tr.Style == 6 && tr.BazookaRenderer != null && tr.BazookaRenderer.enabled;
-                bool isPod = tr.Style == 7 && tr.PodMissileRenderer != null && tr.PodMissileRenderer.enabled;
-                bool isArtF2 = tr.Style == 8 && tr.ArtF2RocketRenderer != null && tr.ArtF2RocketRenderer.enabled;
-                bool isF2T2 = tr.Style == 9 && tr.F2T2RocketRenderer != null && tr.F2T2RocketRenderer.enabled;
-                if (!isBaz && !isPod && !isArtF2 && !isF2T2) continue;
-                while (bazookaFlightLights.Count <= used)
-                {
-                    var lamp = new GameObject("Rocket flight light").AddComponent<Light>();
-                    lamp.transform.SetParent(transform, false);
-                    lamp.type = LightType.Point;
-                    lamp.shadows = LightShadows.None;
-                    lamp.color = new Color(1f, .60f, .14f);
-                    lamp.range = 8.0f;
-                    lamp.enabled = false;
-                    bazookaFlightLights.Add(lamp);
-                }
-                float mul = isPod && tr.MeshScale > .1f ? tr.MeshScale : 1f;
-                Vector3 tailPos = isBaz
-                    ? tr.BazookaTransform.position - tr.Direction * .55f
-                    : isArtF2
-                        ? tr.ArtF2RocketTransform.position - tr.Direction * .75f
-                        : isF2T2
-                            ? tr.F2T2RocketTransform.position - tr.Direction * 1.45f
-                            : tr.PodMissileTransform.position - tr.Direction * (.65f * mul);
-                float flick = .90f + .12f * Mathf.Sin(clock * 46f + used * 2.1f);
-                float power = (isF2T2 ? 26f : isArtF2 ? 23f : isPod ? 21f : 18f) * flick;
-                var light = bazookaFlightLights[used++];
-                light.range = isF2T2 ? 10.5f : isArtF2 ? 8.8f : isPod ? 8.4f : 7.8f;
-                light.transform.position = tailPos;
-                light.intensity = power;
-                light.enabled = true;
-                if (flashCount < MaxLaunchLights)
-                {
-                    flashPositions[flashCount] = new Vector4(tailPos.x, tailPos.y, tailPos.z, 1f / (light.range * light.range));
-                    flashPowers[flashCount++] = power;
-                }
-            }
-            for (int j = used; j < bazookaFlightLights.Count; j++) bazookaFlightLights[j].enabled = false;
-        }
-
         internal bool SurfaceImpact(int projectileId, Vector3 point, Vector3 normal, Vector3 incomingHint,
-            float scaleHint, bool isBuilding, int seed, ImpactClass fallback, Dictionary<string, Transform> scout = null)
+            float scaleHint, bool isBuilding, int seed, ImpactClass fallback, Dictionary<string, Transform> scout = null, int blast = 0)
         {
             bool ready = impactData?.classes != null && impactData.classes.Length >= 4;
-            if (!ready && scout == null) return false;
+            if (cards == null && !ready && scout == null) return false;
             Flight flight = default;
             bool hasFlight = projectileId >= 0 && flights.TryGetValue(projectileId, out flight);
             ImpactClass kind = fallback;
@@ -2936,9 +2768,14 @@ namespace Rts.Ui
             testImpactCounts[kindIdx]++;
             if (isBuilding) testImpactBuildingHits++; else testImpactUnitHits++;
 
+            if (cards != null)
+            {
+                Struck(kind, point, surfNorm, incoming, blast, isBuilding, scout, r);
+                return true;
+            }
             if (scout != null && !isBuilding)
             {
-                ScoutHit(scout, ref point, incoming, surfNorm, scale, r);
+                ScoutHit(scout, ref point, incoming, ref surfNorm, scale, r);
                 if (ready && kind is ImpactClass.Roket or ImpactClass.Artileri)
                     SpawnImpactFx(kindIdx, point, scale, false, (seed & 1) == 0 ? 1f : -1f);
                 return true;
@@ -3144,7 +2981,7 @@ namespace Rts.Ui
             point.y = terrain.SurfaceHeight(point);
             if (kind < 2)
             {
-                if (!GroundImpact(point, kind == 0 ? 1.1f : .85f))
+                if (!GroundHit(point, kind == 0 ? 40 : 20, 7) && !GroundImpact(point, kind == 0 ? 1.1f : .85f))
                     Debug.LogError("V5 ground impact atlas missing.");
             }
             else Death(point, kind == 3 ? 6f : 3.8f, kind == 3, 7, kind == 4);
@@ -3174,11 +3011,18 @@ namespace Rts.Ui
                 Emit(cloud, point + normal * .4f, Wind, 1.12f, Range(r, 2.4f, 4.5f), WithAlpha(BlackSmoke, .8f));
         }
 
-        // energy = Faction 1 T2 machine (secret energy core): teal blast instead of the fuel fire.
+        // energy = Faction 1 T2 machine (secret energy core): teal blast instead of the fuel fire. Buildings: radius is .55 of the
+        // footprint; the recorded collapse is drawn by Collapse.
         internal void Death(Vector3 point, float radius, bool building, int seed, bool energy = false)
         {
             var r = new Random(seed);
             point.y = terrain.SurfaceHeight(point);
+            if (cards != null)
+            {
+                if (building) Collapse(point, radius / .55f, seed);
+                else UnitBlast(point, radius / 3.8f, radius / 3.8f, energy, r);
+                return;
+            }
             // Paket-5 blasts replace the procedural fireball and smoke; 3D sparks and debris stay on top.
             // Reference sizes: a light tank dies with radius 3.8, the building blast matches a ~11 m footprint.
             bool baked = building
@@ -3207,6 +3051,7 @@ namespace Rts.Ui
             var r = new Random(seed);
             point.y = terrain.SurfaceHeight(point);
             var chest = point + Vector3.up * 1.15f;
+            if (cards != null) { SuitBlast(chest, r); return; }
             if (!Blast(rocketBlast, point, SmallRocketBlastScale * .58f))
                 Flash(r, chest, .95f, .38f, 4, .45f);
             Illuminate(chest, .95f, false);
@@ -3249,7 +3094,7 @@ namespace Rts.Ui
         private void Atlas(Material material, Vector3 point, float life, float halfSize, float height,
             float bias, int frames, bool artillery = false, bool groundAnchored = false)
         {
-            if (material.mainTexture == null) return;
+            if (material == null || material.mainTexture == null) return;
             AtlasBurst burst = atlases.Find(value => !value.Renderer.enabled);
             if (burst == null && atlases.Count >= 64) return;   // rocket salvos land many at once
             if (burst == null)
@@ -3302,14 +3147,11 @@ namespace Rts.Ui
                 light.Source.enabled = fade > 0;
                 float power = light.Ground ? ImpactPower((clock - light.Born) * 30f) : fade * fade;
                 light.Source.intensity = light.Peak * power;
-                if ((!light.Ground && !light.TerrainGlow) || power <= 0 || count >= MaxLaunchLights) continue;
-                Vector3 p = light.Source.transform.position;
-                float radius = light.Source.range;
-                flashPositions[count] = new Vector4(p.x, p.y, p.z, 1f / (radius * radius));
-                flashPowers[count++] = light.Source.intensity;
+                if ((light.Ground || light.TerrainGlow) && power > 0f) LightGround(light.Source, ref count);
             }
             UpdateLaunches(ref count);
-            UpdateBazookaRocketLights(ref count);
+            DrawRounds(ref count);
+            UpdateBlastLights(ref count);
             testLastGroundFlashes = count;
             Shader.SetGlobalFloat(FlashCount, count);
             if (count > 0)
@@ -3325,6 +3167,8 @@ namespace Rts.Ui
             UpdateArtF2Fx(camera);
             UpdateCannonFx(camera);
             UpdateImpactFx(camera);
+            beams.Draw(camera);
+            cards?.Draw(camera, clock);
             UpdateCasings(dt);
             bool hadSand = sandCount > 0;
             sandCount = 0;
@@ -3444,7 +3288,7 @@ namespace Rts.Ui
 
         private static void Spray(ParticleSystem system, Random r, Vector3 point, int count, float minSpeed,
             float maxSpeed, float minSize, float maxSize, float minLife, float maxLife, Color tint,
-            Vector3 bias, float minRise, float influence, float stretch = 1)
+            Vector3 bias, float minRise, float influence, float stretch = 1, float ahead = 0)
         {
             int available = system.main.maxParticles - system.particleCount;
             count = Mathf.Min(count, available);
@@ -3453,7 +3297,7 @@ namespace Rts.Ui
                 Vector3 direction = (Direction(r, minRise) + bias * influence).normalized;
                 float speed = Mathf.Lerp(minSpeed, maxSpeed, Mathf.Pow(Range(r, 0, 1), 1.8f));
                 float size = Range(r, minSize, maxSize);
-                Vector3 start = point + Direction(r, -.4f) * Range(r, .01f, .16f);
+                Vector3 start = point + Direction(r, -.4f) * Range(r, .01f, .16f) + direction * (ahead * Range(r, .3f, 1f));
                 var shaded = tint * Range(r, .72f, 1.25f);
                 shaded.a = tint.a;
                 Emit(system, start, direction * speed, size, Range(r, minLife, maxLife), shaded, stretch,
@@ -3482,6 +3326,8 @@ namespace Rts.Ui
         private static Color WithAlpha(Color color, float alpha) => new(color.r, color.g, color.b, alpha);
         private void OnDestroy()
         {
+            cards?.Dispose();
+            beams?.Dispose();
             foreach (var asset in assets) Destroy(asset);
         }
     }
