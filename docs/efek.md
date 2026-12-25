@@ -49,7 +49,7 @@ Ukuran yang sama dipakai untuk kilat di badan unit (`HullHits`) dan di tembok (`
 
 - Potongan asli unit (turret, laras, roda) dan serpihan gosong tetap terlempar, diam sebentar, lalu tenggelam.
 - Kendaraan Tech 2 fraksi 1 mendapat kilat teal dari inti energinya.
-- Prajurit Infantry Squad F2 (`robot_infanteri_f2`) meledak kalau mati: ledakan kelas kecil dengan ukuran ±0,5, badannya habis di kilat, dan 17 bagian lain terlempar gosong lalu tenggelam setelah 9 detik. Yang mati bersamaan meledak susul-menyusul. Kodenya `TrooperBlast` di `TieredCombatEffects.cs` dan `Burst`/`Fly` di `SquadTroopers.cs`. Regu yang berkas klipnya punya `death_a` tetap jatuh seperti biasa.
+- Prajurit Infantry Squad F2 (`robot_infanteri_f2`) meledak kalau mati: ledakan kelas kecil dengan ukuran ±0,5, badannya habis di kilat, dan 17 bagian lain terlempar gosong lalu tenggelam setelah 9 detik. Yang mati bersamaan meledak susul-menyusul. Kodenya `TrooperBlast` di `TieredCombatEffects.cs` dan `Burst`/`Fly` di `SquadTroopers.cs`. Regu yang berkas klipnya punya `death_a` tetap jatuh seperti biasa. Anti-Armour Squad F2 (`robot_roket_f2`) sama: peluncurnya ikut terlempar, roket di dalamnya tidak.
 - Peluru yang mengenai prajurit itu memercikkan api di badannya, sama dengan kendaraan (`BodyAt` di `SquadTroopers.cs`).
 - Bangunan: `CollapseOf` menghitung ukuran debu dari lebar tapaknya. Modelnya turun dan miring 7° di dalam debu itu, lalu tersisa tiga titik api.
 
@@ -58,7 +58,7 @@ Ukuran yang sama dipakai untuk kilat di badan unit (`HullHits`) dan di tembok (`
 - **Warna, terang api, tebal debu:** `setelan` di `kemas.py`, lalu `halaman.py` (±5 menit) dan `pasang.py`. Simulasi tidak perlu diulang selama rekaman `.npz` masih ada.
 - **Bentuk atau kecepatan:** ubah `resep.py`, rekam ulang resep itu dengan `kartu.py`, lalu kemas dan pasang. Rekaman `.npz` (±8 GB) tidak disimpan permanen. Merekam ulang semuanya ±25 menit.
 - **Kilat laras:** `Cannons` (meriam per kelas), `RapidFlash` (Riot Tank F1), dan `Discharge` di `TieredCombatEffects.cs`.
-- **Roket:** tabel `Rockets` (luncuran, ekor, cahaya) dan `Rounds` di `CombatEffects.cs`.
+- **Roket:** tabel `Rockets` (luncuran, ekor, cahaya) dan `Rounds` di `CombatEffects.cs`. Gaya `bazooka_f2` untuk peluncur berlubang belakang (Anti-Armour Squad F2): api dan asapnya keluar di titik `buang`, moncongnya hanya dapat kilat kecil (`vent` di `LaunchRocket`), dan yang terbang adalah model roketnya sendiri (`TubeRocket`).
 
 Urutan perintahnya:
 
@@ -86,14 +86,15 @@ Tahap di `MapEditorCheck`:
 
 - `efeksinematik`: unit hancur, bangunan runtuh, roket, dan perang kecil dengan unit sungguhan. Isi `map` dengan `mati`, `bangunan`, `roket`, atau `perang` untuk menjalankan satu bagian saja.
 - `prajuritf2`: Infantry Squad F2 kena tembak dan meledak, lengkap dengan film dan suaranya di `Logs/RtsUiCheck/regu-f2-*.mp4`. Bagiannya `model`, `pose`, `tembak`, `kena`, `mati`, `kabut` (musuh yang masuk kabut dan regu yang dihapus tidak boleh meledak), `pulih`, `film`. Dua bagian lagi hanya jalan kalau disebut: `barak` (keluar dari Barracks) dan `beban` (waktu per frame untuk 12 regu, dibandingkan dengan regu F1).
-- `efektingkat`: lima ukuran × tiga variasi, jarak dekat, delapan arah laras, memori, dan biaya layar ramai.
+- `bazookaf2`: tahap yang sama untuk Anti-Armour Squad F2 (`bazooka-f2-*.mp4`), ditambah bagian `roket`: jeda 2 detik, isi ulang 5 detik, isi ulang sambil lari, dan isi ulang waktu sasarannya sudah habis.
+- `efektingkat`: lima ukuran × tiga variasi, jarak dekat, delapan arah laras, memori, dan biaya layar ramai. Gambar `tingkat-tepi-*` menembak di sembilan titik layar dengan tongkat di sepanjang laras: apinya harus berimpit dengan tongkat.
 - `artileriroket`: salvo roket T2. Gambar `fx-b` diambil setelah kamera diputar, jadi jejak yang tidak ikut berputar langsung kelihatan.
 - `efektempur`: 21 jenis unit menembak tanah. Laporannya mencatat ukuran yang diterima tiap senjata.
 - `ai4v4`: baris `KARTU` menghitung ledakan per ukuran selama perang AI.
 
 ## Batasan
 
-- Arah matahari direkam untuk kamera menghadap utara. Kalau kamera diputar, asap hanya dicerminkan ke sisi matahari yang benar, jadi terang-gelapnya tidak lagi persis. Bayangannya di tanah selalu mengikuti matahari. Arah semburan laras dan jejak roket dihitung ulang setiap kali kamera berputar (`Face` di `SmokeCards.cs`).
+- Arah matahari direkam untuk kamera menghadap utara. Kalau kamera diputar, asap hanya dicerminkan ke sisi matahari yang benar, jadi terang-gelapnya tidak lagi persis. Bayangannya di tanah selalu mengikuti matahari. Arah semburan laras dan jejak roket dihitung dari garis pandang ke titiknya (`Seen` dan `Face` di `SmokeCards.cs`), jadi tetap lurus dengan larasnya sampai ke pinggir layar, dan dihitung ulang setiap kali kamera bergerak. Sebelum 2026-12-25 hitungannya dari tengah layar saja: di pinggir kilatnya miring sampai 22° dari laras, dan jejak roket terlihat patah-patah seperti anak tangga.
 - Ledakan sedang dan besar direkam dari kemiringan kamera 55° dan 36°, yang kecil hanya dari 55°, tembakan dari 50°.
 - `v2_impact` dan `v2_hit_unit` dari Recoil berakhir dengan `GetGameFrame()`, yang mengembalikan dua angka. Karena itu `valueCount` di Lua membatasi jumlah nilai yang diteruskan. Tanpa itu, nilai tambahan di belakangnya bergeser satu tempat.
 

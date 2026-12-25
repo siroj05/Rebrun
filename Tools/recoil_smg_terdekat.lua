@@ -2,7 +2,8 @@
 -- F1: "2 smg itu punya kesibukan sendiri ... mereka bakal nembakin musuh yang paling deket ama dia dan yang
 -- terjangkau sama sudut elevasinya"). Weapons with customParams.target_terdekat. Each weapon of a unit is asked
 -- separately, so the left and right guns can pick different targets. The arc comes from the unit's weapon entry
--- (mainDir + maxAngleDif): Recoil only offers targets the gun can reach.
+-- (mainDir + maxAngleDif): Recoil only offers targets the gun can reach. A unit script that keeps the arcs of its guns itself
+-- (Raider F2, 2026-12-25) has a function MayAim(weapon number, x, z), asked here instead.
 function gadget:GetInfo()
     return {name = "Experimental nearest-target guns", layer = 0, enabled = true}
 end
@@ -32,6 +33,8 @@ function gadget:AllowWeaponTarget(unit, target, number, weapon, priority)
     local _, _, _, mx, my, mz, ax, ay, az = sp.GetUnitPosition(target, true, true)
     local tx, ty, tz = ax or mx, ay or my, az or mz
     if not x or not tx then return true, priority end
+    local script = sp.UnitScript.GetScriptEnv(unit)
+    if script and script.MayAim and not script.MayAim(number, tx, tz) then return false, priority end
     local dx, dy, dz = tx - x, ty - y, tz - z
     return true, BASE + math.sqrt(dx * dx + dy * dy + dz * dz)
 end

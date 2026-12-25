@@ -11,17 +11,18 @@ namespace Rts.Ui
     /// <summary>
     /// Infantry Squad F2 of 2026-12-25 (blender-assets/regu-infanteri-f2), stage "prajuritf2": the drawn troopers against their Blender rig
     /// in every clip, sparks where rounds strike them, the explosion of a trooper, the way back to life at the Command Core, and two films.
-    /// map: parts by name, comma separated: model, pose, tembak, kena, mati, kabut, pulih, film; barak (out of the Barracks) and beban (frame cost) only when named.
+    /// Stage "bazookaf2": the same for the Anti-Armour Squad F2 (blender-assets/regu-bazooka-f2), and its four-tube launcher.
+    /// map: parts by name, comma separated: model, pose, tembak, roket (launcher), kena, mati, kabut, pulih, film; barak (out of the Barracks) and beban (frame cost) only when named.
     /// </summary>
     internal sealed partial class MapEditorCheck
     {
-        // Box (min, max) of every piece in every frame, read from the rig in Prajurit-F2.blend (cek/benar_game.py), not from the clip file.
+        // Box (min, max) of every piece in every frame, read from the rig in the soldier's .blend (cek/benar_game.py), not from the clip file.
         [Serializable] private sealed class RigClip { public string name; public int frames; public float fps; public float[] box; }
         [Serializable] private sealed class RigBoxes { public string[] pieces; public RigClip[] clips; }
 
-        private IEnumerator SquadF2Run(RtsInterface ui)
+        private IEnumerator SquadF2Run(RtsInterface ui, string key, string tag, string rigFile)
         {
-            const string key = "robot_infanteri_f2", tag = "regu-f2", rifles = "robot_infanteri";
+            const string rifles = "robot_infanteri";
             BuildingScene scene = null;
             yield return OpenBuilding(ui, key, tag, opened => scene = opened);
             if (scene == null) yield break;
@@ -83,6 +84,10 @@ namespace Rts.Ui
                 squad = match.TestSquad(id);
             }
             int Alive() => squad.TestPositions().Count(p => !float.IsNaN(p.x));
+            // The trooper the squad is about: the first one with a launcher, or simply the first.
+            int star = Mathf.Max(0, Enumerable.Range(0, squad.TestCount).FirstOrDefault(n => squad.TestMagazine(n).Loaded >= 0));
+            bool launcher = squad.TestMagazine(star).Loaded >= 0;
+            int last = squad.TestCount - 1;
             if (moved) yield return Fresh(home);
 
             // ----- Model, textures, name -----
@@ -94,11 +99,18 @@ namespace Rts.Ui
                 Note($"{tag} {squad.TestCount} troopers, {skin.Length} skins of {skin[0].sharedMesh.triangles.Length / 3} triangles, {skin[0].sharedMaterials.Length} material, "
                     + $"{squad.GetComponentsInChildren<Renderer>().Count(r => r.enabled)} renderers on, height {skin[0].sharedMesh.bounds.size.y:0.00} m, pbr {material.GetFloat("_Pbr")}, textures "
                     + string.Join(", ", textures.Select(t => $"{t.width} {t.format} mips {t.mipmapCount} streamed {t.streamingMipmaps}")));
+                if (launcher)
+                {
+                    var own = squad.TestTrooper(star).Root.GetComponentInChildren<SkinnedMeshRenderer>();
+                    Note($"{tag} launcher trooper {star}: {own.sharedMesh.triangles.Length / 3} triangles, {own.bones.Length} bones, {own.sharedMesh.bounds.size.x:0.00} x {own.sharedMesh.bounds.size.y:0.00} x {own.sharedMesh.bounds.size.z:0.00} m, pbr {own.sharedMaterial.GetFloat("_Pbr")}, textures "
+                        + string.Join(", ", new[] { "_BaseMap", "_Mask" }.Select(n => (Texture2D)own.sharedMaterial.GetTexture(n)).Select(t => $"{t.name} {t.width} {t.format} streamed {t.streamingMipmaps}")));
+                }
                 Note($"{tag} called {match.SandboxCatalog().First(entry => entry.Key == key)}; {match.TestSquadInfo()}");
                 float yaw = squad.TestTrooper(0).Root.eulerAngles.y;
                 yield return Shot("model-regu", Middle(squad), 4.2f, 24f, yaw + 200f, .9f);
-                yield return Shot("model-dekat", squad.TestPositions()[0], 1.5f, 10f, yaw + 205f, 1.15f);
-                yield return Shot("model-belakang", squad.TestPositions()[0], 1.5f, 16f, yaw + 335f, 1.15f);
+                float close = launcher ? 2f : 1.5f;
+                yield return Shot("model-dekat", squad.TestPositions()[star], close, 10f, yaw + 205f, 1.15f);
+                yield return Shot("model-belakang", squad.TestPositions()[star], close, 16f, yaw + 335f, 1.15f);
                 yield return Shot("model-rts", Middle(squad), 14f, 55f, 0f);
                 stage.Look(home, 34f, 55f, 0f);
                 yield return new WaitForSecondsRealtime(.4f);
@@ -114,6 +126,10 @@ namespace Rts.Ui
                     yield return new WaitForSecondsRealtime(.7f);
                     yield return ScreenShot($"{tag}-hud{scale:0}.png", true);
                 }
+                ui.TestHudCard(match.SandboxCatalog().First(entry => entry.Key == key).Id);
+                yield return new WaitForSecondsRealtime(.5f);
+                yield return ScreenShot($"{tag}-kartu.png", true);
+                ui.TestHudCard(null);
                 match.TestSelectIds();
                 stage.World.Suspended = true;
                 yield return Fresh(home);
@@ -122,8 +138,8 @@ namespace Rts.Ui
             // ----- Drawn pieces against the rig: every clip that plays while they stand, walk, aim, fire, and fire on the move -----
             if (WantedPart("pose"))
             {
-                var rig = JsonUtility.FromJson<RigBoxes>(File.ReadAllText(Path.Combine(Folder, "prajurit-f2-demo.json")));
-                var shape = squad.TestTrooper(0).Parts.Where(p => p != null && p.GetComponent<MeshFilter>() != null)
+                var rig = JsonUtility.FromJson<RigBoxes>(File.ReadAllText(Path.Combine(Folder, rigFile)));
+                var shape = squad.TestTrooper(star).Parts.Where(p => p != null && p.GetComponent<MeshFilter>() != null)
                     .ToDictionary(p => p.name, p => p.GetComponent<MeshFilter>().sharedMesh.vertices);
                 Note($"{tag} pieces {shape.Count} of {rig.pieces.Length}, vertices {shape.Values.Sum(v => v.Length)}");
                 var worst = new Dictionary<string, (int Samples, float Far, string Where)>();
@@ -137,10 +153,11 @@ namespace Rts.Ui
                     {
                         Aim(Middle(squad), 7f, 40f, 0f);
                         yield return null;
-                        turn = (turn + 1) % squad.TestCount;
+                        do turn = (turn + 1) % squad.TestCount; while (squad.TestMagazine(turn).Loaded >= 0 != launcher);
                         var t = squad.TestTrooper(turn);
+                        var box = squad.TestMagazine(turn);
                         var clip = rig.clips.First(c => c.name == t.Clip);
-                        bool loops = t.Clip != "aim";
+                        bool loops = t.Clip is not ("aim" or "reload") && !(launcher && t.Clip == "fire");
                         float length = (clip.frames - 1) / clip.fps, frame = (loops ? Mathf.Repeat(t.Time, length) : Mathf.Min(t.Time, length)) * clip.fps;
                         // A turning piece's box does not grow in a straight line between two frames (up to 12 mm off halfway): only next to a frame.
                         if (t.Alive && !t.Mixed && Mathf.Abs(frame - Mathf.Round(frame)) < .07f)
@@ -151,6 +168,9 @@ namespace Rts.Ui
                             for (int p = 0; p < rig.pieces.Length; p++)
                             {
                                 var part = t.Parts.First(q => q != null && q.name == rig.pieces[p]);
+                                // Rockets already fired are in the housing, which only the reload clip shows; fresh ones only stand in the tubes.
+                                bool rocket = part.name.StartsWith("roket_"), fired = rocket && part.name[6] - '0' <= 4 - box.Loaded;
+                                if (launcher && (rocket && fired != (t.Clip == "reload") || part.name == "magasin" && t.Clip != "reload" && box.Reload > 0f)) continue;
                                 var to = Matrix4x4.TRS(part.localPosition, part.localRotation, part.localScale);
                                 Vector3 low = Vector3.one * 99f, high = -low;
                                 foreach (var v in shape[part.name]) { var w = to.MultiplyPoint3x4(v); low = Vector3.Min(low, w); high = Vector3.Max(high, w); }
@@ -167,7 +187,7 @@ namespace Rts.Ui
                         for (int i = 0; i < squad.TestCount; i++)
                         {
                             var q = squad.TestTrooper(i);
-                            if (!q.Alive || q.Mixed || q.Clip is not ("walk" or "run" or "walk_fire")) continue;
+                            if (!q.Alive || q.Mixed || q.Clip is not ("walk" or "run" or "walk_fire") || squad.TestMagazine(i).Loaded >= 0 != launcher) continue;
                             foreach (var part in q.Parts)
                             {
                                 if (part == null || part.name is not ("kaki_kanan" or "kaki_kiri")) continue;
@@ -201,11 +221,11 @@ namespace Rts.Ui
                 stage.Look(home, 40f, 55f, 0f);
                 yield return new WaitForSecondsRealtime(.4f);
                 stage.Spawn("pabrik_kendaraan", 1, home + new Vector3(18f, 0f, 0f));
-                yield return Compare(9f);
+                yield return Compare(launcher ? 17f : 9f);
                 match.TestMove(Middle(squad) + new Vector3(0f, 0f, 10f), new[] { id });
                 yield return Compare(4f);
                 match.TestMove(home, new[] { id });
-                yield return Compare(4.5f);
+                yield return Compare(6.5f);   // back in place and firing again
                 match.SandboxClear(1);   // no more target: they keep aiming for a moment
                 yield return Compare(2.5f);
                 foreach (var pair in worst.OrderBy(p => p.Key))
@@ -220,15 +240,139 @@ namespace Rts.Ui
                 stage.Look(home, 40f, 55f, 0f);
                 yield return new WaitForSecondsRealtime(.4f);
                 stage.Spawn("pabrik_kendaraan", 1, home + new Vector3(18f, 0f, 0f));
-                yield return Until(() => squad.TestTrooper(0).Clip is "fire" or "aim", 12f);
+                yield return Until(() => squad.TestTrooper(star).Clip is "fire" or "aim", 12f);
                 yield return new WaitForSecondsRealtime(1f);
                 var film = new Film(this, view, tag + "-tembak");
                 yield return Glide(5f, () => Middle(squad), (4.4f, 14f, 310f), (3.2f, 12f, 250f), .9f);
-                yield return Glide(4f, () => squad.TestPositions().First(p => !float.IsNaN(p.x)), (1.7f, 10f, 320f), (1.7f, 10f, 5f), 1.2f);
+                yield return Glide(4f, () => squad.TestPositions()[star], (launcher ? 2.4f : 1.7f, 10f, 320f), (launcher ? 2.4f : 1.7f, 10f, 5f), 1.2f);
                 match.TestMove(Middle(squad) + new Vector3(0f, 0f, 16f), new[] { id });
                 yield return Glide(4.5f, () => Middle(squad), (4.4f, 14f, 300f), (4.4f, 14f, 240f), .9f);
                 yield return film.Cut();
                 match.SandboxClear(1);
+                yield return Fresh(home);
+            }
+
+            // ----- Four rockets two seconds apart, five seconds to load the next four (launchers only) -----
+            if (launcher && WantedPart("roket")) yield return Rockets();
+            IEnumerator Rockets()
+            {
+                var rockets = new List<(int Slot, int Tube, int Frame)>();
+                var fresh = new Queue<(int Slot, int Tube, int At)>();
+                float muzzleOff = 0f, ventOff = 0f, wrong = 0f;
+                int checks = 0, muzzles = 0;
+                bool rocketLast = false;   // TestMuzzle holds the last round of the frame, and that can be a rifle's
+                var turns = new Dictionary<int, List<string>>();
+                match.TestCombatEvent = p =>
+                {
+                    if (p[2] != "v2_muzzle") return;
+                    rocketLast = p.Length >= 17 && p[16].Length == 2 && p[16][0] == 'T' && int.Parse(p[10]) == id;
+                    if (!rocketLast) return;
+                    rockets.Add((int.Parse(p[15]), p[16][1] - '0', int.Parse(p[11])));
+                    fresh.Enqueue((int.Parse(p[15]), p[16][1] - '0', Time.frameCount));
+                };
+                // Runs after the shot was drawn and before the next pose: the muzzle must be the mouth of that very tube, and the tubes show what is left.
+                void Watch()
+                {
+                    while (fresh.Count > 0)
+                    {
+                        var (slot, tube, at) = fresh.Dequeue();
+                        var box = squad.TestMagazine(slot);
+                        if (fresh.Count == 0 && rocketLast && at == Time.frameCount)   // a frame later the launcher has kicked back
+                        {
+                            muzzleOff = Mathf.Max(muzzleOff, Vector3.Distance(match.TestMuzzle.Drawn, box.Tubes[tube - 1].position));
+                            muzzles++;
+                        }
+                        if (squad.Vent != null) ventOff = Mathf.Max(ventOff, Vector3.Distance(squad.Vent.position, box.Vent.position));
+                    }
+                    for (int slot = 0; slot < squad.TestCount; slot++)
+                    {
+                        var box = squad.TestMagazine(slot);
+                        var t = squad.TestTrooper(slot);
+                        if (box.Loaded < 0 || !t.Alive) continue;
+                        if (!turns.TryGetValue(slot, out var list)) turns[slot] = list = new List<string>();
+                        string now = t.Clip + (box.Reload > 0f ? "*" : "");
+                        if (list.Count == 0 || !list[^1].StartsWith(now + "@")) list.Add($"{now}@{box.Clock:0.0}");
+                        if (box.Reload > 0f) continue;
+                        int seen = 0;
+                        for (int n = 0; n < box.Tubes.Length; n++)
+                            if (Vector3.Distance(t.Parts.First(q => q.name == "roket_" + (n + 1)).position, box.Tubes[n].position) < .5f) seen++;
+                        checks++;
+                        // The count changes at the shot, the tubes with the pose at the end of that frame.
+                        if (seen != box.Loaded) wrong += Time.deltaTime;
+                    }
+                }
+                IEnumerator Follow(float seconds, Func<Vector3> at, (float Scale, float Pitch, float Yaw) from, (float Scale, float Pitch, float Yaw) to, float up)
+                {
+                    var glide = Glide(seconds, at, from, to, up);
+                    while (glide.MoveNext()) { Watch(); yield return glide.Current; }
+                }
+                IEnumerator Fired(int slot, int tube)
+                {
+                    int had = rockets.Count;
+                    for (float end = Time.realtimeSinceStartup + 14f; Time.realtimeSinceStartup < end && !rockets.Skip(had).Any(r => r.Slot == slot && (tube == 0 || r.Tube == tube));) { Watch(); yield return null; }
+                }
+                stage.Look(home, 40f, 55f, 0f);
+                yield return new WaitForSecondsRealtime(.4f);
+                Vector3 mark = home + new Vector3(24f, 0f, 0f);   // far enough for a camera between them
+                stage.Spawn("pabrik_kendaraan", 1, mark);
+                yield return Fired(star, 1);
+                float heading = squad.TestTrooper(star).Root.eulerAngles.y;
+                Vector3 Star() => squad.TestPositions()[star];
+                // One moment per rocket, from another side each time.
+                yield return new WaitForSecondsRealtime(.05f);
+                yield return Shot("roket-samping", Star(), 3f, 8f, heading + 90f, 1.4f);
+                yield return Shot("roket-serong", Star(), 3f, 16f, heading + 215f, 1.4f);
+                yield return Fired(star, 2);
+                yield return new WaitForSecondsRealtime(.12f);
+                yield return Shot("roket-belakang", Star(), 3.2f, 14f, heading + 35f, 1.4f);
+                yield return Shot("roket-rts", Middle(squad), 16f, 55f, 0f, 0f);
+                yield return Fired(star, 4);
+                yield return new WaitForSecondsRealtime(.7f);
+                yield return Shot("roket-kosong", Star(), 1.6f, 6f, heading + 200f, 1.7f);
+                for (float end = Time.realtimeSinceStartup + 4f; Time.realtimeSinceStartup < end && squad.TestMagazine(star).Reload < 2.1f;) { Watch(); yield return null; }
+                yield return Shot("roket-isi", Star(), 2f, 12f, heading + 230f, 1.5f);
+                var film = new Film(this, view, tag + "-roket");
+                yield return Follow(11.5f, Star, (3.1f, 9f, heading + 240f), (2.6f, 9f, heading + 205f), 1.35f);
+                yield return Follow(11.5f, Star, (4f, 14f, heading + 60f), (3.6f, 16f, heading + 25f), 1.35f);
+                yield return Follow(9f, () => home + new Vector3(11f, 0f, 0f), (17f, 52f, 0f), (19f, 55f, 0f), 0f);
+                yield return film.Cut();
+                foreach (var group in rockets.GroupBy(r => r.Slot).OrderBy(g => g.Key))
+                    Note($"{tag} trooper {group.Key} fired " + string.Join(" ", group.Select(r => $"{(r.Frame - rockets[0].Frame) / 30f:0.0}({r.Tube})")));
+                foreach (var pair in turns) Note($"{tag} trooper {pair.Key} clips " + string.Join(" ", pair.Value.Take(40)));
+                Note($"{tag} rockets {rockets.Count}, muzzle at most {muzzleOff * 1000f:0.0} mm from the mouth of its tube ({muzzles} checked), fire {ventOff * 1000f:0.0} mm from the rear nozzle, tubes show the wrong number for {wrong:0.00} s in {checks} checks; {string.Join(" ", new[] { stage.Combat.TestBazookaFx() })}");
+                if (rockets.Count < 8 || muzzles < 4 || muzzleOff > .02f || ventOff > .02f || wrong > .5f) Note($"ERROR {tag} launcher does not follow Recoil");
+
+                // Away in the middle of a reload: the tubes fill while they run, and the hands finish the work where they stop.
+                match.SandboxClear(1);   // a whole target again: the first one does not last this long
+                yield return new WaitForSecondsRealtime(.6f);
+                stage.Look(home, 40f, 55f, 0f);
+                yield return new WaitForSecondsRealtime(.4f);
+                stage.Spawn("pabrik_kendaraan", 1, mark);
+                yield return Fired(star, 4);
+                yield return new WaitForSecondsRealtime(1.2f);
+                match.TestMove(home + new Vector3(-12f, 0f, 6f), new[] { id });
+                turns.Clear();
+                yield return Follow(1.4f, Star, (3.4f, 12f, 200f), (3.4f, 12f, 200f), 1.4f);
+                var box2 = squad.TestMagazine(star);
+                Note($"{tag} running {box2.Reload:0.0} s into the reload, clip {squad.TestTrooper(star).Clip}");
+                yield return Shot("roket-lari", Star(), 2.2f, 14f, squad.TestTrooper(star).Root.eulerAngles.y + 215f, 1.4f);
+                yield return Follow(7f, Star, (3.4f, 12f, 200f), (3.4f, 12f, 240f), 1.4f);
+                Note($"{tag} after the run: {string.Join(" ", turns.TryGetValue(star, out var after) ? after : new List<string>())}; loaded {squad.TestMagazine(star).Loaded}");
+
+                // Two rockets, then no target left: the launcher is filled up again.
+                yield return Fresh(home);
+                stage.Look(home, 40f, 55f, 0f);
+                yield return new WaitForSecondsRealtime(.4f);
+                stage.Spawn("pabrik_kendaraan", 1, mark);
+                yield return Fired(star, 2);
+                match.SandboxClear(1);
+                turns.Clear();
+                yield return Follow(5.2f, Star, (3f, 12f, heading + 230f), (3f, 12f, heading + 230f), 1.4f);
+                yield return Shot("roket-tambah", Star(), 2f, 12f, heading + 230f, 1.5f);
+                yield return Follow(6f, Star, (3f, 12f, heading + 230f), (3f, 12f, heading + 230f), 1.4f);
+                Note($"{tag} topped up: {string.Join(" ", turns.TryGetValue(star, out var filled) ? filled : new List<string>())}; loaded {squad.TestMagazine(star).Loaded}");
+                if (squad.TestMagazine(star).Loaded != 4) Note($"ERROR {tag} launcher not filled up");
+                match.TestCombatEvent = null;
                 yield return Fresh(home);
             }
 
@@ -266,7 +410,7 @@ namespace Rts.Ui
             {
                 var film = new Film(this, view, tag + "-mati");
                 int had = stage.Combat.TestTrooperBlasts;
-                for (int slot = 5; slot >= 4; slot--)
+                for (int slot = last; slot >= last - 1; slot--)
                 {
                     var at = squad.TestPositions()[slot];
                     float yaw = 40f + 60f * slot;
@@ -278,7 +422,7 @@ namespace Rts.Ui
                 var middle = Middle(squad);
                 Aim(middle, 7f, 38f, 0f);
                 yield return new WaitForSecondsRealtime(.6f);
-                for (int slot = 3; slot >= 1; slot--) match.TestKillTrooper(id, slot);
+                for (int slot = last - 2; slot >= 1; slot--) match.TestKillTrooper(id, slot);
                 yield return Glide(4f, () => middle, (7f, 38f, 0f), (4f, 24f, 20f), .5f);
                 yield return Shot("mati-sisa", middle, 3f, 24f, 20f, .4f, false);
                 Note($"{tag} exploded {stage.Combat.TestTrooperBlasts - had}, scars {match.TestScarCount()}; {match.TestSquadInfo()}");
@@ -286,7 +430,7 @@ namespace Rts.Ui
                 yield return Shot("mati-bersih", middle, 7f, 38f, 0f, .4f, false);
                 yield return film.Cut();
                 yield return Fresh(home);
-                var last = squad;
+                var doomed = squad;
                 Aim(home, 8f, 40f, 0f, .5f);
                 yield return new WaitForSecondsRealtime(1f);
                 film = new Film(this, view, tag + "-habis");
@@ -294,9 +438,9 @@ namespace Rts.Ui
                 match.SandboxKill(id);   // the whole unit at once: six explosions in a row, no blast of a vehicle on top
                 yield return new WaitForSecondsRealtime(3f);
                 yield return film.Cut();
-                Note($"{tag} whole squad: squads left {match.TestIds(key).Length}, its pieces still there {last != null}");
+                Note($"{tag} whole squad: squads left {match.TestIds(key).Length}, its pieces still there {doomed != null}");
                 yield return new WaitForSecondsRealtime(14f);
-                Note($"{tag} 15 s later: its object is gone {last == null}");
+                Note($"{tag} 15 s later: its object is gone {doomed == null}");
                 yield return Fresh(home);
             }
 
@@ -353,16 +497,16 @@ namespace Rts.Ui
                 var core = all.Where(u => u.Key.StartsWith("inti_komando") && u.Team == 0).Select(u => u.Position).FirstOrDefault();
                 var near = core + (home - core).normalized * 24f;
                 yield return Fresh(near);
-                match.TestKillTrooper(id, 4);
-                match.TestKillTrooper(id, 5);
+                match.TestKillTrooper(id, last - 1);
+                match.TestKillTrooper(id, last);
                 yield return new WaitForSecondsRealtime(2.5f);
                 Note($"{tag} by the core with two fewer: {match.TestSquadInfo()}");
                 float began = Time.realtimeSinceStartup;
-                yield return Until(() => Alive() == 6, 70f);
+                yield return Until(() => Alive() == squad.TestCount, 70f);
                 yield return new WaitForSecondsRealtime(1f);
                 Note($"{tag} complete again after {Time.realtimeSinceStartup - began:0} s: {match.TestSquadInfo()}");
                 yield return Shot("pulih", Middle(squad), 4.4f, 26f, 200f, .9f);
-                var whole = squad.TestTrooper(5);
+                var whole = squad.TestTrooper(last);
                 Note($"{tag} pieces back at full size {whole.Parts.All(p => p == null || p.localScale == Vector3.one && p.gameObject.activeSelf)}, blown {whole.Blown}");
                 yield return Fresh(home);
             }
@@ -437,7 +581,7 @@ namespace Rts.Ui
                 float yaw = squad.TestTrooper(0).Root.eulerAngles.y;
                 var film = new Film(this, view, tag + "-film-1");
                 yield return Glide(7f, () => Middle(squad), (4.6f, 22f, yaw + 165f), (2.7f, 10f, yaw + 215f), .95f);
-                yield return Glide(4f, () => squad.TestPositions()[0], (1.7f, 8f, yaw + 215f), (1.5f, 8f, yaw + 180f), 1.2f);
+                yield return Glide(4f, () => squad.TestPositions()[star], (launcher ? 2.3f : 1.7f, 8f, yaw + 215f), (launcher ? 2.1f : 1.5f, 8f, yaw + 180f), 1.2f);
                 match.TestMove(home + new Vector3(8f, 0f, 30f), new[] { id });
                 yield return Glide(4f, () => Middle(squad), (4.6f, 14f, yaw + 100f), (4.2f, 12f, 100f), .95f);
                 yield return Glide(4.5f, () => Middle(squad), (4.2f, 12f, 100f), (6.5f, 30f, 200f), .95f);

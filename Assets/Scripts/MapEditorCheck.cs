@@ -79,7 +79,7 @@ namespace Rts.Ui
             Application.runInBackground = true;   // the project setting is off: without this the check stands still while another window is in front
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("tanah" or "loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "hqf2" or "barracksf2" or "vehiclef2" or "prajuritf2" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("tanah" or "loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "raiderf2" or "swarmf2" or "hqf2" or "barracksf2" or "vehiclef2" or "prajuritf2" or "bazookaf2" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             yield return Guarded(Stages(ui));
             foreach (string error in errors) Note("ERROR " + error);
@@ -167,10 +167,13 @@ namespace Rts.Ui
             if (request.stage is "artilleryringanf2") yield return ArtilleryF2Run(true);
             if (request.stage is "lightf2") yield return LightTankF2Run();
             if (request.stage is "riotf2" && ui != null) yield return RiotRobotF2Run(ui);
+            if (request.stage is "raiderf2" && ui != null) yield return RaiderF2Run(ui);
+            if (request.stage is "swarmf2" && ui != null) yield return SwarmRobotF2Run(ui);
             if (request.stage is "hqf2" && ui != null) yield return HqF2Run(ui);
             if (request.stage is "barracksf2" && ui != null) yield return BarracksF2Run(ui);
             if (request.stage is "vehiclef2" && ui != null) yield return VehicleFactoryF2Run(ui);
-            if (request.stage is "prajuritf2" && ui != null) yield return SquadF2Run(ui);
+            if (request.stage is "prajuritf2" && ui != null) yield return SquadF2Run(ui, "robot_infanteri_f2", "regu-f2", "prajurit-f2-demo.json");
+            if (request.stage is "bazookaf2" && ui != null) yield return SquadF2Run(ui, "robot_roket_f2", "bazooka-f2", "bazooka-f2-demo.json");
             if (request.stage is "tanah" && ui != null) yield return BuildingGroundRun(ui);
             if (request.stage is "tanahlaga") yield return BuildingGroundBattle();
             if (request.stage is "mediumtank" && ui != null) yield return RiotTankRun(ui, "medium_tank", "mg", "medium-f1");
@@ -829,6 +832,30 @@ namespace Rts.Ui
                 yield return Capture(world.View, $"tingkat-laras-{m}.png");
             }
             combat.TestAdvance(6f);
+            // The same shot all over the screen, a rod along every barrel: the fire must lie along it at the edges too.
+            foreach (float heading in new[] { 0f, 40f, 180f })
+            {
+                Pose(world.View, world.SurfaceHeight, centre, 14f, 55f, 0f);
+                yield return null;
+                Vector3 aim = Quaternion.Euler(0f, heading, 0f) * Vector3.forward;
+                var rods = new List<GameObject>();
+                for (int i = 0; i < 9; i++)
+                {
+                    var ray = world.View.ViewportPointToRay(new Vector3(.1f + .4f * (i % 3), .15f + .35f * (i / 3), 0f));
+                    Vector3 at = ray.GetPoint((world.SurfaceHeight(centre) + 2.3f - ray.origin.y) / ray.direction.y);
+                    var rod = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    rod.transform.SetPositionAndRotation(at, Quaternion.LookRotation(aim));
+                    rod.transform.localScale = new Vector3(.1f, .1f, 7f);
+                    rods.Add(rod);
+                    combat.Muzzle(-1, at, aim, 1f, "meriam", i, 1f, 2);
+                }
+                combat.TestAdvance(.06f);
+                yield return Capture(world.View, $"tingkat-tepi-{heading:0}-a.png");
+                combat.TestAdvance(.4f);
+                yield return Capture(world.View, $"tingkat-tepi-{heading:0}-b.png");
+                foreach (var rod in rods) Destroy(rod);
+                combat.TestAdvance(6f);
+            }
             combat.Pause(false);
             // Cost of a crowded screen: 60 explosions, 40 guns and 60 bullets alive at the default zoom.
             Pose(world.View, world.SurfaceHeight, centre, 47f, 55f, 0f);
@@ -881,7 +908,7 @@ namespace Rts.Ui
             {
                 new[] { ("tank_ringan_f2", 22f), ("medium_tank_f2", 24f), ("medium_tank", 24f), ("heavy_tank", 24f), ("tank_mbt_t2_f1", 25f), ("riot_tank", 17f), ("robot_riot_f2", 20f) },
                 new[] { ("medium_tank_destroyer_f2", 25f), ("tank_destroyer_t2_f1", 26f), ("tank_mbt_t2_f2", 26f), ("heavy_tank_f2", 24f), ("robot_penyerbu", 25f), ("robot_assault_t2_f1", 25f), ("tank_ringan", 21f) },
-                new[] { ("robot_infanteri", 17f), ("robot_roket_f2", 19f), ("robot_mg_t2_f1", 20f), ("robot_penyerbu_f2", 23f), ("robot_raider_f2", 17f), ("pengintai_f2", 14f), ("robot_assault_t2_f2", 24f) },
+                new[] { ("robot_infanteri", 17f), ("robot_roket_f2", 19f), ("robot_mg_t2_f1", 20f), ("robot_penyerbu_f2", 23f), ("raider_f2", 17f), ("pengintai_f2", 14f), ("robot_assault_t2_f2", 24f) },
             };
             Vector3 centre = new(-348f, 0f, -150f);
             const float Lane = 11f;
@@ -2133,7 +2160,7 @@ namespace Rts.Ui
             world.Suspended = true;
             Pose(world.View, world.SurfaceHeight, origin, 30f, 55f, 0f);
             yield return new WaitForSecondsRealtime(.7f);
-            var keys = new[] { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2", "artileri_ringan_f2", "tank_ringan_f2", "robot_riot_f2" };
+            var keys = new[] { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2", "artileri_ringan_f2", "tank_ringan_f2", "robot_riot_f2", "raider_f2" };
             match.SetPaused(false);
             for (int team = 0; team < 2; team++)
                 for (int i = 0; i < keys.Length; i++)
@@ -3621,7 +3648,7 @@ namespace Rts.Ui
         // a sequence of close shots per kind while it walks.
         private IEnumerator GaitRun()
         {
-            const string kinds = "robot_infanteri,robot_infanteri_f2,robot_roket,robot_roket_f2,robot_skirmisher,robot_skirmisher_f2,robot_anti_swarm,robot_anti_swarm_f2,robot_artileri,robot_artileri_f2,robot_raider,robot_raider_f2,robot_penyerbu,robot_penyerbu_f2,robot_assault_t2_f2,robot_assault_t2_f1";
+            const string kinds = "robot_infanteri,robot_infanteri_f2,robot_roket,robot_roket_f2,robot_skirmisher,robot_skirmisher_f2,robot_anti_swarm,robot_anti_swarm_f2,robot_artileri,robot_artileri_f2,robot_raider,robot_penyerbu,robot_penyerbu_f2,robot_assault_t2_f2,robot_assault_t2_f1";
             Environment.SetEnvironmentVariable("EXPERIMENTAL_PARADE", kinds);
             Faction2Match match;
             try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }
@@ -3644,7 +3671,7 @@ namespace Rts.Ui
                     var found = list.FirstOrDefault(u => u.Key == key && u.Team == 0);
                     if (found.Key == null) { Note($"GAIT missing {key}"); break; }
                     // The four-legged Artillery Robot is 2.2 m tall and steps slowly: wider frame, longer gap.
-                    bool big = key is "robot_artileri" or "robot_artileri_f2" or "robot_raider" or "robot_raider_f2" or "robot_penyerbu" or "robot_penyerbu_f2" or "robot_assault_t2_f2" or "robot_assault_t2_f1";
+                    bool big = key is "robot_artileri" or "robot_artileri_f2" or "robot_raider" or "robot_penyerbu" or "robot_penyerbu_f2" or "robot_assault_t2_f2" or "robot_assault_t2_f1";
                     Pose(world.View, world.SurfaceHeight, found.Position + Vector3.up * (big ? 1f : .6f), big ? 3.6f : 1.6f, big ? 24f : 14f, 90f);
                     yield return new WaitForSecondsRealtime(big ? .6f : .13f);
                     yield return Capture(world.View, $"gait-{key}-{shot}.png");

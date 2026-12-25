@@ -91,6 +91,7 @@ namespace Rts.Ui
         private readonly Material cardMaterial, shadeMaterial;
         private int count, flashCount, quads;
         private Quaternion facing = Quaternion.identity;    // of the camera when the cards were last turned toward it
+        private Vector3 standing;
 
         // The camera of the current draw.
         private Vector3 eye, ahead, right, up;
@@ -224,7 +225,7 @@ namespace Rts.Ui
                 Clip = clip, Manner = manner, Anchor = muzzle, Way = direction, Height = height, Shade = -1, Born = born, Rate = rate,
                 Scale = scale, Mirror = Mirror(camera), Yaw = gunYaw, Softness = .12f + .01f * clip.Width * scale,
             };
-            Face(ref card, camera.transform);
+            Face(ref card, camera.transform, true);
             if (clip.Shades.Length > 0)
             {
                 float want = sunYaw - gunYaw - BakedSunYaw, miss = 999f;
@@ -249,33 +250,48 @@ namespace Rts.Ui
                 Clip = clip, Manner = manner, Anchor = at, Way = way, Tail = true, Height = height, Shade = -1, Born = born, Rate = 1f,
                 Scale = scale, Mirror = Mirror(camera), Softness = .3f,
             };
-            Face(ref card, camera.transform);
+            Face(ref card, camera.transform, true);
             Add(card);
         }
 
-        // Picks the recording that shows this barrel or tail best from where the camera stands, and the last few degrees it still
-        // has to turn on the screen.
-        private static void Face(ref Card card, Transform view)
+        // The way of a barrel or tail as the eye sees it: right and up on the screen, and away from the eye. Near the edge of the
+        // screen a line that runs away from the camera leans toward the middle (up to 22 degrees), and shows another side.
+        private static Vector3 Seen(in Card card, Transform view)
+        {
+            Vector3 to = card.Anchor - view.position;
+            float away = Vector3.Dot(card.Way, to.normalized);
+            float inward = Vector3.Dot(card.Way, view.forward) / Mathf.Max(.1f, Vector3.Dot(to, view.forward));
+            var flat = new Vector2(Vector3.Dot(card.Way, view.right) - Vector3.Dot(to, view.right) * inward,
+                Vector3.Dot(card.Way, view.up) - Vector3.Dot(to, view.up) * inward).normalized * Mathf.Sqrt(Mathf.Max(0f, 1f - away * away));
+            return new Vector3(flat.x * card.Mirror, flat.y, away);
+        }
+
+        // Picks the recording that shows this barrel or tail best from where the camera stands (pick), and the last degrees it
+        // still has to turn on the screen. A camera that only moves changes the latter: the smoke keeps its recording.
+        private static void Face(ref Card card, Transform view, bool pick)
         {
             Clip clip = card.Clip;
             float roll = 0f;
-            var here = new Vector3(Vector3.Dot(card.Way, view.right) * card.Mirror, Vector3.Dot(card.Way, view.up),
-                Vector3.Dot(card.Way, view.forward));
+            Vector3 here = Seen(card, view);
             if (card.Tail)
             {
-                float best = -2f;
-                for (int v = 0; v < clip.Aims.Length; v++)
+                float best = -1f;
+                for (int v = 0; pick && v < clip.Aims.Length; v++)
                 {
-                    float d = Vector3.Dot(clip.Aims[v], here);
-                    if (Mathf.Abs(d) <= best) continue;
-                    Vector3 aim = d < 0f ? -clip.Aims[v] : clip.Aims[v];
-                    (best, card.View, roll) = (Mathf.Abs(d), v, Mathf.Atan2(here.y, here.x) - Mathf.Atan2(aim.y, aim.x));
+                    float d = Mathf.Abs(Vector3.Dot(clip.Aims[v], here));
+                    if (d > best) (best, card.View) = (d, v);
                 }
+                Vector3 aim = clip.Aims[card.View];
+                if (Vector3.Dot(aim, here) < 0f) aim = -aim;
+                roll = Mathf.Atan2(here.y, here.x) - Mathf.Atan2(aim.y, aim.x);
             }
             else
             {
-                float turn = (view.eulerAngles.y - card.Yaw) * card.Mirror, miss = 999f;
-                for (int v = 0; v < clip.Views.Length; v++)
+                Vector3 to = card.Anchor - view.position;
+                // Right below the camera no side shows more than another.
+                float side = to.x * to.x + to.z * to.z > .03f * to.sqrMagnitude ? Yaw(to) : view.eulerAngles.y;
+                float turn = (side - card.Yaw) * card.Mirror, miss = 999f;
+                for (int v = 0; pick && v < clip.Views.Length; v++)
                 {
                     float d = Mathf.Abs(Mathf.DeltaAngle(turn, clip.Views[v].y));
                     if (d < miss) (miss, card.View) = (d, v);
@@ -365,14 +381,15 @@ namespace Rts.Ui
             cosPitch = Mathf.Sqrt(1f - sinPitch * sinPitch);
             tall = Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
             wide = tall * camera.aspect;
-            // The player can turn the camera while the smoke still hangs there. (!= overlooks a sixth of a degree.)
-            bool turned = view.rotation != facing;
+            // The player can move and turn the camera while the smoke still hangs there. (!= overlooks a sixth of a degree.)
+            bool turned = view.rotation != facing, moved = turned || view.position != standing;
             if (turned) facing = view.rotation;
+            if (moved) standing = view.position;
             for (int i = 0; i < count;)
             {
                 float age = clock - cards[i].Born;
                 if (age >= Length(cards[i])) { cards[i] = cards[--count]; cards[count] = default; continue; }
-                if (turned && cards[i].Way != Vector3.zero) Face(ref cards[i], view);
+                if (moved && cards[i].Way != Vector3.zero) Face(ref cards[i], view, turned);
                 if (age >= 0f) Place(cards[i], age);     // smoke behind a rocket waits until the drawn rocket has passed
                 i++;
             }

@@ -473,8 +473,8 @@ end
 """, 1)
 
 
-RAIDER_ROBOT_RIG = """-- Rig Raider Robot (experimental). Models: blender-assets/fraksi-1/robot-raider-f1 and fraksi-2/robot-raider-f2
--- (Gemini, 2026-12-09/10). Four legs, walked by Unity's RobotGait. Recoil turns the body (badan) and tilts the twin gun (laras).
+RAIDER_ROBOT_RIG = """-- Rig Raider Robot F1 (experimental). Model: blender-assets/fraksi-1/robot-raider-f1 (Gemini, 2026-12-10).
+-- Four legs, walked by Unity's RobotGait. Recoil turns the body (badan) and tilts the twin gun (laras).
 return {
     min = -10, max = 25, roda = {kiri = {}, kanan = {}}, track = {},
     putar_badan = {bagian = "badan", min_deg = -180, max_deg = 180},
@@ -484,17 +484,16 @@ return {
 
 
 def prepare_raider_robot(game, defs_code):
-    """Raider Robot for both factions, only in experimental. F2 first (user 2026-12-10: "iya boleh, lanjut" to Claude's
-    stats), then F1 with its own model (user 2026-12-10: "integrasikan ke game"); F1 is robot_raider and the F2 unit is its
-    counterpart (dasar), same stats. Fast four-legged raider with a twin autocannon: 6-round burst alternating barrels,
-    bonus against economy buildings. No wreck (no -bangkai.glb). Models, textures and build pictures come from
-    Tools/recoil_units/robot_raider and robot_raider_f2. Returns defs.lua with the units added."""
-    for unit in ("robot_raider", "robot_raider_f2"):
-        source = PROJECT / "Tools/recoil_units" / unit
-        for folder in ("objects3d", "unittextures", "unitpics"):
-            for file in (source / folder).iterdir():
-                shutil.copy2(file, game / folder / file.name)
-        (game / f"gamedata/{unit}-rig.lua").write_text(RAIDER_ROBOT_RIG, encoding="utf-8")
+    """Raider Robot of Faction I, only in experimental (user 2026-12-10: "iya boleh, lanjut" to Claude's stats, "integrasikan
+    ke game" for this model). Fast four-legged raider with a twin autocannon: 6-round burst alternating barrels, bonus
+    against economy buildings. No wreck (no -bangkai.glb). Model, textures and build picture come from
+    Tools/recoil_units/robot_raider. Faction II had its own robot until 2026-12-25, now it has a car (prepare_raider_f2).
+    Returns defs.lua with the unit added."""
+    source = PROJECT / "Tools/recoil_units/robot_raider"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    (game / "gamedata/robot_raider-rig.lua").write_text(RAIDER_ROBOT_RIG, encoding="utf-8")
     for path, old, new in (
         ("gamedata/ikon_unit.lua", '    robot_skirmisher = "robot",\n',
          '    robot_skirmisher = "robot",\n    robot_raider = "robot",\n'),
@@ -508,8 +507,8 @@ def prepare_raider_robot(game, defs_code):
     anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
     assert anchor in defs_code, "defs.lua changed in v3"
     return defs_code.replace(anchor, anchor + """
--- Experimental: Raider Robot F1 and F2 (user 2026-12-10). Cheaper and a little weaker than the Light Tank (DPS 22.5 vs
--- 27), walks at the Blender demo speed (6 m/s) so Unity plays the demo walk 1:1. Both factions share the stats.
+-- Experimental: Raider Robot F1 (user 2026-12-10). Cheaper and a little weaker than the Light Tank (DPS 22.5 vs 27),
+-- walks at the Blender demo speed (6 m/s) so Unity plays the demo walk 1:1. The Raider F2 further down starts from it.
 do
     local function salin(t)
         if type(t) ~= "table" then return t end
@@ -539,19 +538,6 @@ do
         maxslope = 28, maxwaterdepth = 0}
     table.insert(units.pabrik_robot.buildOptions, "robot_raider")
     table.insert(fraksi.armor.ringan, "robot_raider")
-
-    local f2 = salin(def)
-    f2.objectname, f2.buildpic = "robot-raider-f2.glb", "robot-raider-f2.png"
-    f2.movementclass = "robot_raider_f2"
-    f2.customparams.dasar, f2.customparams.fraksi = "robot_raider", "2"
-    f2.weapons[1].name = "rts_robot_raider_f2"
-    units.robot_raider_f2 = f2
-    weapons.rts_robot_raider_f2 = salin(weapon)
-    movement[#movement + 1] = {name = "robot_raider_f2", footprintx = 2, footprintz = 2, speedmodclass = 1,
-        maxslope = 28, maxwaterdepth = 0}
-    table.insert(units.pabrik_robot_f2.buildOptions, "robot_raider_f2")
-    padananF2.robot_raider_f2 = "robot_raider"
-    table.insert(fraksi.armor.ringan, "robot_raider_f2")
 end
 """, 1)
 
@@ -570,16 +556,30 @@ end
 # Tools/buat_regu.py. Fields: key, replace, test (sandbox only, not in a factory), name, description, base (unit copied
 # when not replacing), factory, armour class, iron, energy, build seconds, speed m/s, members (model, count, hp,
 # weapon: copied weapon, name, damage per shot, reload s, range m, optional vs = damage multiplier per armour class).
+# Guns carried by infantry that are weak against vehicles (user 2026-12-20: x.4 light, x.25 heavy). The rule goes by the
+# weapon's name, so a new rifle must be listed here (the Assault Rifle was missing until 2026-12-25).
+SMALL_ARMS = ("Rifle", "Submachine Gun", "Assault Rifle", "Heavy Machine Gun", "Twin Machine Guns",
+              "Twin Rotary Guns")   # the last one: Gatling Walker F1
 HEAVY_MG = dict(base="rts_robot_infanteri", name="Heavy Machine Gun", damage=6, reload=.24, range=26)
-BAZOOKA = dict(base="rts_robot_roket", name="Bazooka", damage=80, reload=2.5, range=26, stationary=True,
+# spread=2.5 (2026-12-25, with the aim fix in recoil_regu.lua): rockets scatter 2.5 times as wide as bullets, .1 m close by and
+# .8 m at full range. At 22 m they still hit vehicles 93 times in 100 and troopers about 6 times in 10. With the scatter of
+# bullets the bazooka squads drew with Infantry Squads, the unit that has to stop them; now those win 85 duels in 100.
+BAZOOKA = dict(base="rts_robot_roket", name="Bazooka", damage=80, reload=2.5, range=26, stationary=True, spread=2.5,
                vs=dict(berat=1.25, bangunan=1.2))
 ESCORT_RIFLE = dict(base="rts_robot_infanteri", name="Rifle", damage=10, reload=.6, range=26)
+# Faction 2 bazooka since 2026-12-25 (user: "bazooka menembak 4 kali dengan jeda 2 detik, setelah 4 bazookanya menembak
+# reload 5 detik"): `magazine` = rounds per trooper, seconds between them, seconds from the last one to the next.
+# Tools/recoil_regu.lua keeps the count; reload here is only the average (11 s for 4 rounds) for cards and estimates.
+# 88 per rocket keeps the 32 DPS of the old one (80 every 2.5 s) over the whole cycle.
+BAZOOKA_F2 = dict(base="rts_robot_roket", name="Bazooka", damage=88, reload=2.75, range=26, stationary=True,
+                  spread=2.5, magazine=(4, 2, 5), vs=dict(berat=1.25, bangunan=1.2))
 # The Marksman Robot's Coil Rifle (110 per shot, 48 m, x.8 heavy, x.6 buildings). Each of the two snipers fires every
 # 6.4 s, so the team still lands one round per 3.2 s like the robot did (34 DPS).
 # Faction 2 assault rifle: more damage up close than the F1 Rifle/HMG. Since 2026-12-25 six rifles instead of five SMGs,
 # same totals: 6 x 4.2 per .2 s = 126 DPS (was 125). Range 25 m (was 20; F1 has 26), approved by the user 2026-12-25 to
 # even out the duel with the F1 Infantry Squad: 45 won, 45 lost of 96 (at 20 m: 4 of 48). Three squads against three
 # still go to F1 (7 of 40 won, at 20 m none); 4.6 damage would even those out, but then one against one goes 37 to 9.
+# Until it was listed in SMALL_ARMS (2026-12-25) it beat half of the Medium Tanks; now none, as the SMGs before it.
 RIFLE_F2 = dict(base="rts_robot_infanteri", name="Assault Rifle", damage=4.2, reload=.2, range=25)
 # Anti-Swarm F1 (GPT model, 2026-12-18): a machine gun in each hand, both firing a steady stream. Built on the Anti-Swarm
 # Robot's Twin Repeater (4.6 m blast, edge .55). 10 rounds/s per trooper (5 per gun, the two barrels take turns in
@@ -663,13 +663,19 @@ SQUADS = [
          description="Six armoured troopers with assault rifles", armour="ringan", iron=240, energy=670, seconds=18,
          speed=4.5, wide=1.15,
          members=[dict(model="prajurit-f2", count=6, hp=125, weapon=RIFLE_F2)]),
-    # Anti-Armour Squad F2 (Gemini models, 2026-12-13) replaces the Rocket Robot F2. User: "formasi 5, 3 rifle,
-    # 2 bazooka untuk fraksi 2". Same weapons and stats as the F1 Anti-Armour Squad (approved 2026-12-13):
-    # bazooka 150 HP, rifle 130 HP (690 HP), 220 iron; the Bazookas hold the rear row.
+    # Anti-Armour Squad F2 replaces the Rocket Robot F2. User 2026-12-13: "formasi 5, 3 rifle, 2 bazooka untuk fraksi 2",
+    # stats of the F1 Anti-Armour Squad: bazooka 150 HP, 220 iron; the Bazookas hold the rear row.
+    # User 2026-12-25: new squad, "isi regu 3 smg 2 bazooka" (blender-assets/regu-bazooka-f2, packed by its
+    # paket_bazooka_f2.py). The escorts are the troopers of the Infantry Squad F2 (125 HP). PROPOSAL, from duels
+    # with the rockets aimed right (2026-12-25): F1 Anti-Armour Squad 43 won, 40 lost of 84; F1 Infantry Squad 8 to 70;
+    # Medium Tank 2 to 8, two of them against three squads 3 to 7; Defense Tower down in 10.7 s. The rifles do 2.8 per shot
+    # (3.1: 49 to 29 against the F1 squad), at the bazooka's 26 m, or the squad would halt where they cannot reach. The
+    # models infanteri-bazooka-f2 and infanteri-rifle-f2 are no longer used.
     dict(key="robot_roket_f2", replace=True, name="Anti-Armour Squad",
-         description="Two bazookas with three rifle escorts", armour="ringan", iron=220, energy=700, seconds=18,
-         speed=4.5, members=[dict(model="infanteri-bazooka-f2", count=2, hp=150, weapon=BAZOOKA, rear=True),
-                             dict(model="infanteri-rifle-f2", count=3, hp=130, weapon=ESCORT_RIFLE)]),
+         description="Two four-tube bazookas, three rifles", armour="ringan", iron=220, energy=700, seconds=18,
+         speed=4.5, wide=1.15,
+         members=[dict(model="bazooka-f2", count=2, hp=150, weapon=BAZOOKA_F2, rear=True),
+                  dict(model="prajurit-f2", count=3, hp=125, weapon=dict(RIFLE_F2, damage=2.8, range=26))]),
 ]
 
 SQUAD_SCRIPT = """-- Squad unit script (Tools/prepare_recoil_live.py). Recoil fires from here, but Tools/recoil_regu.lua replaces
@@ -693,6 +699,11 @@ function SetKenaOffset(i, dx, dz)
         Move(p, z_axis, dz)
     end
 end
+"""
+
+# Squads with a magazine weapon: a round only leaves when one of its troopers is ready for it.
+SQUAD_MAGAZINE_SCRIPT = SQUAD_SCRIPT + """-- Magazines (Tools/recoil_regu.lua): weapons without one are always ready.
+function script.BlockShot(weapon) return not GG.ReguSiap(unitID, weapon) end
 """
 
 
@@ -772,6 +783,7 @@ def prepare_squads(game, defs_code):
     anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
     assert anchor in defs_code, "defs.lua changed in v3"
     (game / "scripts/regu.lua").write_text(SQUAD_SCRIPT, encoding="utf-8")
+    (game / "scripts/regu_magasin.lua").write_text(SQUAD_MAGAZINE_SCRIPT, encoding="utf-8")
     lua = []
     for squad in SQUADS:
         key, members = squad["key"], squad["members"]
@@ -801,15 +813,20 @@ def prepare_squads(game, defs_code):
         weapon_lua, weapon_list = [], []
         for i, m in enumerate(members, 1):
             w = m["weapon"]
+            assert w["base"] != "rts_robot_infanteri" or "vs" in w or w["name"] in SMALL_ARMS, f'{w["name"]}: SMALL_ARMS'
             name = f"rts_{key}_{i}"
+            box = w.get("magazine")
+            burst = (1, .1) if box else (m["count"], round(w["reload"] * .9 / m["count"], 4))
             weapon_list.append(f'{{name = "{name}", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}}')
             weapon_lua.append(f"""
     local weapon = salin(weapons.{w["base"]})
     weapon.name, weapon.range, weapon.reloadtime = "{w["name"]}", {w["range"]} * elmo, {w["reload"]}
     -- One shot per living trooper of this type per reload, spread over it (Tools/recoil_regu.lua keeps it in step).
-    weapon.burst, weapon.burstrate = {m["count"]}, {round(w["reload"] * .9 / m["count"], 4)}
+    weapon.burst, weapon.burstrate = {burst[0]}, {burst[1]}
     weapon.tracks = false   -- squad rounds never home (user 2026-12-12)
-{"" if "spread" not in w else f"""    weapon.customparams = weapon.customparams or {{}}
+{"" if not box else f"""    weapon.customparams = weapon.customparams or {{}}
+    weapon.customparams.regu_isi, weapon.customparams.regu_jeda, weapon.customparams.regu_muat = "{box[0]}", "{box[1]}", "{box[2]}"
+"""}{"" if "spread" not in w else f"""    weapon.customparams = weapon.customparams or {{}}
     weapon.customparams.regu_sebar = "{w['spread']}"
 """}    weapon.damage = {{default = {w["damage"]}{"".join(f", {c} = {round(w['damage'] * f, 2)}" for c, f in w.get("vs", {}).items())}}}
 {"    " + w["lua"] + chr(10) if "lua" in w else ""}    weapons.{name} = weapon""")
@@ -830,7 +847,7 @@ def prepare_squads(game, defs_code):
 do
     local def = {start}
     def.name, def.description = "{squad["name"]}", "{squad["description"]}"
-    def.objectname, def.buildpic, def.script = "regu-{key}.glb", "{lead}.png", "regu.lua"
+    def.objectname, def.buildpic, def.script = "regu-{key}.glb", "{lead}.png", "{"regu_magasin.lua" if any("magazine" in m["weapon"] for m in members) else "regu.lua"}"
     def.health, def.metalcost, def.energycost, def.buildtime = {sum(hps)}, {squad["iron"]}, {squad["energy"]}, {squad["seconds"]} * fps
     def.speed, def.maxacc, def.turnrate = {squad["speed"]} * elmo, 6 * elmo / (fps * fps), 240 * 65536 / (360 * fps)
     def.footprintx, def.footprintz, def.movementclass = 3, 3, "regu_{key}"
@@ -1910,6 +1927,120 @@ end
 """, 1)
 
 
+def prepare_anti_swarm_f2(game, defs_code):
+    """Anti-Swarm Robot F2 "228" (user 2026-12-25, blender-assets/anti-swarm-228: "ini anti swarm senjatanya MG yang menembak tiada
+    henti", "menggantikan robot swarm yang lama"). Built after a drawing, packaged 1:1 by paket_anti_swarm_f2.py. It keeps the
+    key, the file names and the place in the Barracks' list of v3's robot, so the AI treats it as before. Returns defs.lua with
+    the changes."""
+    source = PROJECT / "Tools/recoil_units/robot_anti_swarm_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (game / folder).glob("robot-anti-swarm-f2*"):     # the robot it replaces (this is the copy of v3's game)
+            file.unlink()
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "robot_anti_swarm_f2-rig.lua", game / "gamedata/robot_anti_swarm_f2-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_robot_anti_swarm_f2.lua", game / "scripts/robot_anti_swarm_f2.lua")
+    anchor = 'VFS.Include("gamedata/unit/robot_anti_swarm.lua")(units, weapons, movement, fraksi.armor)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (robot_anti_swarm include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Anti-Swarm Robot F2 "228" in place of v3's (2026-12-25). Cost, build time, sight, speed, range, the blast of its
+-- rounds and the damage per second are the old robot's. Claude's proposal: 15 rounds per second without a pause like the demo
+-- (it was 10) with two thirds of the damage each, a little scatter, 160 degrees/s (240), and 700 health (420): it is 3.6 m
+-- tall instead of 2, so more rounds hit it. In simulated duels it does as well as the old robot against vehicles; three of
+-- them beat two rifle squads, the same iron, in 17 of 20 (the old one: 3 of 20).
+do
+    local elmo, fps = 8, 30
+    local def, gun = assert(units.robot_anti_swarm_f2), assert(weapons.rts_robot_anti_swarm_f2)
+    def.description, def.script = "Anti-infantry walker. Machine gun that never pauses", "robot_anti_swarm_f2.lua"
+    def.health = 700
+    def.turnrate = 160 * 65536 / (360 * fps)
+    def.footprintx, def.footprintz = 3, 3
+    -- the box with its arms, without gun, bags and antenna: 2.3 x 2.5 m, 3.5 m tall
+    def.collisionvolumescales, def.collisionvolumeoffsets = "18 28 20", "0 0 0"
+    def.customparams.turret_speed = "150"
+    def.weapons[1].maxAngleDif = 360
+    gun.name = "Rotary Machine Gun"
+    gun.reloadtime, gun.burstrate, gun.burst = 2 / fps, 2 / fps, 1
+    gun.sprayangle = 100
+    for kelas, damage in pairs(gun.damage) do gun.damage[kelas] = damage * 2 / 3 end
+    for _, class in ipairs(movement) do
+        if class.name == "robot_anti_swarm_f2" then class.footprintx, class.footprintz = 3, 3 end
+    end
+end
+""", 1)
+
+
+def prepare_raider_f2(game, defs_code):
+    """Raider F2 "28" (user 2026-12-25, blender-assets/raider-28: "tank raider pengganti peran robot raider fraksi 2", "masukin ke
+    game"). A small car built after a drawing, with the machine guns of the Light Tank F2 on its sides, packaged 1:1 by
+    paket_raider_f2.py. It takes the place of the Raider Robot F2: Faction II's version of robot_raider (customparams.dasar), in
+    the same place of the Barracks' list, so the AI treats it as before. Returns defs.lua with the changes. Call after
+    prepare_raider_robot and after prepare_rocket_artillery_t2 (nearest-target gadget)."""
+    source = PROJECT / "Tools/recoil_units/raider_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "raider_f2-rig.lua", game / "gamedata/raider_f2-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_raider_f2.lua", game / "scripts/raider_f2.lua")
+    assert (game / "LuaRules/Gadgets/experimental_smg_terdekat.lua").exists(), "call prepare_rocket_artillery_t2 first"
+    file = game / "gamedata/ikon_unit.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    old = '    tank_ringan = "tank_ringan",\n'
+    assert code.count(old) == 1, "ikon_unit.lua changed in v3"
+    file.write_text(code.replace(old, old + '    raider_f2 = "tank_ringan",\n', 1), encoding="utf-8")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Raider F2 "28" in place of the Raider Robot F2 (2026-12-25). Health, cost, build time, sight, speed, range,
+-- the bonus against economy buildings and the damage per second are the robot's (the Raider Robot F1 above). Claude's
+-- proposal: 7 m/s2 and 160 degrees/s (the robot: 9 and 300, on legs), and the fire split over two guns that each look after
+-- their own side (scripts/raider_f2.lua): bursts of 9 rounds, 15 per second like the demo, every 1.6 s = 11.25 per gun,
+-- 22.5 together. As a vehicle it moves on to the armour class "kendaraan" (see below): rifles do x.4 to it.
+do
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local elmo, fps = 8, 30
+    local def = salin(assert(units.robot_raider, "robot_raider missing"))
+    def.name, def.description = "Raider Car", "Fast raider. Two machine guns, bonus against economy buildings"
+    def.objectname, def.buildpic, def.script = "raider-f2.glb", "raider-f2.png", "raider_f2.lua"
+    def.maxacc, def.turnrate = 7 * elmo / (fps * fps), 160 * 65536 / (360 * fps)
+    -- 3 x 3 squares like the other light vehicles of Faction II; on the robot's 2 x 2 parked cars stood 1.3 m into each other
+    def.footprintx, def.footprintz, def.movementclass = 3, 3, "raider_f2"
+    -- the car without its antenna and the outer half of the drum guns: 2.4 x 3.75 m, 3 m tall, from the ground up (the offset
+    -- counts from the middle of the model, which the antenna raises)
+    def.collisionvolumescales, def.collisionvolumeoffsets = "19 24 30", "0 -1.7 0"
+    def.customparams = {duduki = "1", peran_tempur = "raider", dasar = "robot_raider", fraksi = "2"}
+    -- left gun, right gun. Both all round for the engine, their arcs are in the unit script
+    def.weapons = {}
+    for i = 1, 2 do
+        def.weapons[i] = {name = "rts_raider_f2", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}
+    end
+    units.raider_f2 = def
+    local gun = salin(weapons.rts_robot_raider)
+    gun.name, gun.reloadtime, gun.burst, gun.burstrate = "Rotary MG", 1.6, 9, .07
+    gun.damage = {default = 2, berat = 1, bangunan = 1}
+    gun.customparams.target_terdekat = "1"
+    gun.customparams.gerbang_bidik = "mati"      -- the script waits for the turn itself, like the light tank's drum guns
+    weapons.rts_raider_f2 = gun
+    movement[#movement + 1] = {name = "raider_f2", footprintx = 3, footprintz = 3, speedmodclass = 0,
+        maxslope = 28, maxwaterdepth = 0}
+    -- Built in the Barracks although it is a car, to be there from the start like the robot was (user 2026-12-25: "masukin
+    -- raider itu ke barracks sehingga masuk produksi awal"). It fits: room 5.9 x 8 m, gate 5.4 m wide, car 2.6 x 4.1 m.
+    local list, place = units.pabrik_robot_f2.buildOptions, nil
+    for i, key in ipairs(list) do
+        if key == "robot_penyerbu_f2" then place = i + 1 end
+    end
+    table.insert(list, assert(place, "robot_penyerbu_f2 missing in the Barracks' list"), "raider_f2")
+    table.insert(fraksi.armor.ringan, "raider_f2")
+    padananF2.raider_f2 = "robot_raider"
+end
+""", 1)
+
+
 def prepare_hq_f2(game, defs_code):
     """HQ F2 (user 2026-12-24, blender-assets/hq-f2-baru: "lanjutin bangunan hq baru fraksi 2") in place of v3's Command Core F2.
     Same file names (inti-komando-f2.glb, .png), so v3's copies are overwritten. Health, income, repair zone, sight and the
@@ -1976,7 +2107,7 @@ def prepare_barracks_f2(game, defs_code):
 do
     local def = units.pabrik_robot_f2
     assert(def.script and def.footprintx == 8 and def.footprintz == 8 and def.yardMap, "pabrik_robot_f2 changed in v3")
-    def.name, def.description, def.script = "Barracks", "Produces infantry squads and combat robots", "barracks_f2.lua"
+    def.name, def.description, def.script = "Barracks", "Produces infantry squads, combat robots and raider cars", "barracks_f2.lua"
     def.yardMap = "h" .. ("o"):rep(16 * 4) .. ("oooooccccccooooo"):rep(10) .. ("yyyyyccccccyyyyy"):rep(2)
 end
 """, 1)
@@ -2977,6 +3108,8 @@ end
     defs_code = prepare_light_artillery_f2(game, defs_code)
     defs_code = prepare_light_tank_f2(game, defs_code)
     defs_code = prepare_riot_robot_f2(game, defs_code)
+    defs_code = prepare_anti_swarm_f2(game, defs_code)
+    defs_code = prepare_raider_f2(game, defs_code)
     defs_code = prepare_hq_f2(game, defs_code)
     defs_code = prepare_barracks_f2(game, defs_code)
     defs_code = prepare_vehicle_factory_f2(game, defs_code)
@@ -3036,8 +3169,7 @@ do
         local d = weapon.damage
         if d then d.kendaraan = d.ringan or d.default end
     end
-    local smallArms = {["Rifle"] = true, ["Submachine Gun"] = true, ["Heavy Machine Gun"] = true,
-        ["Twin Machine Guns"] = true, ["Twin Rotary Guns"] = true}   -- + Gatling Walker F1 (2026-12-20)
+    local smallArms = {SMALL_ARMS}
     local infantry, vehicleMg = 0, 0
     for key, weapon in pairs(source.weapondefs) do
         local d = weapon.damage
@@ -3081,7 +3213,7 @@ for key, unit in pairs(source.unitdefs) do
     end
 end
 return source
-""", encoding="utf-8")
+""".replace("SMALL_ARMS", ", ".join(f'["{gun}"] = true' for gun in SMALL_ARMS)), encoding="utf-8")
     width, _, depth = map_dimensions(config)
     deposits = [] if production_test else config.get("iron", [])
     iron = ",".join(f"{{{(x + width / 2) * 8},{(z + depth / 2) * 8}}}" for x, z in deposits)

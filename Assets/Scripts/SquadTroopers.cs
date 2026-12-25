@@ -13,6 +13,8 @@ namespace Rts.Ui
     /// run advance by the distance actually travelled divided by the clip's own speed, so planted feet never slide.
     /// Troopers die one by one as the unit loses health. A model without death clips explodes instead (Infantry Squad F2,
     /// user 2026-12-25: "kalau mati meledak"): its own pieces fly apart, still as one draw call.
+    /// A model with a launcher (Bazooka F2: pieces peluncur, magasin, roket_1 to 4, clip "reload") shows the rockets it has
+    /// left; Recoil counts them (REGUISI, Tools/recoil_regu.lua).
     /// </summary>
     internal sealed class SquadTroopers : MonoBehaviour
     {
@@ -46,6 +48,7 @@ namespace Rts.Ui
             internal int[] Parents;
             internal Vector3[] Joint;
             internal bool[] Upper;
+            internal bool[] Slides;   // the piece also shifts on the one it hangs on: a launcher that kicks back, its magazine and rockets
         }
 
         // One trooper type's clips (Resources/Faction2/Squads/<model>.json).
@@ -56,6 +59,9 @@ namespace Rts.Ui
             internal Clip Idle, Walk, Run, Aim, Fire, WalkFire, Hit, DeathA, DeathB;
             internal Clip Carry;                   // optional second standing pose: at ease, the rifle hanging in one hand
             internal bool Explodes;                // no death clips
+            internal Clip Reload;                  // launcher with a magazine: the hands swap it, fresh rockets slide forward
+            internal int Launcher, Magazine;       // its pieces
+            internal int[] Rockets;                // in the order they are fired; null = no such launcher
             internal Vector3[] Centre, Half;       // box of each piece's mesh, in the piece
             internal float Wide, Deep;             // room one body needs, across and along its heading; 0 = as Recoil spaces them
         }
@@ -107,6 +113,14 @@ namespace Rts.Ui
             internal float NextStance;
             internal SkinnedMeshRenderer Skin;
             internal Dictionary<string, Transform> Body;   // pieces with a mesh, for sparks on the surface that was hit
+            // Launcher with a magazine: one muzzle per tube and the nozzle at its rear, the rockets it has left, when the last one
+            // left, and from Recoil: pointing at a target, and when the reload clip starts (clock, NaN = no reload).
+            internal Transform[] Tubes;
+            internal Transform Vent;
+            internal int Loaded;
+            internal float FiredAt = -10f, ReloadAt = float.NaN;
+            internal bool Aims;
+            internal Vector3[] HeldOffset;
             internal Shard[] Shards;               // exploded
             internal float BlastAt;
             internal bool Settled;
@@ -178,7 +192,7 @@ namespace Rts.Ui
         private Action<Vector3, int, bool> onTrooperKilled;   // ground point, seed, explodes
         private Vector3 lastAnchor, squadVelocity;
         private float heading, clock, lastHp = -1f;
-        private string roster, facing;
+        private string roster, facing, magazines;
         private int salvo, softened;
         private float lastShot = -10f, nextStatus, statusReal;
         private bool orphaned, started, wasHidden;
@@ -188,6 +202,9 @@ namespace Rts.Ui
         internal int UnitId { get; set; }
 
         private void Log(string text) => SquadLog.Write($"squad {UnitId} {text}");
+
+        /// <summary>Nozzle at the rear of the launcher that fired last; null for a gun.</summary>
+        internal Transform Vent { get; private set; }
 
         /// <summary>Set while the unit is still being built (the troopers appear when it is done).</summary>
         internal bool Hidden { get; set; }
@@ -251,8 +268,16 @@ namespace Rts.Ui
                 var kit = new Kit
                 {
                     Key = key, Set = set, Idle = Get("idle"), Walk = Get("walk"), Run = Get("run"), Aim = Get("aim"),
-                    Fire = Get("fire"), Hit = Get("hit"), DeathA = Get("death_a"), Carry = Get("carry")
+                    Fire = Get("fire"), Hit = Get("hit"), DeathA = Get("death_a"), Carry = Get("carry"), Reload = Get("reload"),
+                    Launcher = Array.IndexOf(set.Pieces, "peluncur"), Magazine = Array.IndexOf(set.Pieces, "magasin")
                 };
+                if (kit.Reload != null && kit.Launcher >= 0 && kit.Magazine >= 0)
+                {
+                    int tubes = 0;
+                    while (Array.IndexOf(set.Pieces, "roket_" + (tubes + 1)) >= 0) tubes++;
+                    kit.Rockets = tubes == 0 ? null : new int[tubes];
+                    for (int tube = 0; tube < tubes; tube++) kit.Rockets[tube] = Array.IndexOf(set.Pieces, "roket_" + (tube + 1));
+                }
                 kit.WalkFire = Get("walk_fire") ?? kit.Walk;
                 kit.DeathB = Get("death_b") ?? kit.DeathA;
                 if (kit.Idle == null || kit.Walk == null || kit.Run == null)
@@ -292,6 +317,12 @@ namespace Rts.Ui
                     trooper.Body = new Dictionary<string, Transform>();
                     foreach (var part in trooper.Parts)
                         if (part != null && part.GetComponent<MeshFilter>() != null) trooper.Body[part.name] = part;
+                }
+                if (kit.Rockets != null)
+                {
+                    trooper.Tubes = new Transform[kit.Rockets.Length];
+                    for (int tube = 0; tube < trooper.Tubes.Length; tube++) trooper.Tubes[tube] = body.transform.Find("moncong_" + (tube + 1));
+                    (trooper.Muzzle2, trooper.Vent, trooper.Loaded) = (null, body.transform.Find("buang"), trooper.Tubes.Length);
                 }
                 if (kit.Carry != null)
                 {
@@ -506,6 +537,18 @@ namespace Rts.Ui
                     if (parent >= 0)
                         result.Joint[p] = Quaternion.Inverse(first.Rotation[parent][0]) * (first.Position[p][0] - first.Position[parent][0]);
                 }
+                result.Slides = new bool[result.Pieces.Length];
+                for (int p = 0; p < result.Pieces.Length; p++)
+                {
+                    int parent = result.Parents[p];
+                    if (parent < 0) continue;
+                    foreach (var clip in result.Clips.Values)
+                        for (int f = 0; f < clip.Frames && !result.Slides[p]; f++)
+                        {
+                            Vector3 joint = Quaternion.Inverse(clip.Rotation[parent][f]) * (clip.Position[p][f] - clip.Position[parent][f]);
+                            result.Slides[p] = (joint - result.Joint[p]).sqrMagnitude > .002f * .002f;
+                        }
+                }
             }
             return Cache[key] = result;
         }
@@ -530,6 +573,29 @@ namespace Rts.Ui
             var parts = steps.Split(',');
             for (int i = 0; i < parts.Length && i < troopers.Count; i++)
                 if (int.TryParse(parts[i], out int step)) troopers[i].RecoilYaw = step * 3f;
+        }
+
+        private const float ReloadDelay = 15f;   // Recoil frames from the last rocket to the reload clip (RELOAD_CLIP in recoil_regu.lua)
+
+        /// <summary>REGUISI: per trooper "-" or the rockets in its launcher, "a" while it points it at a target, "r" and the
+        /// Recoil frame of its last rocket while it reloads.</summary>
+        internal void Magazines(string text)
+        {
+            if (text == magazines) return;
+            magazines = text;
+            var parts = text.Split(',');
+            for (int i = 0; i < parts.Length && i < troopers.Count; i++)
+            {
+                var t = troopers[i];
+                string part = parts[i];
+                if (t.K.Rockets == null || part.Length == 0 || !char.IsDigit(part[0])) continue;
+                int left = Mathf.Min(part[0] - '0', t.K.Rockets.Length), mark = part.IndexOf('r');
+                t.Aims = part.IndexOf('a') > 0;
+                if (mark < 0 || !int.TryParse(part[(mark + 1)..], out int since)) t.ReloadAt = float.NaN;
+                else if (float.IsNaN(t.ReloadAt)) t.ReloadAt = clock + (since + ReloadDelay - SquadLog.Frame) / 30f;
+                // The count may still be the one from before a rocket that has already left.
+                t.Loaded = clock - t.FiredAt < .5f ? Mathf.Min(left, t.Loaded) : left;
+            }
         }
 
         internal void Roster(string digits, bool cameIntoSight = false)
@@ -660,7 +726,8 @@ namespace Rts.Ui
             {
                 ref var shard = ref t.Shards[p];
                 var part = t.Parts[p];
-                shard.Gone = part == null || kit.Half[p] == Vector3.zero || kit.Set.Pieces[p] == "badan";
+                shard.Gone = part == null || kit.Half[p] == Vector3.zero || kit.Set.Pieces[p] == "badan"
+                    || kit.Rockets != null && Array.IndexOf(kit.Rockets, p) >= 0;
                 if (part == null) continue;
                 if (shard.Gone)
                 {
@@ -800,7 +867,8 @@ namespace Rts.Ui
             trooper.DiedAt = -1f;
             trooper.Velocity = Vector3.zero;
             trooper.FireUntil = trooper.HitUntil = 0f;
-            trooper.Held = trooper.AtEase = false;
+            trooper.Held = trooper.AtEase = trooper.Aims = false;
+            (trooper.Loaded, trooper.ReloadAt) = (trooper.K.Rockets?.Length ?? 0, float.NaN);
             trooper.Apart = Vector3.zero;
             if (anchor != null) trooper.Position = hasOffsets ? anchor.position + trooper.Offset : SlotPoint(anchor.position, heading, trooper);
             trooper.Yaw = heading;
@@ -816,10 +884,12 @@ namespace Rts.Ui
         /// Returns its muzzle.</summary>
         internal bool Shot(Vector3 direction, Vector3 source, out Vector3 muzzle) => Shot(direction, source, out muzzle, out _, -1);
 
-        internal bool Shot(Vector3 direction, Vector3 source, out Vector3 muzzle, out int trooperIndex, int explicitSlot = -1)
+        /// <param name="tube">Which tube of a launcher with a magazine the rocket came out of, from 1; 0 for guns.</param>
+        internal bool Shot(Vector3 direction, Vector3 source, out Vector3 muzzle, out int trooperIndex, int explicitSlot = -1, int tube = 0)
         {
             muzzle = default;
             trooperIndex = -1;
+            Vent = null;
             if (clock - lastShot > .5f) salvo++;
             lastShot = clock;
             Trooper shooter = null;
@@ -856,9 +926,17 @@ namespace Rts.Ui
             trooperIndex = troopers.IndexOf(shooter);
             var barrel = shooter.Muzzle;
             if (shooter.Muzzle2 != null && (shooter.Barrel++ & 1) == 1) barrel = shooter.Muzzle2;
+            if (shooter.Tubes != null && tube >= 1 && tube <= shooter.Tubes.Length)
+            {
+                (barrel, Vent) = (shooter.Tubes[tube - 1], shooter.Vent);
+                // The line with the start of the reload may already have come, and it is not sent twice.
+                (shooter.Loaded, shooter.FiredAt, shooter.ReloadAt) = (shooter.Tubes.Length - tube, clock,
+                    tube == shooter.Tubes.Length ? clock + ReloadDelay / 30f : float.NaN);
+            }
             muzzle = barrel != null ? barrel.position : shooter.Root.position + Vector3.up * 1.4f;
             if (SquadLog.Enabled) Log($"shot stream={salvo} trooper={trooperIndex}({(explicitSlot >= 0 ? "exact" : "near")}) yaw={yaw:0} recoilStart=({source.x:0.0},{source.z:0.0}) " +
                 $"trooperOff={Mathf.Sqrt(best):0.00}m muzzle=({muzzle.x:0.0},{muzzle.y:0.0},{muzzle.z:0.0}) clip={shooter.Current?.Name}" +
+                (tube > 0 ? $" tube={tube} left={shooter.Loaded}" : "") +
                 (shooter.Muzzle == null ? " NO-MUZZLE" : "") + (Mathf.Sqrt(best) > 1.5f ? " FAR-FROM-SLOT" : ""));
             return true;
         }
@@ -1149,7 +1227,8 @@ namespace Rts.Ui
             if (walking != t.Walking && clock - t.WalkingSince >= .25f) { t.Walking = walking; t.WalkingSince = clock; }
             if (t.Walking) clip = (ownFire && hasWalkFire) ? k.WalkFire : fast ? k.Run : firing ? k.WalkFire : k.Walk;
             else if (clock < t.HitUntil) clip = k.Hit;
-            else if (firing) clip = clock < t.KickUntil && k.Fire != null ? k.Fire : k.Aim ?? k.Idle;
+            else if (clock >= t.ReloadAt && clock < t.ReloadAt + k.Reload.Length) clip = k.Reload;
+            else if (firing || t.Aims) clip = clock < t.KickUntil && k.Fire != null ? k.Fire : k.Aim ?? k.Idle;
             else clip = Standing(t);
             if (clip == null) clip = k.Idle;
             if (clip != t.Current)
@@ -1159,6 +1238,7 @@ namespace Rts.Ui
             }
             float travelled = new Vector3(step.x, 0f, step.z).magnitude;
             t.Time += clip.Speed > 0f ? travelled / clip.Speed : dt;
+            if (clip == k.Reload) t.Time = clock - t.ReloadAt;   // Recoil's clock: a squad that stops halfway goes on from there
             if (t.PreviousTime >= 0f) t.PreviousTime += dt;
 
             t.Root.SetPositionAndRotation(new Vector3(t.Position.x, surface(t.Position), t.Position.z),
@@ -1255,9 +1335,15 @@ namespace Rts.Ui
                 if (t.Held)
                 {
                     t.HeldRotation ??= new Quaternion[t.Parts.Length];
+                    t.HeldOffset ??= new Vector3[t.Parts.Length];
                     for (int p = 0; p < t.Parts.Length; p++)
-                        t.HeldRotation[p] = set.Parents[p] < 0 ? t.Parts[p].localRotation
-                            : Quaternion.Inverse(t.Parts[set.Parents[p]].localRotation) * t.Parts[p].localRotation;
+                    {
+                        var parent = set.Parents[p] < 0 ? null : t.Parts[set.Parents[p]];
+                        t.HeldRotation[p] = parent == null ? t.Parts[p].localRotation
+                            : Quaternion.Inverse(parent.localRotation) * t.Parts[p].localRotation;
+                        if (set.Slides[p])
+                            t.HeldOffset[p] = Quaternion.Inverse(parent.localRotation) * (t.Parts[p].localPosition - parent.localPosition);
+                    }
                     t.HeldPosition = t.Parts[0].localPosition;
                 }
                 t.BlendFor = BlendOf(t.K, t.Current, clip);
@@ -1272,8 +1358,12 @@ namespace Rts.Ui
             t.Time = !gait ? 0f : IsGait(t, t.Previous) ? Phase(t.Previous, t.PreviousTime) * clip.Length
                 : (float)random.NextDouble() * clip.Length;
             // The aim clip raises the gun from the idle pose. After firing it is up already: do not lower it first.
-            if (clip == t.K.Aim && t.Previous != null && (t.Previous == t.K.Fire || t.Previous == t.K.WalkFire && t.K.WalkFire != t.K.Walk))
+            if (clip == t.K.Aim && t.Previous != null
+                && (t.Previous == t.K.Fire || t.Previous == t.K.Reload || t.Previous == t.K.WalkFire && t.K.WalkFire != t.K.Walk))
                 t.Time = clip.Length;
+            // A launcher's kick starts from the aimed pose at full strength; mixed in slowly it would be half gone.
+            if (t.K.Rockets != null && clip == t.K.Fire && t.Previous == t.K.Aim)
+                t.BlendFor = t.PreviousTime > t.K.Aim.Length - .02f ? 0f : .08f;
         }
 
         // How long one pose takes to become the next (models with a joint tree; the others keep BlendTime).
@@ -1332,11 +1422,32 @@ namespace Rts.Ui
                 part.SetLocalPositionAndRotation(position, rotation);
             }
             if (blend >= 1f) t.Previous = null;
+            Stow(t);
+        }
+
+        // A launcher shows the rockets it holds: the ones it has fired wait inside its housing until a reload brings them forward
+        // again, along with the magazine and whatever the body is doing.
+        private void Stow(Trooper t)
+        {
+            var k = t.K;
+            if (k.Rockets == null) return;
+            float full = k.Reload.Length, filling = float.IsNaN(t.ReloadAt) ? 0f : Mathf.Clamp(clock - t.ReloadAt, 0f, full);
+            for (int i = 0; i < k.Rockets.Length; i++) Rail(t, k.Rockets[i], i < k.Rockets.Length - t.Loaded ? filling : full);
+            Rail(t, k.Magazine, filling);
+        }
+
+        // Puts a piece of the launcher where the reload clip has it at that moment, on the launcher as it is held now.
+        private static void Rail(Trooper t, int piece, float time)
+        {
+            Sample(t.K.Reload, time, t.K.Launcher, out var from, out var turn);
+            Sample(t.K.Reload, time, piece, out var at, out var rotation);
+            turn = t.Parts[t.K.Launcher].localRotation * Quaternion.Inverse(turn);
+            t.Parts[piece].SetLocalPositionAndRotation(t.Parts[t.K.Launcher].localPosition + turn * (at - from), turn * rotation);
         }
 
         private static Quaternion[] jointNow = new Quaternion[32], jointBefore = new Quaternion[32], jointStill = new Quaternion[32],
             jointKick = new Quaternion[32], turned = new Quaternion[32];
-        private static readonly Vector3[] placed = new Vector3[32];
+        private static readonly Vector3[] placed = new Vector3[32], placedNow = new Vector3[32], placedBefore = new Vector3[32];
 
         // Two poses mixed joint by joint: limbs keep their length and the rifle stays in the hand while the pose changes.
         private void ApplyJoints(Trooper t, float blend, float kick)
@@ -1347,13 +1458,14 @@ namespace Rts.Ui
             {
                 int parent = set.Parents[p];
                 Sample(t.Current, t.Time, p, out var position, out jointNow[p]);
+                placedNow[p] = position;
                 Quaternion local = Hinge(jointNow, parent, p);
                 if (blend < 1f)
                 {
                     Quaternion old;
                     Vector3 before = t.HeldPosition;
                     if (t.Held) old = t.HeldRotation[p];
-                    else { Sample(t.Previous, t.PreviousTime, p, out before, out jointBefore[p]); old = Hinge(jointBefore, parent, p); }
+                    else { Sample(t.Previous, t.PreviousTime, p, out before, out jointBefore[p]); placedBefore[p] = before; old = Hinge(jointBefore, parent, p); }
                     local = Quaternion.Slerp(old, local, s);
                     if (parent < 0) position = Vector3.Lerp(before, position, s);
                 }
@@ -1363,12 +1475,23 @@ namespace Rts.Ui
                     Sample(t.K.Fire, kick, p, out _, out jointKick[p]);
                     if (set.Upper[p]) local *= Quaternion.Inverse(Hinge(jointStill, parent, p)) * Hinge(jointKick, parent, p);
                 }
+                Vector3 joint = set.Joint[p];
+                if (set.Slides[p])
+                {
+                    joint = Seat(placedNow, jointNow, parent, p);
+                    if (blend < 1f) joint = Vector3.Lerp(t.Held ? t.HeldOffset[p] : Seat(placedBefore, jointBefore, parent, p), joint, s);
+                }
                 turned[p] = parent < 0 ? local : turned[parent] * local;
-                placed[p] = parent < 0 ? position : placed[parent] + turned[parent] * set.Joint[p];
+                placed[p] = parent < 0 ? position : placed[parent] + turned[parent] * joint;
                 t.Parts[p].SetLocalPositionAndRotation(placed[p], turned[p]);
             }
             if (blend >= 1f) { t.Previous = null; t.Held = false; }
+            Stow(t);
         }
+
+        // Where a piece sits on the one it hangs on.
+        private static Vector3 Seat(Vector3[] at, Quaternion[] pose, int parent, int piece) =>
+            Quaternion.Inverse(pose[parent]) * (at[piece] - at[parent]);
 
         private static Quaternion Hinge(Quaternion[] pose, int parent, int piece) =>
             parent < 0 ? pose[piece] : Quaternion.Inverse(pose[parent]) * pose[piece];
@@ -1402,5 +1525,13 @@ namespace Rts.Ui
         }
 
         internal int TestCount => troopers.Count;
+
+        /// <summary>Editor check: rockets in the launcher (-1 = no launcher), pointing at a target, seconds into the reload clip
+        /// (negative = not reloading), the muzzle of each tube, the rear nozzle and the clock.</summary>
+        internal (int Loaded, bool Aims, float Reload, Transform[] Tubes, Transform Vent, float Clock) TestMagazine(int index)
+        {
+            var t = troopers[index];
+            return (t.K.Rockets == null ? -1 : t.Loaded, t.Aims, float.IsNaN(t.ReloadAt) ? -1f : clock - t.ReloadAt, t.Tubes, t.Vent, clock);
+        }
     }
 }

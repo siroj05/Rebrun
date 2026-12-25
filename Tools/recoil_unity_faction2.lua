@@ -21,6 +21,7 @@ local previousPieces = {}
 local previousCycle = {}
 local previousRoster = {}
 local previousFacing = {}
+local previousMagazine = {}
 local forgetPieces            -- defined next to pieces()
 -- Units in sight at the previous snapshot. The trooper roster (in-LOS rules param) is resent whenever a squad comes
 -- back into sight, so Unity never keeps troopers that fell in the fog (user 2026-12-20: squad "rontok semua").
@@ -89,7 +90,7 @@ local function driveRig(id, def)
     for _, wheel in ipairs(rig.ban or {}) do
         parts[wheel.roda] = true
         if wheel.kemudi then parts[wheel.kemudi] = true end
-        send(table.concat({"TIRERIG", id, wheel.roda, wheel.kemudi or "", wheel.radius, wheel.x, wheel.z, wheel.batas or 0}, "|"))
+        send(table.concat({"TIRERIG", id, wheel.roda, wheel.kemudi or "", wheel.radius, wheel.x, wheel.z, wheel.batas or 0, wheel.celah or 0}, "|"))
     end
     -- Parts Unity keeps turning on their carrier (radar dish of the Medium Tank F2): SPINRIG|unit|carrier|parts|deg/s.
     if rig.putar_terus then
@@ -135,7 +136,7 @@ local function driveRig(id, def)
     end
     if next(parts) then
         driveParts[id] = parts
-        if #def.weapons > 0 and not rig.langkah then
+        if #def.weapons > 0 and not rig.langkah and rig.recoil ~= false then   -- false: no barrel that slides back
             local recoil = rig.recoil or {}
             local piece = recoil.piece or "laras"
             send(table.concat({"RECOILRIG", id, piece, recoil.jarak or 1.6, 1 / 17.5, 1 / (recoil.pulih or 7.5)}, "|"))
@@ -654,7 +655,7 @@ local function snapshot(frame)
             c.frame = frame
             send(c[13])
             if sight == 1 then
-                if not losBefore[unit] then previousRoster[unit], previousFacing[unit] = nil, nil end
+                if not losBefore[unit] then previousRoster[unit], previousFacing[unit], previousMagazine[unit] = nil, nil, nil end
                 losNow[unit] = true
                 pieces(unit, id, seen)
                 -- Squad troopers' health, one digit each (Tools/recoil_regu.lua): REGU|unit|digits.
@@ -668,6 +669,12 @@ local function snapshot(frame)
                 if facing and previousFacing[unit] ~= facing then
                     previousFacing[unit] = facing
                     send("REGUYAW|" .. unit .. "|" .. facing)
+                end
+                -- Rounds left in each trooper's launcher (Tools/recoil_regu.lua, magazines): REGUISI|unit|-,-,4a,0r1234.
+                local magazine = sp.GetUnitRulesParam(unit, "regu_isi")
+                if magazine and previousMagazine[unit] ~= magazine then
+                    previousMagazine[unit] = magazine
+                    send("REGUISI|" .. unit .. "|" .. magazine)
                 end
                 local kind, target = workTarget(unit)
                 if kind then send("BEAM|" .. unit .. "|" .. kind .. "|" .. target) end
@@ -684,7 +691,7 @@ local function snapshot(frame)
         end
     end
     for unit in pairs(previousPieces) do
-        if not seen[unit] then forgetPieces(unit); previousCycle[unit], previousRoster[unit] = nil, nil; previousFacing[unit] = nil end
+        if not seen[unit] then forgetPieces(unit); previousCycle[unit], previousRoster[unit] = nil, nil; previousFacing[unit], previousMagazine[unit] = nil, nil end
     end
     for unit, c in pairs(previousUnit) do
         if c.frame ~= frame then previousUnit[unit] = nil end

@@ -55,5 +55,11 @@ gave permission on 2026-12-23 to use the design in this game as long as the game
 The Faction II Light Tank is an original 3D model based on the drawing "Special Block 01 / Prototype B-Tank" by the same
 artist, Patrick Wagesreither.
 
+The Faction II Anti-Swarm Robot is an original 3D model based on the drawing "Magnum Bockgrunt" by the same artist,
+Patrick Wagesreither.
+
 The Faction II Infantry Squad is an original 3D model based on the "Block Grunts, Set A" concept drawings by the same
 artist, Patrick Wagesreither.
+
+The soldiers with the four-tube launcher of the Faction II Anti-Armour Squad are an original 3D model based on the
+drawing "Ballsplitter BS1" by the same artist, Patrick Wagesreither.

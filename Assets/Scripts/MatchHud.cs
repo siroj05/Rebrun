@@ -656,6 +656,7 @@ namespace Rts.Ui
         private void DrawHover(Vector2 mouse)
         {
             bool cardShown = false;
+            if (TestCard is int shown) { InfoCard(shown, new Rect(w * .4f, h * .4f, 1f, 1f)); return; }
             Hit hovered = null;
             foreach (var hit in hits)
             {
@@ -767,6 +768,8 @@ namespace Rts.Ui
             scroll = Mathf.Clamp(scroll + (evt.delta.y < 0 ? -1 : 1), 0, scrollMax);
             evt.StopPropagation();
         }
+
+        internal int? TestCard;   // check hook: this unit's card stays open
 
         // Check hook: turns the wheel over the build buttons.
         internal void TestScroll(int rows) => scroll = Mathf.Clamp(scroll + rows, 0, scrollMax);

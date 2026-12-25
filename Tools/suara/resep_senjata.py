@@ -62,7 +62,7 @@ def buat():
     def cari(pola): return sorted(glob.glob(pola, recursive=True))[0].replace("\\", "/")
     J = asli_jauh(cari("usc-gold/**/G35-08-*.wav"), 4) + asli_jauh(cari("usc-red/**/R12-09-*.wav"), 3) + asli_jauh(cari("usc-gold/**/G35-18-*.wav"), 2)
     for i, x in enumerate(J[:8]): H[f"senapan_jauh_{i+1}"] = x
-    otomatis(H, dict(ak=ak, ak2=ak2, cg=cg, cg2=cg2, pp=pp, pp2=pp2, sks=sks, mosin=mosin, m17=m17, mosin2=mosin2, m172=m172))
+    otomatis(H, dict(ak=ak, ak2=ak2, aris=aris, cg=cg, cg2=cg2, pp=pp, pp2=pp2, sks=sks, mosin=mosin, m17=m17, mosin2=mosin2, m172=m172, mesin=ambil(cari("usc-red/**/R12-18-*.wav"), 0, 14)))
     return H
 
 def rentetan(laju, isi, jeda, benih):
@@ -73,6 +73,18 @@ def rentetan(laju, isi, jeda, benih):
         for _ in range(n): W.append(t); t += 1 / laju * r.uniform(.97, 1.03)
         t += j
     return W, t, A
+def rangkai(x, blok, jumlah, sela, turun=10, benih=9):
+    """Loop dari rentetan asli: letusannya dipotong satu per satu, lalu ditaruh tepat tiap `sela` detik. blok = detik mulai letusan yang berurutan di rekamannya.
+    turun = dB peluruhan tiap letusan sampai letusan berikutnya: makin besar makin tegas, makin kecil makin menderu."""
+    r = acak(benih); s = det(.005); m = det(sela) + s; y = np.zeros(det(jumlah * sela)); k = np.sin(np.linspace(0, np.pi / 2, s)) ** 2; W = []; akhir = -1
+    w = lin(-turun * np.clip((np.arange(m) - s - det(.012)) / det(sela - .012), 0, 1)); w[:s] *= k; w[-s:] *= k[::-1]
+    while len(W) < jumlah:
+        u = r.permutation(len(blok)).tolist(); u = u[1:] + u[:1] if u[0] == akhir else u; akhir = u[-1]; W += [t for j in u for t in blok[j]]
+    for i, t in enumerate(W[:jumlah]):
+        a = x[det(t) - s:det(t) - s + m] * w; np.add.at(y, (det(i * sela) - s + np.arange(m)) % len(y), a / rms(a) * lin(r.uniform(-.7, .7)))
+    return y
+# Detik mulai letusan di USC R12-18 (senapan mesin, 850 per menit). Hanya letusan yang jarak ke letusan berikutnya cukup panjang.
+MESIN_ASLI = ((.4246, .5152, .5866), (.7662,), (1.8384, 1.911), (2.7877, 2.8627, 2.9284), (4.52, 4.5915, 4.6605), (8.1951, 8.2652, 8.3319), (8.838,), (8.9688,), (9.3551,), (9.5018,), (9.9198,), (11.9359, 12.0041, 12.0778), (12.9539, 13.0232))
 MULAI = {}
 def otomatis(H, T):
     def siap(L, r, rendah, berat, dorong, benih, panjang=.4): return [senapan(nada(x, r * (1 + .02 * (i - 1))), nada(L[(i + 1) % len(L)], r), benih + i, rendah, berat, -9, 1.0, panjang, dorong) for i, x in enumerate(L)]
@@ -104,6 +116,11 @@ def otomatis(H, T):
     # Regu anti-kerumunan faksi 1: tiga laras sangat rapat, terdengar seperti kain robek.
     m = siap(T["mosin"] + T["cg"] + T["ak"][:2], 1.1, (170, 88), -13, 2.0, 220, .25); W1, L, A = rentetan(27, [24, 34, 18, 28], [.3, .36, .28, .34], 18)
     jadi("mg_robek", [beruntun(m, W1, L, 18, .001, .14)], L, A, tail=m[0])
+    # MG34 (robot anti-kerumunan faksi 2): lajunya 900 per menit seperti aslinya. Badannya letusan dari rentetan senapan mesin asli, retaknya dari senapan militer sekelas pelurunya.
+    # Hanya tembakannya (user 2026-12-25): tanpa pukulan rendah, dengung motor, selongsong, atau bunyi besi. Bunyi kecil sesudah letusan terakhir dibuang dari ekornya. Ekor wajib mulai dari nol: pemutarnya membaca sampel pertama lagi di ujung klip, jadi terdengar "tik".
+    M = T["mosin"] + T["m17"] + T["aris"]; m = [senapan(nada(x, 1 + .015 * (i % 3 - 1)), M[(i + 1) % len(M)], 260 + i, (172, 90), -60, -9, .3, .3, 2.2) for i, x in enumerate(M)]; sela, n = 1 / 15, 60; satu = lambda x: x / rms(x[:det(.05)])
+    a, b = rangkai(T["mesin"], MESIN_ASLI, n, sela), beruntun(m, [i * sela for i in range(n)], n * sela, 21, .0006, .12, 1.0); e = tumpuk((satu(m[1]), 3), (satu(ujung(satu_letupan(T["mesin"][det(4.6605):det(5.4605)], 1.3), .001, .3)), 0))
+    jadi("mg34", [a / rms(a), b / rms(b) * lin(3)], n * sela, [0, 1, 2, 3], (-9, 0, -1, -4, -16), -12, tail=e); H["mg34_ekor"] = ekor(setara(gema(ekor(e, .8, .4), -13, 1.5, 1.1, 6), -12), 1.3, .9)
     # Gatling: sangat rapat tanpa jeda, di atas rekaman meriam rantai asli, plus dengung tipis motor laras.
     m = siap(T["mosin"] + T["ak"] + T["m17"], .95, (150, 66), -9, 2.1, 240, .4); W1, L, A = rentetan(22, [66], [0], 19); t = np.arange(det(L)) / SR; k = lambda f: np.round(f * L) / L
     d = sum(np.sin(2 * np.pi * k(f) * t + p) * g for f, g, p in ((143, .5, 0), (286, 1, 1), (572, .6, 2), (858, .35, .4), (1716, .22, 1.3), (2288, .12, .7))); d *= 1 + .25 * np.sin(2 * np.pi * k(22) * t)

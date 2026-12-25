@@ -52,6 +52,26 @@ Kekurangan efek tempur ada di [efek.md](efek.md), bagian "Kekurangan yang ditund
 - Punggung dan jendela peluru di senapan rancangan sendiri.
 - Paha sedikit menembus bagian dalam sendi panggul. Tertutup dari luar.
 - Pembuat gambar acuannya belum ada di layar Credits, menunggu namanya dari user.
+- 12 pelurunya keluar dalam 0,4 detik (30 per detik), di demo 15 per detik. Daya rusaknya sama. Sebabnya `burstrate` .066 dibulatkan engine jadi 1 frame; obatnya .07.
+
+**Anti-Swarm Robot "228"** (`robot_anti_swarm_f2`)
+- Badannya 3,6 m, 1,6 kali tinggi prajurit. Di gambar kira-kira 2 kali. Dikecilkan supaya tidak lebih tinggi dari Riot Robot.
+- Senapannya sedikit lebih pendek dari gambar, supaya tangan kirinya sampai ke pegangan.
+- Atap, belakang, dan sisi kiri rancangan sendiri, karena gambarnya cuma memperlihatkan depan dan sisi kanan.
+- Moncongnya 4,1 m di depan badan, jadi bisa masuk ke tembok atau unit yang menempel di depannya. Musuh di bawah 5,5 m ditembak dari titik di dalam badan.
+- Waktu menembak ke bawah sambil badan menyerong, senapannya bisa menggores paha sampai 5 cm. Jarang terjadi, dan tidak kelihatan dari kamera RTS.
+- Waktu diam di game badannya benar-benar diam. Di demo Blender dia bernapas dan menengok pelan.
+- Suara MG34-nya rakitan dari letusan senapan mesin asli lain di laju MG34. Rekaman MG34 asli yang lisensinya jelas belum ada.
+
+**Raider Car "28"** (`raider_f2`)
+- Tutup jendelanya ±20 % lebih tinggi dan roda belakangnya sedikit lebih kecil dari gambar acuan.
+- Atap, belakang, dan kotak peluru di bawah senapan rancangan sendiri, karena gambarnya cuma memperlihatkan depan dan satu sisi.
+- 12 segitiga menumpuk, 0,003 m²: jendela depan dan penutupnya.
+- Tiap senapan cuma menjaga sisinya. Waktu lewat di samping musuh hanya satu yang menembak, jadi damage sambil jalannya di bawah raider lama (14,8 lawan 19,0 per detik). Musuh tepat di depan di bawah 7 m juga cuma kena satu senapan.
+- Di bawah 11 m, pelurunya bisa keluar sampai 6° dari arah larasnya.
+- Lajunya 6 m/s seperti raider lama, kalah dari Light Tank Fraksi 2 (8,4 m/s), padahal perannya raider cepat.
+- Dilihat dekat, sisi badannya menguning sesaat waktu menembak, karena cahaya moncongnya menempel ke cat.
+- Pembuat gambar acuannya belum ada di layar Credits, menunggu namanya dari user.
 
 **Infantry Squad** (`robot_infanteri_f2`)
 - Keenam prajurit memakai tekstur yang sama, jadi semuanya bernomor 06.
@@ -60,6 +80,25 @@ Kekurangan efek tempur ada di [efek.md](efek.md), bagian "Kekurangan yang ditund
 - Waktu keluar Barracks regunya masih rapat: bahu mereka bersinggungan selama ±2 detik.
 - 3 segitiga menumpuk, 0,006 m²: tangan kiri di senapan.
 - Bukan soal model: satu lawan satu regu ini seimbang dengan Infantry Squad Fraksi 1 sejak jarak tembaknya 25 m (menang 45, kalah 45 dari 96 duel; waktu masih 20 m menang 4 dari 48). Tiga regu lawan tiga regu masih kalah (menang 7 dari 40; waktu 20 m tidak pernah menang). Damage 4,6 menyeimbangkan yang tiga lawan tiga, tapi satu lawan satunya jadi menang 37 lawan 9.
+
+**Anti-Armour Squad** (`robot_roket_f2`)
+- Kedua prajurit bazooka memakai tekstur yang sama, jadi sama-sama bernomor 09.
+- Waktu lari, lengan bawah kirinya masuk ±3 cm ke pelindung bahu.
+- Kuda-kudanya kurang jongkok dan rangka belakang peluncurnya sedikit lebih rendah dari gambar acuan.
+- Bazookanya hanya menembak sambil berdiri. Kalau disuruh jalan di tengah isi ulang, roketnya tetap terisi tanpa gerak tangan.
+- Waktu keluar Barracks regunya rapat: ±2 detik peluncurnya masuk ke badan teman di sebelahnya.
+- Asap semburannya tebal. Kalau dua prajurit bazooka menembak bergantian, dari dekat badan mereka sempat tertutup ±1 detik.
+- Dari dekat, badan prajurit SMG-nya menguning waktu menembak karena kena cahaya larasnya sendiri. Infantry Squad Fraksi 2 sama.
+- Bukan soal model: lawan Anti-Armour Squad Fraksi 1 regu ini seimbang (menang 43, kalah 40 dari 84 duel). Lawan Infantry Squad Fraksi 1 kalah (menang 8 dari 80), seperti seharusnya.
+
+## Tembakan dan kotak tembak (semua unit)
+
+Bukan soal model. Ditemukan 2026-12-25 waktu bidikan roket regu dibenahi.
+
+- Kotak tembak tiap prajurit berdiri 0,5 m ke samping dan 0,5 m ke belakang dari prajurit yang digambar. Roket sudah dibidik ke tengah kotaknya, tapi senapan regu masih dibidik ke gambarnya, jadi sebagian peluru yang tepat menembus badan tanpa kena. Kalau diluruskan, baku tembak antar-infanteri 13 sampai 36 % lebih singkat dan infanteri Fraksi 1 lebih sering menang (tiga regu lawan tiga regu: 29 dari 32, sekarang 23), jadi angka infanteri harus disetel ulang.
+- Kotak tembak hampir semua kendaraan dan robot terangkat setengah tinggi modelnya (Medium Tank Fraksi 1: 2,1 sampai 5,6 m, modelnya 0 sampai 4,3 m). Titik bidiknya ada di tepi bawah kotak, jadi sebagian peluru lewat di bawahnya. Roket regu sudah menghindarinya, senjata lain belum.
+- Ledakan musuh di tengah regu selalu memberi kerusakan penuh ke prajurit terdekat, walaupun dia di luar jangkauan ledakannya.
+- Riot Robot Fraksi 2 kena di bagian badannya, bukan di kotak tembaknya, karena datanya disalin dari regu.
 
 ## Bangunan
 
@@ -86,3 +125,4 @@ Kekurangan efek tempur ada di [efek.md](efek.md), bagian "Kekurangan yang ditund
 
 **Gatling Walker dan Sniper Mech**
 - Mesh kaki kiri dan kanannya tertukar sisi. Hampir tidak kelihatan karena bentuknya nyaris simetris.
+- 16 peluru Gatling Walker keluar dalam 0,5 detik, padahal dirancang ±1 detik. Daya rusaknya sama. Sebabnya sama dengan Riot Robot Fraksi 2.

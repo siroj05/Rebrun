@@ -41,10 +41,11 @@ namespace Rts.Ui
             (.80f, 20f, 7f, .11f, new Color(1f, .70f, .24f)), (.88f, 34f, 10f, .14f, new Color(1f, .60f, .16f)),
             (1.0f, 50f, 13.5f, .18f, new Color(1f, .54f, .12f)), (1.25f, 70f, 18f, .23f, new Color(1f, .48f, .10f)),
         };
-        // Rockets by projectile style (3 to 9): size of the launch, of the smoke tail, and the launch light.
+        // Rockets by projectile style (3 to 10): size of the launch, of the smoke tail, and the launch light.
         private static readonly (float Launch, float Tail, float Peak)[] Rockets =
         {
             (.50f, .80f, 36f), (.35f, .50f, 24f), (.92f, 1.10f, 60f), (.40f, .70f, 44f), (.50f, .75f, 32f), (.60f, .80f, 42f), (.90f, 1.05f, 60f),
+            (.72f, .70f, 44f),
         };
         // Hits by explosion size (1 to 5).
         private static readonly float[] HullHits = { .6f, .6f, .8f, 1f, 1.2f, 1.5f }, WallHits = { .55f, .55f, .75f, .95f, 1.15f, 1.4f };
@@ -105,14 +106,14 @@ namespace Rts.Ui
 
         /// <summary>Everything at the barrel when a round leaves it. smoke: 1 = full gun smoke, less for guns that fire in turn.</summary>
         private void Discharge(int type, string style, Vector3 point, Vector3 direction, float scale, int seed, float smoke,
-            int cannonTier, bool rapid, float light)
+            int cannonTier, bool rapid, float light, Vector3? vent)
         {
             var r = new Random(seed);
             Vector3 aim = direction.sqrMagnitude > 1e-4f ? direction.normalized : Vector3.forward;
             Vector3 flat = new(aim.x, 0f, aim.z);
             flat = flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;
             float height = AboveGround(point);
-            if (type >= 3) { LaunchRocket(type, point, flat, height, scale, r); return; }
+            if (type >= 3) { LaunchRocket(type, point, flat, height, scale, r, vent); return; }
             int tier = cannonTier is >= 1 and <= 4 ? cannonTier - 1 : type == 2 ? 2 : scale < .78f ? 0 : scale > 1.25f ? 2 : 1;
             if (type == 1 || rapid)
             {
@@ -137,9 +138,17 @@ namespace Rts.Ui
             testCannonShots[tier]++;
         }
 
-        private void LaunchRocket(int type, Vector3 point, Vector3 flat, float height, float scale, Random r)
+        // vent: a launcher with a nozzle at its rear (Bazooka F2). The fire comes out there and only a small flash at the muzzle
+        // (blender-assets/regu-bazooka-f2/semburan.py); the other launchers blow out both ends from the muzzle.
+        private void LaunchRocket(int type, Vector3 point, Vector3 flat, float height, float scale, Random r, Vector3? vent)
         {
             var (size, _, peak) = Rockets[type - 3];
+            if (vent != null)
+            {
+                cards.Fire(highCannonClip, point, flat, height, .30f, 1f, ImpactStart, new SmokeCards.Manner(.8f) { Smoke = .7f, Pull = .4f }, terrain.View);
+                IlluminateBazooka(point + flat * .35f, 16f, 4.5f, .12f, new Color(1f, .58f, .14f));
+                (point, height) = (vent.Value, AboveGround(vent.Value));
+            }
             if (type == 7) size *= Mathf.Clamp(scale, .75f, 1.25f);
             // Rockets of one salvo leave through the smoke of those before them: the later ones add less.
             int slot = 0;
@@ -154,11 +163,11 @@ namespace Rts.Ui
             float smoke = Mathf.Lerp(1f, .5f, launcher.Rounds / 8f) * (launcher.Rounds % 2 == 0 ? 1f : .75f);
             float glow = Mathf.Lerp(1.2f, .45f, launcher.Rounds / 3f);     // or the glows of a fast salvo add up to one orange disc
             cards.Fire(rocketClip, point, flat, height, size * Range(r, .95f, 1.05f), Range(r, .95f, 1.06f), ImpactStart,
-                new SmokeCards.Manner(glow) { Smoke = smoke, Pull = 1f }, terrain.View);
-            Vector3 back = point - flat * (2.6f * size);
+                new SmokeCards.Manner(glow) { Smoke = smoke, Pull = vent != null ? 0f : 1f }, terrain.View);
+            Vector3 back = point - flat * ((vent != null ? 1f : 2.6f) * size);
             back.y = Mathf.Max(terrain.SurfaceHeight(back) + .8f, point.y - 1.2f * size);
             IlluminateBazooka(back, peak, 5f + 9f * size, .22f, new Color(1f, .50f, .10f));
-            if (type == 6) testBazookaShots++;
+            if (type is 6 or 10) testBazookaShots++;
             else if (type == 7) testPodRocketShots++;
             else if (type == 8) testArtF2Shots++;
         }

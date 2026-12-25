@@ -2212,6 +2212,49 @@
    "weight": 0.8
   },
   {
+   "key": "mg34",
+   "near": [
+    "mg34"
+   ],
+   "far": [
+    "mg34_jauh"
+   ],
+   "loop": true,
+   "hold": 0.2,
+   "gap": 0,
+   "pitch": 0.03,
+   "tail": "mg34_ekor",
+   "starts": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "bus": "Weapon",
+   "volume": 0.56,
+   "full": 31,
+   "range": 234,
+   "voices": 3,
+   "weight": 0.8
+  },
+  {
+   "key": "mg34_ekor",
+   "near": [
+    "mg34_ekor"
+   ],
+   "far": [
+    "mg34_ekor_jauh"
+   ],
+   "gap": 0.05,
+   "pitch": 0.04,
+   "bus": "Weapon",
+   "volume": 0.56,
+   "full": 31,
+   "range": 234,
+   "voices": 3,
+   "weight": 0.8
+  },
+  {
    "key": "mesin_kecil_diam",
    "near": [
     "mesin_kecil_diam"
@@ -2549,7 +2592,7 @@
   },
   {
    "weapon": "rts_robot_roket_f2_2",
-   "fire": "karabin",
+   "fire": "smg_f2",
    "fire2": "",
    "hit": "peluru"
   },
@@ -2561,7 +2604,7 @@
   },
   {
    "weapon": "rts_robot_anti_swarm_f2",
-   "fire": "mg_berat",
+   "fire": "mg34",
    "fire2": "",
    "hit": "peluru"
   },
@@ -2573,12 +2616,6 @@
   },
   {
    "weapon": "rts_robot_raider",
-   "fire": "senapan_berat",
-   "fire2": "",
-   "hit": "peluru"
-  },
-  {
-   "weapon": "rts_robot_raider_f2",
    "fire": "senapan_berat",
    "fire2": "",
    "hit": "peluru"
@@ -2894,6 +2931,12 @@
    "fire": "mg_f1",
    "fire2": "mg_f2",
    "hit": "peluru"
+  },
+  {
+   "weapon": "rts_raider_f2",
+   "fire": "mg_f1",
+   "fire2": "mg_f2",
+   "hit": "peluru"
   }
  ],
  "units": [
@@ -3114,13 +3157,13 @@
    "size": 0.85
   },
   {
-   "unit": "robot_raider_f2",
+   "unit": "raider_f2",
    "idle": "mesin_kecil_diam",
    "move": "mesin_kecil_jalan",
    "work": "",
-   "death": "mati_robot",
-   "select": "pilih_robot",
-   "size": 0.85
+   "death": "mati_ringan",
+   "select": "pilih_kendaraan",
+   "size": 0.8
   },
   {
    "unit": "robot_anti_swarm_f2",

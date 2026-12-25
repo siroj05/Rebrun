@@ -18,7 +18,7 @@ local largeShellWeapons = {
 -- Ground explosion Unity draws for each weapon: size * 10 + variation (0 = any of the three; 1 burst of earth,
 -- 2 fireball, 3 wide burst). Sizes: 0 bullet, 1 small, 2 light gun, 3 medium gun, 4 heavy gun and artillery, 5 Tech 2 gun.
 -- Looks only: damage and its area stay in the weapon defs. Weapons not listed here follow the rule in blastOf.
-local blasts = {}
+local blasts = {rts_robot_roket_f2_1 = 20}   -- 88 a rocket, but still a squad's rocket
 local blastProfiles = {}
 local function blastOf(def, style)
     if blasts[def.name] then return blasts[def.name] end
@@ -94,6 +94,7 @@ function gadget:Initialize()
             -- fx_unity: a Unity-only look on top of fx_jejak (the v3 effects keep reading fx_jejak).
             fields[#fields + 1] = WeaponDefs[weapon].customParams.fx_unity or WeaponDefs[weapon].customParams.fx_jejak
             fields[#fields + 1] = GG.ReguShooter ~= nil and tostring(GG.ReguShooter) or "-1"
+            if GG.ReguTube then fields[#fields + 1] = "T" .. GG.ReguTube end   -- the tube of a trooper's launcher
             if rotaryWeapon and weapon == rotaryWeapon.id then fields[#fields + 1] = "rotary" end
         -- Every hit ends with "open ground" (true / false) and the size of its explosion (blastOf).
         elseif action == "rts_benturan" then

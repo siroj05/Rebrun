@@ -255,7 +255,8 @@ namespace Rts.Ui
                 b.Stage.Look(b.Home, 30f, 55f, 180f);
                 yield return new WaitForSecondsRealtime(1f);
                 yield return ScreenShot(b.Tag + "-menu.png", true);
-                string[] products = { "robot_infanteri_f2", "robot_penyerbu_f2" };
+                // request.unit: another product, e.g. raider_f2.
+                string[] products = string.IsNullOrEmpty(request.unit) ? new[] { "robot_infanteri_f2", "robot_penyerbu_f2" } : request.unit.Split(',');
                 var old = new HashSet<int>(products.SelectMany(key => match.TestIds(key)));
                 Note($"{b.Tag} doors shut at {shutRight:0.000} / {shutLeft:0.000}, queued " + string.Join(" ", products.Select(key => match.TestProduceKey(b.Id, key))));
                 float ordered = Time.time, moved = -1f, opened = -1f, low = 0f, high = 0f;
@@ -302,7 +303,7 @@ namespace Rts.Ui
                         string name = new[] { "buka", "bangun", "gerbang", "keluar" }[step++];
                         if (name == "buka" && key != products[0]) continue;
                         Note($"{b.Tag} {key} {name}: doors {slide:0.00} m aside, light {swing:0} deg, built {(made == 0 ? 0f : match.TestBuild(made)):0.00}, {ahead:0.0} m ahead");
-                        string shot = (key == products[0] ? "regu-" : "robot-") + name;
+                        string shot = (key == "robot_infanteri_f2" ? "regu-" : key == "robot_penyerbu_f2" ? "robot-" : key + "-") + name;
                         if (name == "bangun") yield return Photo(b, shot, new Vector3(1.2f, 2f, 12f), 4.2f, new Vector3(0f, 2.4f, 1f));
                         else yield return Photo(b, shot, new Vector3(step % 2 == 0 ? -4f : 4f, 4.5f, 12f), 7f, new Vector3(0f, 3f, name == "keluar" ? 9f : 5f));
                         if (name != "keluar") continue;

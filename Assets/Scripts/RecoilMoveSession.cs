@@ -32,7 +32,7 @@ namespace Rts.Ui
                 if (end < 0) break;
                 int length = end - start;
                 while (length > 0 && buffer[start + length - 1] == '\r') length--;
-                receive(Encoding.ASCII.GetString(buffer, start, length));
+                receive(Encoding.UTF8.GetString(buffer, start, length));   // unit cards: "88 ×2 light · 110 ×2 heavy"
                 start = scan = end + 1;
             }
 

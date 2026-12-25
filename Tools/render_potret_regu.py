@@ -19,7 +19,7 @@ SQUADS = {
     "robot-roket":     [("infanteri-bazooka-f1", (0, 0)), ("infanteri-rifle-f1", (-1.7, -1.1)), ("infanteri-bazooka-f1", (1.7, -1.3))],
     "robot-skirmisher":[("infanteri-sniper-f1", (-1.0, 0)), ("infanteri-sniper-f1", (1.1, -1.1))],
     # robot-infanteri-f2: made by blender-assets/regu-infanteri-f2/paket_prajurit_f2.py ("potret") since 2026-12-25.
-    "robot-roket-f2":  [("infanteri-bazooka-f2", (0, 0)), ("infanteri-rifle-f2", (-1.7, -1.1)), ("infanteri-bazooka-f2", (1.7, -1.3))],
+    # robot-roket-f2: made by blender-assets/regu-bazooka-f2/potret.py since 2026-12-25.
 }
 ONLY = sys.argv[sys.argv.index("--")+2:]   # optional portrait keys to render
 SQUADS = {k: v for k, v in SQUADS.items() if not ONLY or k in ONLY}

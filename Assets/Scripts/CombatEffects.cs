@@ -35,24 +35,25 @@ namespace Rts.Ui
         private const float GrenadeBall = .42f;   // ball diameter (m) at the default zoom
         private static readonly Vector4 BallCore = new(1f, .80f, .45f);
 
-        // Per projectile style. Shells (0 cannon, 1 small arms, 2 artillery) are one glowing streak; rockets (3 to 9) are a 3D
+        // Per projectile style. Shells (0 cannon, 1 small arms, 2 artillery) are one glowing streak; rockets (3 to 10) are a 3D
         // body with a flame behind it: length and half width in metres, brightness.
         private static readonly (float Length, float Half, float Power)[] Rounds =
         {
             (2.6f, .15f, 8f), (2.5f, .05f, 3.2f), (2.6f, .15f, 8f),
             (1.7f, .27f, 11f), (1.05f, .17f, 10f),
             (2.3f, .37f, 11f),      // roket_t2 (Rocket Artillery T2 F1)
-            (1.25f, .20f, 10f),     // bazooka (Anti-Armour Squad F1/F2)
+            (1.25f, .20f, 10f),     // bazooka (Anti-Armour Squad F1)
             (1.45f, .24f, 10f),     // roket_pod (robot and tank pods, roof rails)
             (1.7f, .27f, 11f),      // artileri_roket_f2 (Rocket Artillery Walker F2)
             (2.1f, .34f, 11f),      // roket_t2_f2 (Rocket Artillery T2 F2)
+            (1.25f, .20f, 10f),     // bazooka_f2 (four-tube launcher of the Anti-Armour Squad F2)
         };
         // Particle smoke of rockets (style 3 and up) when the recorded cards are missing.
         private static readonly (float Spacing, float Diameter, float Opacity, float Life)[] SmokeProfiles =
         {
             (.41f, .75f, .57f, 1.5f), (.27f, .42f, .33f, .9f), (.44f, .42f, .36f, 3f),
             (.19f, .32f, .34f, 1.55f), (.19f, .33f, .35f, 1.65f), (.18f, .38f, .38f, 2.25f),
-            (.20f, .38f, .36f, 2.8f)
+            (.20f, .38f, .36f, 2.8f), (.19f, .32f, .34f, 1.55f)
         };
 
         private sealed class AtlasBurst
@@ -364,7 +365,7 @@ namespace Rts.Ui
         private readonly ParticleSystem.Particle[] sandParticles = new ParticleSystem.Particle[SandCapacity];
         private readonly List<AtlasBurst> atlases = new();
         private readonly List<Trace> traces = new();
-        private readonly RocketBody[] bodies = new RocketBody[10];    // per projectile style
+        private readonly RocketBody[] bodies = new RocketBody[11];    // per projectile style
         private readonly Wake[] wakes = new Wake[1024];
         private int wakeSerial;
         private Beams beams;
@@ -1352,14 +1353,14 @@ namespace Rts.Ui
 
         private static int Style(string type) => type switch
         {
-            "kecil" => 1, "artileri" => 2, "roket" => 3, "roket_kecil" => 4, "roket_t2" => 5, "bazooka" => 6, "roket_pod" => 7, "artileri_roket_f2" => 8, "roket_t2_f2" => 9, "smg_biru" => 1, "smg_merah" => 1, "granat" => 0, _ => 0
+            "kecil" => 1, "artileri" => 2, "roket" => 3, "roket_kecil" => 4, "roket_t2" => 5, "bazooka" => 6, "roket_pod" => 7, "artileri_roket_f2" => 8, "roket_t2_f2" => 9, "bazooka_f2" => 10, "smg_biru" => 1, "smg_merah" => 1, "granat" => 0, _ => 0
         };
 
         internal void Projectile(Vector3 point, Vector3 velocity, int id = -1, string type = "", float scale = 1f)
         {
             int style = Style(type);
             float meshScale = 1f;
-            if (id >= 0 && flights.TryGetValue(id, out Flight tagged) && tagged.Style is 6 or 7 or 8 or 9)
+            if (id >= 0 && flights.TryGetValue(id, out Flight tagged) && tagged.Style is >= 6 and <= 10)
             {
                 style = tagged.Style;   // preserve bazooka / pod-rocket / artileri-f2 / roket-t2-f2 flight tagged at Muzzle
                 if (tagged.Style == 7 && tagged.Scale > .1f) meshScale = tagged.Scale;
@@ -1421,6 +1422,34 @@ namespace Rts.Ui
             }
             Dress(trace);
             Draw(trace);
+        }
+
+        /// <summary>The rocket of a launcher drawn with its rockets in it (Bazooka F2: piece roket_1 behind muzzle moncong_1), as the
+        /// body that flies: nose at the origin, pointing along +Z.</summary>
+        internal void TubeRocket(Transform prefab, Func<Material, Material> team)
+        {
+            if (bodies[10] != null) return;
+            Transform piece = prefab.Find("roket_1"), mouth = prefab.Find("moncong_1");
+            var filter = piece != null ? piece.GetComponent<MeshFilter>() : null;
+            if (filter == null || filter.sharedMesh == null || mouth == null) return;
+            var source = filter.sharedMesh;
+            Quaternion turn = Quaternion.Inverse(Quaternion.LookRotation(mouth.localPosition - piece.localPosition, Vector3.up)) * piece.localRotation;
+            var vertices = Array.ConvertAll(source.vertices, v => turn * v);
+            var bounds = new Bounds(vertices[0], Vector3.zero);
+            foreach (var v in vertices) bounds.Encapsulate(v);
+            Vector3 nose = new(bounds.center.x, bounds.center.y, bounds.max.z);
+            var mesh = Own(new Mesh { name = "Rocket of " + prefab.name });
+            mesh.vertices = Array.ConvertAll(vertices, v => v - nose);
+            mesh.uv = source.uv;
+            mesh.normals = Array.ConvertAll(source.normals, n => turn * n);
+            mesh.triangles = source.triangles;
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+            mesh.RecalculateUVDistributionMetrics();   // mipmap streaming
+            bodies[10] = new RocketBody
+            {
+                Mesh = mesh, Materials = new[] { team(piece.GetComponent<MeshRenderer>().sharedMaterial) }, Length = bounds.size.z, Zoom = .40f, Nozzle = .94f,
+            };
         }
 
         // Rockets fly as 3D models; the mesh follows the kind of rocket.
@@ -1492,7 +1521,7 @@ namespace Rts.Ui
                 if (fx.AsapQuad.enabled) smokes++;
             }
             if (cards != null) blasts = smokes = cards.Drawn;
-            return (testBazookaShots, blasts, smokes, Flying(6), testLastGroundFlashes);
+            return (testBazookaShots, blasts, smokes, Flying(6) + Flying(10), testLastGroundFlashes);
         }
 
         internal (int TotalShots, int ActiveBlasts, int ActiveSmokes, int FlyingMissiles, int GroundFlashes) TestPodRocketFx()
@@ -1755,13 +1784,14 @@ namespace Rts.Ui
         // light: how much of the flash's light falls on what stands around it; a gun with 15 rounds per second gets less,
         // or its own unit turns yellow for the whole burst.
         internal void Muzzle(int id, Vector3 point, Vector3 direction, float scale, string style, int seed,
-            float smoke = 1f, int cannonTier = 0, bool rapid = false, float light = 1f)
+            float smoke = 1f, int cannonTier = 0, bool rapid = false, float light = 1f, Vector3? vent = null)
         {
             int type = Style(style);
             if (id >= 0)
                 flights[id] = new Flight { Origin = point, Previous = point, Frame = snapshot, Born = snapshot,
                     Style = type, Scale = scale, FromMuzzle = true, Smoked = FirstPuff, Passed = clock };
-            if (cards != null) { Discharge(type, style, point, direction, scale, seed, smoke, cannonTier, rapid, light); return; }
+            if (cards != null) { Discharge(type, style, point, direction, scale, seed, smoke, cannonTier, rapid, light, vent); return; }
+            if (type == 10) type = 6;
             if (type is 5 or 9) return;   // the baked launch (RocketLaunch) carries the flames, backblast and smoke
             if (type == 8 && artF2Data != null)
             {

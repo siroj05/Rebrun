@@ -34,9 +34,11 @@ namespace Rts.Ui
         internal readonly struct Tire
         {
             internal readonly string Name, Steering;
-            internal readonly float Radius, Limit, X;
-            internal Tire(string name, string steering, float radius, float limit, float x = 0f) =>
-                (Name, Steering, Radius, Limit, X) = (name, steering, radius, limit, x);
+            // Clearance: metres between the tire and the wheel arch above it, for a rig whose wheels stay on the ground while
+            // the hull rocks on them (Raider Car, as in its Blender demo). 0: the wheels rock with the hull.
+            internal readonly float Radius, Limit, X, Clearance;
+            internal Tire(string name, string steering, float radius, float limit, float x = 0f, float clearance = 0f) =>
+                (Name, Steering, Radius, Limit, X, Clearance) = (name, steering, radius, limit, x, clearance);
         }
 
         internal const float MaxPitch = 2.5f, MaxRoll = 3.0f, LevelReturn = 9f;
@@ -112,7 +114,7 @@ namespace Rts.Ui
             private readonly Transform wheel, steering;
             private readonly Vector3 rest, pivot;
             private readonly Quaternion wheelRotation, steeringRotation;
-            private readonly float radius, limit;
+            private readonly float radius, limit, clearance;
             private float yaw;
             private double distance;
 
@@ -124,6 +126,7 @@ namespace Rts.Ui
                 wheelRotation = wheel.localRotation;
                 radius = tire.Radius;
                 limit = tire.Limit;
+                clearance = tire.Clearance;
                 steering = tire.Steering.Length > 0 ? parts[tire.Steering] : null;
                 if (steering == null) return;
                 steering.SetParent(chassis, false);
@@ -136,6 +139,14 @@ namespace Rts.Ui
                 distance = yaw = 0;
                 wheel.SetLocalPositionAndRotation(rest, wheelRotation);
                 if (steering != null) steering.localRotation = steeringRotation;
+            }
+
+            // Metres the hull would sink into this tire at this tilt.
+            internal float Sunk(Quaternion tilt)
+            {
+                if (clearance <= 0f) return 0f;
+                var arch = rest + Vector3.up * radius;
+                return arch.y - (tilt * arch).y - clearance;
             }
 
             internal void Advance(float travel, float turn, float deltaTime, bool draw)
@@ -196,7 +207,7 @@ namespace Rts.Ui
             }
             foreach (var tire in rig.Tires)
             {
-                tires.Add(new SteeredWheel(tire, parts, chassis));
+                tires.Add(new SteeredWheel(tire, parts, tire.Clearance > 0f ? transform : chassis));
                 driveParts.Add(parts[tire.Name]);
                 if (tire.Steering.Length > 0) driveParts.Add(parts[tire.Steering]);
             }
@@ -231,7 +242,7 @@ namespace Rts.Ui
             speed = pitch = roll = 0f;
             lastShot = -1;
             foreach (var kick in kicks) kick.LastShot = -1;
-            chassis.localRotation = Quaternion.identity;
+            chassis.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
             if (!useUnity) return;
             foreach (var track in tracks) track.Reset();
             foreach (var tire in tires) tire.Reset();
@@ -240,7 +251,7 @@ namespace Rts.Ui
         // muzzle: 1 = moncong, 2 = moncong_2, ... (0 = unknown: every barrel).
         internal void Fire(int frame, int muzzle = 0)
         {
-            if (!localMotion) return;
+            if (!localMotion || kicks.Count == 0) return;   // no barrel that slides back (Raider Car): the hull does not nod either
             lastShot = Mathf.Max(lastShot, frame);
             for (int i = 0; i < kicks.Count; i++)
                 if (kicks.Count == 1 || muzzle <= 0 || muzzle == i + 1)
@@ -282,7 +293,11 @@ namespace Rts.Ui
                     spinParts[i].Part.SetLocalPositionAndRotation(i == 0 ? pivot : pivot + turned * spinParts[i].Offset, turned);
             }
             float recoil = RecoilAt(renderFrame, lastShot);
-            chassis.localRotation = Quaternion.Euler(pitch - ShotPitch * recoil, 0f, roll);
+            var tilt = Quaternion.Euler(pitch - ShotPitch * recoil, 0f, roll);
+            // Tight wheel arches: the hull leans on the lower wheels and its other side comes up.
+            float lift = 0f;
+            foreach (var tire in tires) lift = Mathf.Max(lift, tire.Sunk(tilt));
+            chassis.SetLocalPositionAndRotation(Vector3.up * lift, tilt);
             foreach (var kick in kicks)
             {
                 // The rest socket still follows the native turret and elevation. Use the

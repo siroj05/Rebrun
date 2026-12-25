@@ -167,8 +167,8 @@ namespace Rts.Ui
             Text(card, "CREDITS", "heading pause-title");
             Credit(card, "GAME", "siroj05");
             // The 155 is used with the artist's permission (2026-12-23) on condition of this credit and a free game.
-            // Special Block 01 and the Block Grunts are drawings by the same artist.
-            Credit(card, "UNIT DESIGN", "Faction II Light Artillery, Light Tank and Infantry Squad based on\n\"155\", \"Special Block 01\" and \"Block Grunts\" by Patrick Wagesreither");
+            // Special Block 01, the Magnum Bockgrunt, the Block Grunts and the Ballsplitter are drawings by the same artist.
+            Credit(card, "UNIT DESIGN", "Faction II Light Artillery, Light Tank, Anti-Swarm Robot, Infantry Squad\nand Anti-Armour Squad, based on \"155\", \"Special Block 01\",\n\"Magnum Bockgrunt\", \"Block Grunts\" and \"Ballsplitter BS1\"\nby Patrick Wagesreither");
             Credit(card, "SIMULATION ENGINE", "Recoil Engine (GPL-2.0-or-later)\ngithub.com/beyond-all-reason/RecoilEngine");
             Credit(card, "MADE WITH", "Unity 6 · Universal Render Pipeline");
             Credit(card, "SOUND EFFECTS", "USC Sound Effects Library · Free Firearm Library by Still North Media\nFSD50K (CC0 clips) · National Park Service");
@@ -627,6 +627,7 @@ namespace Rts.Ui
         }
         internal Faction2Match TestMatch => factionMatch;
         internal void TestScrollBuilds(int rows) => matchHud?.TestScroll(rows);
+        internal void TestHudCard(int? def) { if (matchHud != null) matchHud.TestCard = def; }
         internal string TestHudLayout() => matchHud?.TestLayout() ?? "no hud";
         // Check hook: lay the UI out as a window of width x height would (0 = back to normal) and return the screen
         // rectangle it occupies in the current Game view, top-left origin.

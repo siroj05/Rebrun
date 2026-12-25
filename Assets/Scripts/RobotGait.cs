@@ -248,10 +248,11 @@ namespace Rts.Ui
         // are mounted on while the robot walks, on top of Recoil's aim. carries: every piece mounted on it.
         // steady: while the robot aims, this arm keeps the direction Recoil gives it, whatever the body does under it. It aims
         // when its script lifts the piece `aim` against `aimBase` (the shield; aimAngle = degrees when it is up).
+        // crouch (optional; Anti-Swarm Robot F2, 2026-12-25): metres the hips go down while the robot aims standing still.
         [Serializable] private sealed class ClipPiece { public string name, attach; public float[] rest, pos, rot; }
         [Serializable] private sealed class ClipUpper { public string name; public bool steady; public string[] carries; public float[] rot; }
         [Serializable] private sealed class ClipData { public float stride, speed; public int samples; public float[] dist; public ClipPiece[] pieces;
-            public ClipUpper[] upper; public string aim, aimBase; public float aimAngle; }
+            public ClipUpper[] upper; public string aim, aimBase; public float aimAngle, crouch; }
 
         private sealed class ClipTrack
         {
@@ -446,7 +447,11 @@ namespace Rts.Ui
             Quaternion full = Quaternion.FromToRotation(Vector3.up, LocalNormal(position, 1.2f * metres));
             tilt = Quaternion.Slerp(tilt, Quaternion.Slerp(Quaternion.identity, full, BodyTilt), snap ? 1f : 1f - Mathf.Exp(-6f * deltaTime));
             Vector3 pivot = pelvisTrack != null ? pelvisTrack.RestPosition : new Vector3(0f, hipHeight, 0f);
-            Vector3 Body(Vector3 p) => pivot + tilt * (p - pivot) + Vector3.down * sink;
+            Quaternion Now(Piece p) => hasRecoilPose(p.Part) ? p.Part.localRotation : p.RestRotation;
+            float aiming = aimPiece == null || aimBase == null || clip.aimAngle <= 0f ? 0f
+                : Mathf.Clamp01(Quaternion.Angle(Now(aimBase), Now(aimPiece)) / clip.aimAngle);
+            float stoop = clip.crouch * aiming * (1f - w);
+            Vector3 Body(Vector3 p) => pivot + tilt * (p - pivot) + Vector3.down * (sink + stoop);
 
             // Foot targets: the clip's foot, raised or lowered to the ground under it.
             float originY = position.y;
@@ -473,15 +478,33 @@ namespace Rts.Ui
                 float reach = l.Upper + l.Lower - 1e-4f;
                 float dist = Mathf.Clamp(d.magnitude, Mathf.Abs(l.Upper - l.Lower) + 1e-4f, reach);
                 Vector3 u = d.normalized;
-                Vector3 bend = Vector3.ProjectOnPlane(kneeHint - hip, u);
+                Vector3 bend = Vector3.ProjectOnPlane(kneeHint - hip, u), knees = bend;
                 bend = bend.sqrMagnitude > 1e-8f ? bend.normalized : tilt * Vector3.forward;
                 float along = (l.Upper * l.Upper - l.Lower * l.Lower + dist * dist) / (2f * dist);
                 float side = Mathf.Sqrt(Mathf.Max(0f, l.Upper * l.Upper - along * along));
+                if (stoop > 0f)
+                {
+                    // Knees that bend for the stoop go straight ahead, not further out, as in the demo.
+                    Vector3 ahead = Vector3.ProjectOnPlane(tilt * Vector3.forward, u).normalized;
+                    Vector3 across = knees - ahead * Vector3.Dot(knees, ahead);
+                    Vector3 bent = across + ahead * Mathf.Sqrt(Mathf.Max(1e-8f, side * side - across.sqrMagnitude));
+                    bend = Vector3.Slerp(bend, bent.normalized, stoop / clip.crouch);
+                }
                 Vector3 knee = hip + u * along + bend * side;
                 Vector3 ankle = hip + u * dist;
                 Quaternion thigh = Quaternion.FromToRotation(tilt * (k0 - h0), knee - hip) * tilt * Rot(l.Thigh);
                 Quaternion shinBase = Quaternion.FromToRotation(tilt * (k0 - h0), knee - hip) * tilt;
                 Quaternion shin = Quaternion.FromToRotation(shinBase * (a0 - k0), ankle - knee) * shinBase * Rot(l.Shin);
+                if (stoop > 0f)
+                {
+                    // The stoop folds the leg about its own knee axis; the shortest turn alone would also twist the thigh.
+                    Vector3 axis = tilt * (Rot(l.Thigh) * Vector3.right);
+                    Quaternion Fold(Vector3 from, Vector3 to) =>
+                        Quaternion.LookRotation(to, axis) * Quaternion.Inverse(Quaternion.LookRotation(tilt * from, axis)) * tilt;
+                    float share = stoop / clip.crouch;
+                    thigh = Quaternion.Slerp(thigh, Fold(k0 - h0, knee - hip) * Rot(l.Thigh), share);
+                    shin = Quaternion.Slerp(shin, Fold(a0 - k0, ankle - knee) * Rot(l.Shin), share);
+                }
                 // The sole lies on the ground under the foot.
                 Quaternion sole = Quaternion.FromToRotation(Vector3.up, LocalNormal(transform.TransformPoint(ankle), .3f * metres));
                 l.Thigh.Piece.Part.SetLocalPositionAndRotation(hip, thigh * l.Thigh.Piece.RestRotation);
@@ -531,8 +554,6 @@ namespace Rts.Ui
                 p.Rotation = live ? p.Part.localRotation : p.RestRotation;
             }
             // The walk's own turns of the torso and arms, on top of Recoil's aim.
-            float aiming = aimPiece == null || aimBase == null || clip.aimAngle <= 0f ? 0f
-                : Mathf.Clamp01(Quaternion.Angle(aimBase.Rotation, aimPiece.Rotation) / clip.aimAngle);
             foreach (var s in clipSways) s.Aimed = s.Piece.Rotation;
             foreach (var s in clipSways)
             {

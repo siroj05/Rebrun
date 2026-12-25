@@ -99,7 +99,15 @@ function M.Card(def)
     if def.speed and def.speed > 0 then tambah("Speed", satu(def.speed / elmoPerMeter) .. " m/s") end
     local w = def.weapons[1] and WeaponDefs[def.weapons[1].weaponDef]
     if w then
+        -- the same gun twice (Raider Car): one on each side, and the rows below are for one of them
+        if def.weapons[2] and def.weapons[2].weaponDef == def.weapons[1].weaponDef then tambah("Guns", "2, one per side") end
         local burst = (w.salvoSize or 1) > 1 and (" ×" .. w.salvoSize) or ""
+        -- A squad weapon with a magazine fires single rounds: × the troopers that carry it (customParams.regu_jenis).
+        local isi = tonumber(w.customParams.regu_isi)
+        if isi then
+            local _, orang = (def.customParams.regu_jenis or ""):gsub("1", "")
+            burst = orang > 1 and (" ×" .. orang) or ""
+        end
         local ringan = w.damages[idArmor.ringan or 0] or w.damages[0] or 0
         local berat = w.damages[idArmor.berat or 0] or ringan
         local infanteri = idArmor.anti_swarm_infanteri and w.damages[idArmor.anti_swarm_infanteri]
@@ -115,7 +123,8 @@ function M.Card(def)
             tambah("Vs. economy", satu(struktur * bonusEkonomi) .. burst)
         end
         local reload = string.format("%.2f", w.reload):gsub("0+$", ""):gsub("%.$", "")
-        tambah("Reload", reload .. " s")
+        tambah("Reload", isi and string.format("%d shots %s s apart, then %s s", isi, satu(tonumber(w.customParams.regu_jeda)),
+            satu(tonumber(w.customParams.regu_muat))) or reload .. " s")
         local maks, mini = batasSenjata(def)
         tambah("Range", (mini > 0 and (angka(mini / elmoPerMeter) .. "–") or "") .. angka(maks / elmoPerMeter) .. " m")
     end

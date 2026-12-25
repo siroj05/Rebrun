@@ -17,10 +17,10 @@ namespace Rts.Ui
         // Both factions. Faction I's engineer is a robot; Faction II's is a tank.
         private static readonly HashSet<string> Engineers = new() { "robot_insinyur", "tank_insinyur_f2" };
         // Units that play their Blender demo walk (RobotGait.UseClip) instead of the procedural gait.
-        private static readonly HashSet<string> GaitClips = new() { "robot_artileri", "robot_artileri_f2", "robot_raider_f2", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "robot_mg_t2_f1", "robot_sniper_t2_f1", "robot_riot_f2" };
+        private static readonly HashSet<string> GaitClips = new() { "robot_artileri", "robot_artileri_f2", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "robot_mg_t2_f1", "robot_sniper_t2_f1", "robot_riot_f2", "robot_anti_swarm_f2" };
         // Machine guns that fire a round every second snapshot. Showing the unit at the newest snapshot for each round (see
-        // LaunchSnapshot) would make it stutter all burst long; the flash comes out of the drawn barrel instead.
-        private static readonly HashSet<string> RapidGuns = new() { "robot_riot_f2" };
+        // LaunchSnapshot) would make it stutter all burst long; the flash comes out of the drawn barrel instead (DrawnMuzzle).
+        private static readonly HashSet<string> RapidGuns = new() { "robot_riot_f2", "raider_f2", "robot_anti_swarm_f2" };
         // Robot & tank shoulder/turret rocket pods and roof missile rails using the dedicated pod-rocket launch VFX.
         // Rocket artillery units (artileri_roket_t2_f1, robot_artileri_f2) are intentionally excluded.
         private static readonly HashSet<string> PodRocketUnits = new() { "robot_penyerbu_f2", "robot_assault_t2_f2", "tank_mbt_t2_f2", "tank_mbt_t2_f1" };
@@ -50,13 +50,13 @@ namespace Rts.Ui
         private static string ScarOf(int blast) => blast < 10 ? "small" : "tier" + blast / 10;
         // Models whose mask carries Blender's own roughness (G) and metallic (B) instead of Recoil's reflection strength.
         private static readonly HashSet<string> PbrModels = new() { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2",
-            "artileri_ringan_f2", LightTank, "robot_riot_f2", "inti_komando_f2", "pabrik_robot_f2", "pabrik_kendaraan_f2", "prajurit_f2" };
+            "artileri_ringan_f2", LightTank, "robot_riot_f2", "raider_f2", "robot_anti_swarm_f2", "inti_komando_f2", "pabrik_robot_f2", "pabrik_kendaraan_f2", "prajurit_f2", "bazooka_f2" };
         private static readonly HashSet<string> MobileUnits = new()
         {
             "tank_insinyur_f2", "pengintai_f2", LightTank, "medium_tank_f2", "heavy_tank_f2",
             "medium_tank_destroyer_f2", "artileri_ringan_f2", "medium_artileri_f2", "robot_riot_f2",
             "robot_infanteri_f2", "robot_roket_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2", "robot_artileri_f2",
-            "robot_raider_f2",
+            "raider_f2",
             "robot_insinyur", "pengintai", "tank_ringan", "medium_tank", "heavy_tank",
             "medium_tank_destroyer", "riot_tank", "artileri_ringan", "medium_artileri",
             "robot_infanteri", "robot_roket", "robot_anti_swarm", "robot_skirmisher", "robot_artileri", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "robot_mg_t2_f1", "robot_sniper_t2_f1", "tank_mbt_t2_f2", "tank_mbt_t2_f1", "tank_destroyer_t2_f1",
@@ -136,6 +136,7 @@ namespace Rts.Ui
             internal SoloInfantryMotion Infantry;
             internal string Roster;   // REGU digits from Tools/recoil_regu.lua, one per trooper
             internal string Facing;   // REGUYAW: trooper yaws in 3-degree steps
+            internal string Magazines;   // REGUISI: rockets left per trooper (Bazooka F2)
             internal BuildingCycle BuildingCycle;
             internal readonly Dictionary<Transform, (PartPose Previous, PartPose Current, int Frame)> Poses = new();
         }
@@ -1684,7 +1685,7 @@ namespace Rts.Ui
                     break;
                 case "TIRERIG":
                     RigFor(definitions[int.Parse(p[1])]).Tires.Add(
-                        new TrackedVehicleMotion.Tire(p[2], p[3], F(p[4]) / 8f, F(p[7]), F(p[5]) / 8f));
+                        new TrackedVehicleMotion.Tire(p[2], p[3], F(p[4]) / 8f, F(p[7]), F(p[5]) / 8f, p.Length > 8 ? F(p[8]) / 8f : 0f));
                     break;
                 case "SPINRIG":
                     var spin = RigFor(definitions[int.Parse(p[1])]);
@@ -1746,6 +1747,13 @@ namespace Rts.Ui
                     {
                         facingUnit.Facing = p[2];
                         facingUnit.Squad?.Facing(p[2]);
+                    }
+                    break;
+                case "REGUISI":
+                    if (units.TryGetValue(int.Parse(p[1]), out var launcherUnit))
+                    {
+                        launcherUnit.Magazines = p[2];
+                        launcherUnit.Squad?.Magazines(p[2]);
                     }
                     break;
                 case "BEAM": pendingBeams.Add((int.Parse(p[1]), p[2], int.Parse(p[3]))); break;
@@ -2086,6 +2094,14 @@ namespace Rts.Ui
                 unit.Definition.Key.EndsWith("_t2_f1"));
         }
 
+        // The end of the drawn barrel a round leaves. The Raider Car has a gun on each side: the one nearer to the shot.
+        private static Vector3 DrawnMuzzle(Unit shooter, Vector3 shot)
+        {
+            if (!shooter.Parts.TryGetValue("moncong", out var first)) return shot;
+            return shooter.Parts.TryGetValue("moncong_2", out var second)
+                && (second.position - shot).sqrMagnitude < (first.position - shot).sqrMagnitude ? second.position : first.position;
+        }
+
         internal Action<string[]> TestCombatEvent;   // editor check: every effect event as Recoil sent it
         internal (int Shooter, Vector3 Drawn, Vector3 Native) TestMuzzle;   // editor check: where the last flash was put
         private void ReceiveCombatEffect(string[] p)
@@ -2103,7 +2119,9 @@ namespace Rts.Ui
                     Vector3 source = World(p, 3), muzzle = source;
                     int trooperIndex = -1;
                     int explicitSlot = p.Length > 15 && int.TryParse(p[15], out int parsedSlot) ? parsedSlot : -1;
-                    bool squadShot = shooter?.Squad != null && shooter.Squad.Shot(Vector(p, 6), source, out muzzle, out trooperIndex, explicitSlot);
+                    // Launcher with a magazine (Bazooka F2): "T" and the tube the rocket leaves from.
+                    int tube = p.Length > 16 && p[16].Length == 2 && p[16][0] == 'T' ? p[16][1] - '0' : 0;
+                    bool squadShot = shooter?.Squad != null && shooter.Squad.Shot(Vector(p, 6), source, out muzzle, out trooperIndex, explicitSlot, tube);
                     if (squadShot)
                     {
                         if (squadRounds.Count > 4000) squadRounds.Clear();
@@ -2112,8 +2130,8 @@ namespace Rts.Ui
                     Vector3 shift = squadShot || shooter == null ? Vector3.zero : OnDrawn(shooter, source) - source;
                     if (shift.magnitude < .03f) shift = Vector3.zero;
                     if (!squadShot)
-                        muzzle = (shooter?.Infantry != null || rapidGun && shooter.Visible && !shooter.PosesStale)
-                            && shooter.Parts.TryGetValue("moncong", out var soloMuzzle) ? soloMuzzle.position : source + shift;
+                        muzzle = shooter?.Infantry != null || rapidGun && shooter.Visible && !shooter.PosesStale
+                            ? DrawnMuzzle(shooter, source + shift) : source + shift;
                     shooter?.Infantry?.Fire();
                     bool rotary = p.Length > 16 && p[16] == "rotary";
                     SoundShot(p, shooter, trooperIndex, muzzle);
@@ -2132,13 +2150,15 @@ namespace Rts.Ui
                         && PodRocketUnits.Contains(shooter.Definition.Key);
                     bool artRoketF2 = !bazooka && !podRocket && shooter?.Definition?.Key == "robot_artileri_f2"
                         && p[14] == "roket_kecil";
-                    string muzzleStyle = roketT2F2 ? "roket_t2_f2" : bazooka ? "bazooka" : podRocket ? "roket_pod" : artRoketF2 ? "artileri_roket_f2" : p[14];
+                    var vent = squadShot ? shooter.Squad.Vent : null;   // its fire comes out at the rear, as in the Blender demo
+                    string muzzleStyle = roketT2F2 ? "roket_t2_f2" : bazooka ? vent != null ? "bazooka_f2" : "bazooka" : podRocket ? "roket_pod" : artRoketF2 ? "artileri_roket_f2" : p[14];
                     float muzzleScale = podRocket
                         ? (shooter.Definition.Key == "tank_mbt_t2_f1" ? 1.12f : .88f)
                         : artRoketF2 ? 1f : F(p[9]);
                     int cannonTier = CannonTierOf(shooter?.Definition?.Key, muzzleStyle);
                     combat.Muzzle(int.Parse(p[13]), muzzle, Vector(p, 6), muzzleScale, muzzleStyle, seed,
-                        squadShot ? .12f : rotary || rapidGun ? .25f : 1f, cannonTier, rapid: shooter?.Definition?.Key == "riot_tank", light: rapidGun ? .22f : 1f);
+                        squadShot ? .12f : rotary || rapidGun ? .25f : 1f, cannonTier, rapid: shooter?.Definition?.Key == "riot_tank", light: rapidGun ? .22f : 1f,
+                        vent: vent != null ? vent.position : null);
                     if (shooter != null) TestMuzzle = (shooter.Id, muzzle, source);
                     if (shift != Vector3.zero)
                         combat.OffsetProjectile(int.Parse(p[13]), shift, Mathf.Max(8f, shooter.Definition.Range));
@@ -2392,7 +2412,11 @@ namespace Rts.Ui
                                 scars.Hit(at, "prajurit", 1f, trooperSeed);
                                 SoundTrooperBlast(at);
                             }, def.SquadWidth))
+                    {
                         unit.Squad = troopers;
+                        // The rocket in flight is the one that stood in the tube.
+                        foreach (var prefab in slotPrefabs) combat.TubeRocket(prefab.transform, material => TeamMaterial(material, team));
+                    }
                     else
                     {
                         Debug.LogWarning("Squad clips missing for " + def.Key);
@@ -2472,6 +2496,7 @@ namespace Rts.Ui
                     unit.Squad.Health(unit.Hp, unit.MaxHp);
                 if (unit.Roster != null) unit.Squad.Roster(unit.Roster);
                 if (unit.Facing != null) unit.Squad.Facing(unit.Facing);
+                if (unit.Magazines != null) unit.Squad.Magazines(unit.Magazines);
             }
             construction.Progress(unit.Model, unit.Build);
             SetVisible(unit, p.Length <= 11 || p[11] != "0");

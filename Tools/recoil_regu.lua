@@ -99,6 +99,12 @@ for id, def in pairs(UnitDefs) do
         for w, entry in ipairs(def.weapons or {}) do
             t.weapon[w], t.number[entry.weaponDef] = entry.weaponDef, w
             t.stationary[w] = diam[w] == true
+            local wcp = WeaponDefs[entry.weaponDef].customParams or {}
+            if wcp.regu_isi then
+                t.magazine = t.magazine or {}
+                t.magazine[w] = {size = tonumber(wcp.regu_isi), gap = math.floor(tonumber(wcp.regu_jeda) * 30 + .5),
+                    reload = math.floor(tonumber(wcp.regu_muat) * 30 + .5)}
+            end
         end
         types[id] = t
     end
@@ -109,6 +115,16 @@ local AIM_EVERY = 10         -- frames between enemy aim point moves
 -- squad's motion when moving (turning to a target only within MOVE_ARC of it), and fires only when its barrel is
 -- within AIM_TOL of the target. Running away: the enemy is behind, nobody fires. Unity draws the same yaw (REGUYAW).
 local TURN = math.rad(300) / 30
+-- Magazines (weapon customParams regu_isi, regu_jeda, regu_muat; the four-tube launcher of Faction 2, user 2026-12-25:
+-- "bazooka menembak 4 kali dengan jeda 2 detik, setelah 4 bazookanya menembak reload 5 detik"). Every trooper counts its
+-- own rounds. The Recoil weapon fires single rounds and its script (scripts/regu_magasin.lua) asks GG.ReguSiap first, so
+-- one only leaves when a trooper stands, has shouldered its launcher and points it at its target. Unity reads the rules
+-- param "regu_isi": per slot "-" or the rounds left, "a" while it aims, "r<frame>" while it reloads (since that frame).
+local SHOULDER = 15          -- frames from the first sight of a target to the first round (the aim clip, .5 s)
+local LOWER = 45             -- frames without a target before the launcher comes down again
+local TOP_UP = 90            -- frames without a target before a launcher with some rounds left is filled up
+local APART = 27             -- frames between the rounds of two troopers of one squad (.9 s, as in the Blender demo)
+local RELOAD_CLIP = 15       -- the reload clip starts this many frames after the last round (the kick comes first)
 local AIM_TOL = math.rad(10)
 local MOVE_ARC = math.rad(60)
 local MOVING = .3 * 8 / 30     -- elmos per frame: above this the squad is moving
@@ -172,6 +188,16 @@ local function livingOf(s, w)
     return list
 end
 
+-- The frame on which Recoil may ask for the next round of magazine weapon w.
+local function scheduleRound(unit, s, w)
+    local first = math.huge
+    for _, m in ipairs(s.mag) do
+        if m.w == w and s.hp[m.slot] > 0 then first = math.min(first, m.ready) end
+    end
+    if first == math.huge then return end
+    sp.SetUnitWeaponState(unit, w, {reloadState = math.max(sp.GetGameFrame() + 1, s.nextRound[w] or 0, first)})
+end
+
 local function publish(unit, s)
     local digits, alive = {}, 0
     for i, hp in ipairs(s.hp) do
@@ -190,7 +216,11 @@ local function publish(unit, s)
         if count ~= s.aliveW[w] then
             local before = s.aliveW[w]
             s.aliveW[w] = count
-            if count > 0 then
+            if s.t.magazine and s.t.magazine[w] then
+                scheduleRound(unit, s, w)
+                log(1, "squad %d weapon %d (%s): %s -> %d troopers, magazines of %d", unit, w,
+                    WeaponDefs[s.t.weapon[w]].name, tostring(before), count, s.t.magazine[w].size)
+            elseif count > 0 then
                 local reload = sp.GetUnitWeaponState(unit, w, "reloadTime") or 1
                 sp.SetUnitWeaponState(unit, w, {burst = count, burstRate = reload * .9 / count})
                 log(1, "squad %d weapon %d (%s): %s -> %d troopers, burst %s every %s s, reload %s s", unit, w,
@@ -215,6 +245,13 @@ function gadget:UnitCreated(unit, def)
         aim = {}, aimSlot = {}, moving = false, stoppedAt = -100, lastMobileFire = -100, throttled = false, members = {}, origins = {}}
     -- A unit under construction starts near zero health; every trooper starts alive and grows with it.
     for i = 1, n do s.hp[i] = math.max(hp * t.design[i] / t.total, .01) end
+    if t.magazine then
+        s.mag, s.nextRound = {}, {}
+        for i = 1, n do
+            local box = t.magazine[t.kind[i]]
+            if box then s.mag[#s.mag + 1] = {slot = i, w = t.kind[i], left = box.size, ready = 0, last = -1000, seen = -1000} end
+        end
+    end
     squads[unit] = s
     s.native = native
     if native then
@@ -286,6 +323,21 @@ local function trooperCentre(unit, s, i)
     if x then return x, y + TROOPER_CENTRE, z end
 end
 
+-- The middle of trooper i's hit box as the engine tests it. trooperCentre above is where Unity draws the trooper and where the
+-- squads' guns aim, but GetUnitPiecePosDir reads the first corner of the box's mesh: the box itself stands .5 m to the side of
+-- that point and .5 m behind it, and half the rockets aimed there went past it (found 2026-12-25). Only the rockets use this;
+-- the duels behind the rifles' approved numbers were fought with the other point.
+local function boxCentre(unit, s, i)
+    local piece = s.kena and s.kena[i]
+    if not piece then return end
+    local px, py, pz = sp.GetUnitPiecePosition(unit, piece)
+    local x, y, z = sp.GetUnitPosition(unit)
+    local front, up, right = sp.GetUnitVectors(unit)
+    if not (px and x and front) then return end
+    return x + front[1] * pz + up[1] * py + right[1] * px, y + front[2] * pz + up[2] * py + right[2] * px + TROOPER_CENTRE,
+        z + front[3] * pz + up[3] * py + right[3] * px
+end
+
 local function switchBox(unit, s, i, on)
     local piece = s.kena and s.kena[i]
     if not piece then return end
@@ -324,6 +376,12 @@ function gadget:UnitPreDamaged(unit, def, team, damage, paralyzer, weapon, proje
                 return (radius - d) / (radius - d * edge)
             end
             local base = falloff(nearD)
+            -- A blast of our own side hurts only the troopers it reaches. The engine measures to the volume round the whole
+            -- squad: a rocket that burst on an enemy 7 m away killed a trooper of the squad that fired it.
+            if attacker and sp.AreTeamsAllied(team, sp.GetUnitTeam(attacker) or -1) then
+                damage = damage * base
+                if damage <= 0 then return 0, 0 end
+            end
             victims[#victims + 1] = {near, damage}
             for _, i in ipairs(living) do
                 if i ~= near and dist[i] and dist[i] < radius and base > 0 then
@@ -375,6 +433,22 @@ local function targetPoint(target, slot)
         if x then return x, y, z end
     end
     return aimPoint(target)
+end
+
+-- Where a squad's rocket goes on a vehicle or building: its aim point (x, y, z), but at least `margin` inside its hit volume.
+-- The volumes of most vehicles start at the middle of the model (their offsets were written from the ground, the engine counts
+-- them from the middle), so the aim point lies on their lower edge and half the rockets would pass below. Units that are hit
+-- on their pieces instead (Riot Robot F2) have no such volume: straight at the aim point.
+local function insideVolume(unit, x, y, z, margin)
+    if (UnitDefs[sp.GetUnitDefID(unit)].collisionVolume or {}).defaultToPieceTree then return x, y, z end
+    local _, high, _, _, up, ahead = sp.GetUnitCollisionVolumeData(unit)
+    local _, _, _, mx, my, mz = sp.GetUnitPosition(unit, true)
+    local front, top = sp.GetUnitVectors(unit)
+    if not (high and mx and front) then return x, y, z end
+    local cx, cy, cz = mx + top[1] * up + front[1] * ahead, my + top[2] * up + front[2] * ahead, mz + top[3] * up + front[3] * ahead
+    local reach = math.max(0, high / 2 - margin)
+    local at = math.max(-reach, math.min(reach, (x - cx) * top[1] + (y - cy) * top[2] + (z - cz) * top[3]))
+    return cx + top[1] * at, cy + top[2] * at, cz + top[3] * at
 end
 
 -- Pick the best living trooper inside enemy squad `target` for a shooter at (sx, sz) (Option B: nearest + soft spread).
@@ -466,6 +540,76 @@ local function salvoTargets(owner, s, weapon, w, shooters)
     return list, kind
 end
 
+-- Which trooper may fire a round of magazine weapon w now: standing, launcher shouldered and on target, tube loaded; the
+-- one that has waited longest.
+local function magazineShooter(unit, s, w, frame)
+    if frame < (s.nextRound[w] or 0) or s.moving or frame - (s.stoppedAt or -100) < BRACE_FRAMES
+        or sp.GetUnitCurrentCommand(unit) == CMD.MOVE then return end
+    local best
+    for _, m in ipairs(s.mag) do
+        if m.w == w and s.hp[m.slot] > 0 and m.left > 0 and m.ready <= frame and m.up and frame - m.up >= SHOULDER
+            and (not best or m.ready < best.ready) then
+            local target, yaw, aimed = s.aim[m.slot], s.yaw[m.slot], true
+            if target then
+                local sx, _, sz = trooperCentre(unit, s, m.slot)
+                local tx, _, tz = targetPoint(target, s.aimSlot[m.slot])
+                aimed = sx and tx and yaw and math.abs(angleDiff(math.atan2(tx - sx, tz - sz), yaw)) <= AIM_TOL
+            end
+            if aimed then best = m end
+        end
+    end
+    return best
+end
+
+-- The unit script of a squad with magazines (scripts/regu_magasin.lua) asks this before every round.
+function GG.ReguSiap(unit, w)
+    local s = squads[unit]
+    if not s or not s.mag or not s.t.magazine[w] then return true end
+    return magazineShooter(unit, s, w, sp.GetGameFrame()) ~= nil
+end
+
+local function magazineFired(unit, s, m, frame)
+    local box = s.t.magazine[m.w]
+    m.left, m.last = m.left - 1, frame
+    m.ready = frame + (m.left > 0 and box.gap or box.reload)
+    if m.left == 0 then m.filling = frame end
+    s.nextRound[m.w] = (s.aliveW[m.w] or 0) > 1 and frame + APART or 0
+    scheduleRound(unit, s, m.w)
+end
+
+-- Per squad update: launchers go up and down with their targets, empty ones fill, half empty ones are topped up when
+-- nobody is left to shoot at.
+local function drill(unit, s, frame)
+    local text, at = {}, 1
+    for i = 1, #s.hp do
+        local m = s.mag[at]
+        if m and m.slot == i then
+            at = at + 1
+            local box = s.t.magazine[m.w]
+            if m.filling and frame >= m.ready then m.left, m.filling = box.size, nil end
+            local aims = false
+            if s.hp[i] > 0 and not s.moving then
+                aims = s.aim[i] ~= nil
+                if not aims then aims = sp.GetUnitWeaponTarget(unit, m.w) == 2 end   -- ordered to shoot at the ground
+            end
+            if aims then m.seen, m.up = frame, m.up or frame
+            elseif s.moving or frame - m.seen > LOWER then m.up = nil end
+            if not m.filling and m.left < box.size and not aims and frame - math.max(m.seen, m.last) > TOP_UP then
+                m.filling, m.ready = frame - RELOAD_CLIP, frame - RELOAD_CLIP + box.reload
+                scheduleRound(unit, s, m.w)
+            end
+            text[i] = m.left .. (m.up and "a" or "") .. (m.filling and "r" .. m.filling or "")
+        else
+            text[i] = "-"
+        end
+    end
+    text = table.concat(text, ",")
+    if text ~= s.magText then
+        s.magText = text
+        sp.SetUnitRulesParam(unit, "regu_isi", text, {inlos = true})
+    end
+end
+
 local function normalise(x, y, z)
     local l = math.sqrt(x*x + y*y + z*z)
     if l < 1e-6 then return end
@@ -539,9 +683,22 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
         log(1, "squad %d weapon %d fired with no trooper of its type: round removed", owner, w)
         return
     end
+    local magazine
+    if s.t.magazine and s.t.magazine[w] then
+        magazine = magazineShooter(owner, s, w, frame)
+        if not magazine then
+            GG.ReguSuppress[projectile] = true
+            sp.DeleteProjectile(projectile)
+            sp.SetUnitWeaponState(owner, w, {reloadState = frame + 3})
+            log(1, "squad %d weapon %d fired with no launcher ready: round removed", owner, w)
+            return
+        end
+        sp.SetUnitWeaponState(owner, w, {reloadState = frame + 3})   -- a round held back below: ask again soon
+    end
     s.shot[w] = (s.shot[w] or 0) + 1
     local shot = s.shot[w]
     local k = (shot - 1) % #living + 1
+    if magazine then for j, i in ipairs(living) do if i == magazine.slot then k = j end end end
     if k == 1 then s.salvo = s.salvo + 1 end
     local trooper = living[k]
     s.targets[w] = s.targets[w] or {}
@@ -639,6 +796,14 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
         -- F1's two hand-held machine guns spray wide (user 2026-12-18: "aimnya agak menyebar nyebar").
         local wcp = WeaponDefs[weapon].customParams
         spread = spread * (tonumber(wcp and wcp.regu_sebar) or 1)
+        if WeaponDefs[weapon].type == "MissileLauncher" and target then
+            if not squads[target] then
+                bx, by, bz = insideVolume(target, bx, by, bz, (2.5 * spread + .1) * 8)
+            elseif targetSlot then
+                local cx, cy, cz = boxCentre(target, squads[target], targetSlot)
+                if cx then bx, by, bz = cx, cy, cz end
+            end
+        end
         local fx, fz = (bx - sx) / math.max(dist, 1e-6), (bz - sz) / math.max(dist, 1e-6)
         local fl = math.sqrt(fx * fx + fz * fz)
         local side, up = gauss() * spread * 8, gauss() * spread * 8
@@ -657,6 +822,9 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
     if not ox or not nx then return end
     local gravity = sp.GetProjectileGravity(projectile) or 0
     local wd = WeaponDefs[weapon]
+    -- A missile flies straight while its motor burns; the engine lets it fall only after that. Making up for a fall sent the
+    -- rockets of both factions 2 m above the point they were aimed at, over the troopers' heads (2026-12-13 to 12-25).
+    if wd and wd.type == "MissileLauncher" then gravity = 0 end
     local komp = wd and wd.customParams and wd.customParams.kompensasi_tick == "1"
     -- Lobbed squad rounds (customParams.regu_lontar, the Elite F1 grenade launchers, user 2026-12-20): the Cannon
     -- constructor writes its gravity after ProjectileCreated, so the round reads 0 here and the grenades flew straight
@@ -677,6 +845,7 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
     local range2 = WeaponDefs[weapon].range * 2
     spawning = true
     GG.ReguShooter = trooper - 1
+    GG.ReguTube = magazine and s.t.magazine[w].size - magazine.left + 1 or nil   -- which tube, for Unity's muzzle
     local new = sp.SpawnProjectile(weapon, {
         -- "end" lies on the round's own line: a missile steers toward its end point, so a point beside the line
         -- would bend it. Squad rounds are dumb: they fly the line they were fired on (user 2026-12-12).
@@ -684,11 +853,16 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
         speed = {svx, svy, svz},
         owner = owner, team = sp.GetUnitTeam(owner), ttl = ttl, gravity = lob and gravity or nil,
     })
-    GG.ReguShooter = nil
+    GG.ReguShooter, GG.ReguTube = nil, nil
     spawning = false
     if not new then
         log(1, "squad %d weapon %d shot %d: SpawnProjectile failed, round %d left as fired", owner, w, shot, projectile)
         return
+    end
+    if magazine then
+        magazineFired(owner, s, magazine, frame)
+        log(2, "squad %d w%d trooper %d fired tube %d, %d left, next round from frame %d", owner, w, trooper - 1,
+            s.t.magazine[w].size - magazine.left, magazine.left, magazine.ready)
     end
     if s.moving and not s.t.stationary[w] then s.lastMobileFire = frame end
     GG.ReguSuppress[projectile] = true   -- recoil_unity_faction2_fx.lua drops the old round's muzzle event
@@ -802,6 +976,9 @@ local function reconcile(unit, s)
                 syncHp(unit, s, i)
                 sum, cap = sum + .01, cap + full(unit, s, i)
                 switchBox(unit, s, i, true)
+                for _, m in ipairs(s.mag or {}) do
+                    if m.slot == i then m.left, m.ready, m.filling, m.up = s.t.magazine[m.w].size, 0, nil, nil end
+                end
                 log(1, "squad %d trooper %d back at the Command Core as %s (weapon %d)", unit, i - 1,
                     WeaponDefs[s.t.weapon[s.t.kind[i]]] and WeaponDefs[s.t.weapon[s.t.kind[i]]].name or "?", s.t.kind[i])
             end
@@ -1890,6 +2067,7 @@ function gadget:GameFrame(frame)
         if not s.idle or (frame + unit) % IDLE_EVERY == 0 or awake(unit, s) then
             if native then moveMembersNative(unit, s, frame) else moveMembers(unit, s, frame) end
             turnTroopers(unit, s, frame)
+            if s.mag then drill(unit, s, frame) end
             s.idle = idleNow(unit, s)
         end
     end
