@@ -11,11 +11,12 @@ namespace Rts.Ui
     /// Older packages without offsets use local formation steering around a virtual leader.
     /// Clips come from the Blender demo (Resources/Faction2/Squads/&lt;model&gt;.json, model-space piece poses). Walk and
     /// run advance by the distance actually travelled divided by the clip's own speed, so planted feet never slide.
-    /// Troopers die one by one as the unit loses health.
+    /// Troopers die one by one as the unit loses health. A model without death clips explodes instead (Infantry Squad F2,
+    /// user 2026-12-25: "kalau mati meledak"): its own pieces fly apart, still as one draw call.
     /// </summary>
     internal sealed class SquadTroopers : MonoBehaviour
     {
-        private const float Predict = .45f, BlendTime = .22f, CorpseTime = 9f, SinkTime = 2.5f;
+        private const float Predict = .45f, BlendTime = .22f, CorpseTime = 9f, SinkTime = 2.5f, SettleTime = .24f;
 
         [Serializable] private sealed class ClipPieceData { public string name; public float[] pos, fwd, up; }
         [Serializable] private sealed class ClipData
@@ -23,7 +24,7 @@ namespace Rts.Ui
             public string name; public int frames; public float fps, speed, stride; public bool loop;
             public ClipPieceData[] pieces;
         }
-        [Serializable] private sealed class ClipFile { public ClipData[] clips; }
+        [Serializable] private sealed class ClipFile { public ClipData[] clips; public string[] parents; }
 
         internal sealed class Clip
         {
@@ -40,6 +41,11 @@ namespace Rts.Ui
         {
             internal string[] Pieces;
             internal readonly Dictionary<string, Clip> Clips = new();
+            // Joint tree ("parents" in the file, parents first; null in older files): the piece each one hangs on (-1 = the
+            // root piece), its joint seen from there, and whether it hangs on the torso.
+            internal int[] Parents;
+            internal Vector3[] Joint;
+            internal bool[] Upper;
         }
 
         // One trooper type's clips (Resources/Faction2/Squads/<model>.json).
@@ -48,6 +54,19 @@ namespace Rts.Ui
             internal string Key;
             internal ClipSet Set;
             internal Clip Idle, Walk, Run, Aim, Fire, WalkFire, Hit, DeathA, DeathB;
+            internal Clip Carry;                   // optional second standing pose: at ease, the rifle hanging in one hand
+            internal bool Explodes;                // no death clips
+            internal Vector3[] Centre, Half;       // box of each piece's mesh, in the piece
+            internal float Wide, Deep;             // room one body needs, across and along its heading; 0 = as Recoil spaces them
+        }
+
+        // One piece of an exploded trooper on its way (world space, position = centre of its box).
+        private struct Shard
+        {
+            internal Vector3 Position, Velocity, Axis;
+            internal Quaternion Rotation, Landed, Lying;
+            internal float Spin, Settle;
+            internal bool Resting, Gone;
         }
 
         private sealed class Trooper
@@ -60,6 +79,7 @@ namespace Rts.Ui
             internal int Barrel;
             internal Transform[] Parts;
             internal Vector3 Slot, Position, Velocity, PreviousOffset, Offset;
+            internal Vector3 Apart, ApartBefore;   // drawn this far from its place in Recoil (Loosen)
             internal Vector2 Drift, DriftGoal;
             internal float Yaw, NextDrift, FireYaw, FireUntil, HitUntil, DiedAt = -1f;
             internal float KickUntil;              // own round: one fire-clip kick (FireUntil is the squad's combat stance)
@@ -79,6 +99,17 @@ namespace Rts.Ui
             internal float Time, PreviousTime, BlendStart = -1f;
             internal bool Alive = true;
             internal bool Unposed;                 // out of view: the pieces still hold an older pose
+            internal float BlendFor = BlendTime;
+            internal bool Held;                    // a blend cut short: go on from the pose it had reached
+            internal Quaternion[] HeldRotation;
+            internal Vector3 HeldPosition;
+            internal bool AtEase;                  // standing: Carry instead of Idle
+            internal float NextStance;
+            internal SkinnedMeshRenderer Skin;
+            internal Dictionary<string, Transform> Body;   // pieces with a mesh, for sparks on the surface that was hit
+            internal Shard[] Shards;               // exploded
+            internal float BlastAt;
+            internal bool Settled;
         }
 
         // Wedge for any squad size (metres, x right, z forward): rows of 1, 2, 3, ... troopers, the squad leader alone
@@ -144,13 +175,14 @@ namespace Rts.Ui
         private Func<Vector3, float> surface;
         private Func<Vector3, bool> blocked;
         internal static string LastInside;   // building whose box the last "inside" sample touched (gait log)
-        private Action<Vector3, int> onTrooperKilled;
+        private Action<Vector3, int, bool> onTrooperKilled;   // ground point, seed, explodes
         private Vector3 lastAnchor, squadVelocity;
         private float heading, clock, lastHp = -1f;
         private string roster, facing;
         private int salvo, softened;
         private float lastShot = -10f, nextStatus, statusReal;
         private bool orphaned, started, wasHidden;
+        private float orphanedAt;
 
         /// <summary>Recoil unit id, for the squad log (SquadLog).</summary>
         internal int UnitId { get; set; }
@@ -198,7 +230,7 @@ namespace Rts.Ui
 
         /// <summary>One model key and prefab per slot (mixed squads: user 2026-12-12). Slot order = formation order.</summary>
         internal bool Configure(string[] slotKeys, GameObject[] slotPrefabs, Transform unitModel, Func<Vector3, float> ground,
-            Func<Vector3, bool> obstacle, Func<Material, Material> team, int seed, Action<Vector3, int> killed = null,
+            Func<Vector3, bool> obstacle, Func<Material, Material> team, int seed, Action<Vector3, int, bool> killed = null,
             float wide = 1f)
         {
             int size = slotKeys.Length;
@@ -219,15 +251,18 @@ namespace Rts.Ui
                 var kit = new Kit
                 {
                     Key = key, Set = set, Idle = Get("idle"), Walk = Get("walk"), Run = Get("run"), Aim = Get("aim"),
-                    Fire = Get("fire"), Hit = Get("hit"), DeathA = Get("death_a")
+                    Fire = Get("fire"), Hit = Get("hit"), DeathA = Get("death_a"), Carry = Get("carry")
                 };
                 kit.WalkFire = Get("walk_fire") ?? kit.Walk;
                 kit.DeathB = Get("death_b") ?? kit.DeathA;
-                if (kit.Idle == null || kit.Walk == null || kit.Run == null || kit.DeathA == null)
+                if (kit.Idle == null || kit.Walk == null || kit.Run == null)
                 {
-                    Log($"configure FAILED: {key} lacks idle/walk/run/death_a");
+                    Log($"configure FAILED: {key} lacks idle/walk/run");
                     return false;
                 }
+                kit.Explodes = kit.DeathA == null;
+                if (kit.Explodes) Measure(kit, slotPrefabs[Array.IndexOf(slotKeys, key)].transform);
+                if (set.Parents != null) (kit.Wide, kit.Deep) = Room(slotPrefabs[Array.IndexOf(slotKeys, key)]);
                 kits[key] = kit;
                 Log($"kit {key}: clips=[{string.Join(" ", Array.ConvertAll(new[] { kit.Idle, kit.Walk, kit.Run, kit.Aim, kit.Fire, kit.WalkFire, kit.Hit, kit.DeathA, kit.DeathB }, c => c == null ? "-" : $"{c.Name}:{c.Length:0.00}s@{c.Speed:0.00}m/s"))}]");
             }
@@ -239,20 +274,32 @@ namespace Rts.Ui
                 var body = Instantiate(slotPrefabs[i], transform);
                 body.name = $"Trooper {i} ({kit.Key})";
                 body.SetActive(true);
-                if (!Skin(body, slotPrefabs[i], team))
+                var skin = Skin(body, slotPrefabs[i], team);
+                if (skin == null)
                     foreach (var renderer in body.GetComponentsInChildren<MeshRenderer>())
                         renderer.sharedMaterials = Array.ConvertAll(renderer.sharedMaterials, m => team(m));
                 var trooper = new Trooper
                 {
                     K = kit, Root = body.transform, Slot = slots[i], Parts = new Transform[kit.Set.Pieces.Length],
-                    Muzzle = body.transform.Find("moncong"), Muzzle2 = body.transform.Find("moncong_2"),
+                    Muzzle = body.transform.Find("moncong"), Muzzle2 = body.transform.Find("moncong_2"), Skin = skin,
                     Drift = Jitter(.22f), NextDrift = (float)random.NextDouble() * 3f
                 };
                 for (int part = 0; part < kit.Set.Pieces.Length; part++) trooper.Parts[part] = body.transform.Find(kit.Set.Pieces[part]);
                 trooper.Position = SlotPoint(unitModel.position, heading, trooper);
                 trooper.Yaw = heading;
-                trooper.Current = kit.Idle;
-                trooper.Time = (float)random.NextDouble() * kit.Idle.Length;   // troopers never breathe in step
+                if (kit.Explodes)
+                {
+                    trooper.Body = new Dictionary<string, Transform>();
+                    foreach (var part in trooper.Parts)
+                        if (part != null && part.GetComponent<MeshFilter>() != null) trooper.Body[part.name] = part;
+                }
+                if (kit.Carry != null)
+                {
+                    trooper.AtEase = random.Next(2) == 0;
+                    trooper.NextStance = 3f + 9f * (float)random.NextDouble();
+                }
+                trooper.Current = trooper.AtEase ? kit.Carry : kit.Idle;
+                trooper.Time = (float)random.NextDouble() * trooper.Current.Length;   // troopers never breathe in step
                 troopers.Add(trooper);
             }
             Log($"configure size={size} slots=[{string.Join(" ", Enumerable(slots, slotKeys))}] muzzle={(troopers[0].Muzzle != null ? "yes" : "MISSING")}");
@@ -362,16 +409,37 @@ namespace Rts.Ui
             return MergedCache[prefab] = result;
         }
 
-        private static bool Skin(GameObject body, GameObject prefab, Func<Material, Material> team)
+        // Box of every piece's mesh: an exploded trooper's pieces turn about its middle and come to lie on their widest side.
+        private static void Measure(Kit kit, Transform prefab)
+        {
+            kit.Centre = new Vector3[kit.Set.Pieces.Length];
+            kit.Half = new Vector3[kit.Set.Pieces.Length];
+            for (int p = 0; p < kit.Centre.Length; p++)
+            {
+                var part = prefab.Find(kit.Set.Pieces[p]);
+                if (part == null || !part.TryGetComponent<MeshFilter>(out var filter) || filter.sharedMesh == null) continue;
+                kit.Centre[p] = filter.sharedMesh.bounds.center;
+                kit.Half[p] = filter.sharedMesh.bounds.extents;
+            }
+        }
+
+        private static (float, float) Room(GameObject prefab)
         {
             var merged = Merge(prefab);
-            if (merged == null) return false;
+            float wide = merged == null ? 0f : .935f * merged.Mesh.bounds.size.x;   // shoulders, without the tip of the rifle
+            return wide > 1.4f ? (wide, .77f * wide) : (0f, 0f);
+        }
+
+        private static SkinnedMeshRenderer Skin(GameObject body, GameObject prefab, Func<Material, Material> team)
+        {
+            var merged = Merge(prefab);
+            if (merged == null) return null;
             var root = body.transform;
             var bones = new Transform[merged.Bones.Length];
             for (int i = 0; i < bones.Length; i++)
             {
                 bones[i] = merged.Bones[i].Length == 0 ? root : root.Find(merged.Bones[i]);
-                if (bones[i] == null) return false;
+                if (bones[i] == null) return null;
             }
             var holder = new GameObject("Skin");
             holder.transform.SetParent(root, false);
@@ -386,7 +454,7 @@ namespace Rts.Ui
             var b = merged.Mesh.bounds;
             skin.localBounds = new Bounds(b.center, b.size + Vector3.one * 8f);   // exploding armor fragments scatter ~3-4 m
             foreach (var renderer in body.GetComponentsInChildren<MeshRenderer>(true)) renderer.enabled = false;
-            return true;
+            return skin;
         }
 
         private static IEnumerable<string> Enumerable(Vector3[] slots, string[] keys)
@@ -424,6 +492,20 @@ namespace Rts.Ui
                     }
                 }
                 result.Clips[clip.Name] = clip;
+            }
+            if (file.parents != null && file.parents.Length == result.Pieces.Length && file.parents.Length <= placed.Length)
+            {
+                var first = result.Clips[file.clips[0].name];
+                result.Parents = Array.ConvertAll(file.parents, name => Array.IndexOf(result.Pieces, name));
+                result.Joint = new Vector3[result.Pieces.Length];
+                result.Upper = new bool[result.Pieces.Length];
+                for (int p = 0; p < result.Pieces.Length; p++)
+                {
+                    int parent = result.Parents[p];
+                    result.Upper[p] = result.Pieces[p] == "badan" || parent >= 0 && result.Upper[parent];
+                    if (parent >= 0)
+                        result.Joint[p] = Quaternion.Inverse(first.Rotation[parent][0]) * (first.Position[p][0] - first.Position[parent][0]);
+                }
             }
             return Cache[key] = result;
         }
@@ -479,6 +561,7 @@ namespace Rts.Ui
                     bool flinch = hitClip != null && trooper.Velocity.sqrMagnitude < .04f && clock > trooper.HitUntil;
                     Log($"trooper {index} hit {before}->{now}/9{(flinch ? " flinch" : " (moving or already flinching)")}");
                     if (flinch) trooper.HitUntil = clock + hitClip.Length;
+                    Alarm();
                 }
                 else if (now > before) Log($"trooper {index} healed {before}->{now}/9");
             }
@@ -517,11 +600,19 @@ namespace Rts.Ui
 
         private void Vanish(Trooper trooper, int index)
         {
-            Log($"trooper {index} already dead when seen: removed without a fall");
+            Log($"trooper {index} removed without a fall");
             trooper.Alive = false;
             trooper.DiedAt = clock - CorpseTime - SinkTime - 1f;
             trooper.Velocity = Vector3.zero;
             trooper.Root.gameObject.SetActive(false);
+        }
+
+        /// <summary>The unit left the match and no death was reported: whoever still stands is simply out of sight. The
+        /// fallen stay until they sink.</summary>
+        internal void Leave()
+        {
+            for (int index = 0; index < troopers.Count; index++)
+                if (troopers[index].Alive) Vanish(troopers[index], index);
         }
 
         private void Kill(Trooper trooper)
@@ -532,19 +623,185 @@ namespace Rts.Ui
             Log($"trooper {idx} dies at ({trooper.Position.x:0.0},{trooper.Position.z:0.0}), {alive - 1} left");
             trooper.Alive = false;
             trooper.DiedAt = clock;
+            if (trooper.K.Explodes)
+            {
+                // Several killed by one shell go off one after the other.
+                int waiting = 0;
+                foreach (var t in troopers) if (t != trooper && !t.Alive && t.Shards == null && t.BlastAt > clock) waiting++;
+                bool alone = waiting == 0 && !JustBurst();
+                trooper.BlastAt = clock + (alone ? 0f : (waiting + 1) * (.05f + .06f * (float)random.NextDouble()));
+                if (alone) Burst(trooper);
+                return;
+            }
             trooper.Velocity = Vector3.zero;
             if (!Hidden && surface != null)
-                onTrooperKilled?.Invoke(new Vector3(trooper.Position.x, surface(trooper.Position), trooper.Position.z), UnitId * 31 + idx);
+                onTrooperKilled?.Invoke(new Vector3(trooper.Position.x, surface(trooper.Position), trooper.Position.z), UnitId * 31 + idx, false);
             Play(trooper, random.Next(2) == 0 ? trooper.K.DeathA : trooper.K.DeathB);
+        }
+
+        private bool JustBurst()
+        {
+            foreach (var t in troopers) if (t.Shards != null && clock - t.BlastAt < .05f) return true;
+            return false;
+        }
+
+        // The trooper blows up: the torso goes in the flash, like the hull of a vehicle, and everything that hung on it flies.
+        private void Burst(Trooper t)
+        {
+            t.BlastAt = clock;
+            t.Settled = false;
+            if (!Hidden && surface != null)
+                onTrooperKilled?.Invoke(new Vector3(t.Position.x, surface(t.Position), t.Position.z), UnitId * 31 + troopers.IndexOf(t), true);
+            if (t.Unposed) ApplyPose(t);
+            var kit = t.K;
+            t.Shards = new Shard[t.Parts.Length];
+            Vector3 core = t.Root.position + Vector3.up * (1.2f * bodySize);
+            for (int p = 0; p < t.Parts.Length; p++)
+            {
+                ref var shard = ref t.Shards[p];
+                var part = t.Parts[p];
+                shard.Gone = part == null || kit.Half[p] == Vector3.zero || kit.Set.Pieces[p] == "badan";
+                if (part == null) continue;
+                if (shard.Gone)
+                {
+                    if (kit.Half[p] == Vector3.zero) continue;
+                    part.localScale = Vector3.zero;
+                    part.gameObject.SetActive(false);   // its bullet marks go with it
+                    continue;
+                }
+                shard.Position = part.TransformPoint(kit.Centre[p]);
+                shard.Rotation = part.rotation;
+                Vector3 away = Flat(shard.Position - core);
+                away = away.sqrMagnitude > .01f ? away.normalized : Vector3.zero;
+                away += new Vector3(Spread(.75f), 0f, Spread(.75f));
+                // Small pieces fly further than thighs and boots; what sat low is thrown less high.
+                float light = Mathf.Clamp(.62f / (kit.Half[p].magnitude + .22f), .7f, 1.35f);
+                float high = Mathf.Lerp(.55f, 1f, Mathf.InverseLerp(.2f, 1.3f, shard.Position.y - t.Root.position.y));
+                shard.Velocity = away * (Between(1.5f, 4.2f) * light) + Vector3.up * (Between(3.4f, 7f) * light * high) + t.Velocity * .5f;
+                shard.Axis = new Vector3(Spread(1f), Spread(1f), Spread(1f)).normalized;
+                shard.Spin = Between(220f, 680f) * light;
+            }
+            t.Velocity = Vector3.zero;
+            if (t.Skin == null) return;
+            charred ??= Charred();
+            t.Skin.SetPropertyBlock(charred);
+            t.Skin.localBounds = new Bounds(new Vector3(0f, 2f, 0f), new Vector3(28f, 16f, 28f));
+        }
+
+        private static MaterialPropertyBlock charred;
+        private static MaterialPropertyBlock Charred()
+        {
+            var block = new MaterialPropertyBlock();
+            block.SetFloat("_Char", 1f);
+            return block;
+        }
+
+        private float Between(float a, float b) => Mathf.Lerp(a, b, (float)random.NextDouble());
+        private float Spread(float size) => Between(-size, size);
+
+        // Half the height of a piece's box as it is turned now.
+        private static float Reach(in Quaternion rotation, in Vector3 half)
+        {
+            Vector3 up = Quaternion.Inverse(rotation) * Vector3.up;
+            return Mathf.Abs(up.x) * half.x + Mathf.Abs(up.y) * half.y + Mathf.Abs(up.z) * half.z;
+        }
+
+        // The pieces of an exploded trooper: free flight, one weak bounce, then each falls onto its widest side and lies there.
+        private void Fly(Trooper t, float dt, float sink)
+        {
+            if (t.Settled && sink <= 0f) return;
+            bool show = !covered && Drawn(t.Position), settled = true;
+            for (int p = 0; p < t.Shards.Length; p++)
+            {
+                ref var shard = ref t.Shards[p];
+                if (shard.Gone) continue;
+                Vector3 half = t.K.Half[p];
+                for (float left = dt; left > 0f && !shard.Resting; left -= .04f)
+                {
+                    float step = Mathf.Min(left, .04f);
+                    shard.Velocity += Vector3.down * (9.81f * step);
+                    shard.Position += shard.Velocity * step;
+                    shard.Rotation = Quaternion.AngleAxis(shard.Spin * step, shard.Axis) * shard.Rotation;
+                    float floor = surface(shard.Position) + Reach(shard.Rotation, half);
+                    if (shard.Position.y > floor) continue;
+                    shard.Position.y = floor;
+                    if (shard.Velocity.y < -2.6f)
+                    {
+                        shard.Velocity = new Vector3(shard.Velocity.x * .42f, -shard.Velocity.y * .22f, shard.Velocity.z * .42f);
+                        shard.Spin *= .45f;
+                        continue;
+                    }
+                    shard.Resting = true;
+                    shard.Landed = shard.Rotation;
+                    Vector3 thin = half.x <= half.y && half.x <= half.z ? Vector3.right : half.y <= half.z ? Vector3.up : Vector3.forward;
+                    Vector3 side = shard.Rotation * thin, ground = Normal(shard.Position);
+                    shard.Lying = Quaternion.FromToRotation(side, Vector3.Dot(side, ground) < 0f ? -ground : ground) * shard.Rotation;
+                }
+                if (shard.Resting && shard.Settle < 1f)
+                {
+                    shard.Settle = Mathf.Min(1f, shard.Settle + dt / SettleTime);
+                    shard.Rotation = Quaternion.Slerp(shard.Landed, shard.Lying, shard.Settle * shard.Settle);
+                    shard.Position.y = surface(shard.Position) + Reach(shard.Rotation, half) - .02f * shard.Settle;
+                }
+                settled &= shard.Resting && shard.Settle >= 1f;
+                if (show) t.Parts[p].SetPositionAndRotation(shard.Position - shard.Rotation * t.K.Centre[p] + Vector3.down * sink, shard.Rotation);
+            }
+            t.Settled = settled && show;
+        }
+
+        private Vector3 Normal(Vector3 at)
+        {
+            const float d = .35f;
+            return new Vector3(surface(at + Vector3.left * d) - surface(at + Vector3.right * d), 2f * d,
+                surface(at + Vector3.back * d) - surface(at + Vector3.forward * d)).normalized;
+        }
+
+        private static void Reassemble(Trooper t)
+        {
+            if (t.Shards == null) return;
+            t.Shards = null;
+            foreach (var part in t.Parts)
+                if (part != null) { part.localScale = Vector3.one; part.gameObject.SetActive(true); }
+            if (t.Skin == null) return;
+            t.Skin.SetPropertyBlock(null);
+            var b = t.Skin.sharedMesh.bounds;
+            t.Skin.localBounds = new Bounds(b.center, b.size + Vector3.one * 8f);
+        }
+
+        /// <summary>The drawn body a round has struck, for sparks on its surface (armoured troopers only): the living trooper
+        /// within reach of the point, null when there is none or it is not on screen.</summary>
+        internal Dictionary<string, Transform> BodyAt(Vector3 point)
+        {
+            Trooper nearest = null;
+            float best = 1.6f * 1.6f;
+            foreach (var t in troopers)
+            {
+                if (!t.Alive || t.Body == null || t.Unposed) continue;
+                float d = Flat(t.Position - point).sqrMagnitude;
+                if (d < best) { best = d; nearest = t; }
+            }
+            return nearest?.Body;
+        }
+
+        /// <summary>Squared distance on the ground from a point to the nearest living trooper's body.</summary>
+        internal float Near(Vector3 point)
+        {
+            float best = float.MaxValue;
+            foreach (var t in troopers) if (t.Alive) best = Mathf.Min(best, Flat(t.Position - point).sqrMagnitude);
+            float gap = Mathf.Max(0f, Mathf.Sqrt(best) - .75f * bodySize);
+            return gap * gap;
         }
 
         // A fallen trooper rejoins (healed at a Command Core, Tools/recoil_regu.lua): same type, on its slot.
         private void Revive(Trooper trooper, int index)
         {
+            Reassemble(trooper);
             trooper.Alive = true;
             trooper.DiedAt = -1f;
             trooper.Velocity = Vector3.zero;
             trooper.FireUntil = trooper.HitUntil = 0f;
+            trooper.Held = trooper.AtEase = false;
+            trooper.Apart = Vector3.zero;
             if (anchor != null) trooper.Position = hasOffsets ? anchor.position + trooper.Offset : SlotPoint(anchor.position, heading, trooper);
             trooper.Yaw = heading;
             trooper.Previous = null;
@@ -698,16 +955,17 @@ namespace Rts.Ui
             statusReal += real;
             if (anchor == null && !orphaned)
             {
-                // The Recoil unit is gone: the survivors fall, the bodies stay a while, then the squad is removed.
+                // The Recoil unit is gone: killed, or an enemy that walked into the fog, or taken off the field in the sandbox.
+                // The match knows which a few frames later (Health 0 or Leave); until then they go on as they were.
                 if (Hidden) { Destroy(gameObject); return; }
-                orphaned = true;
-                Log("unit gone: survivors fall");
-                foreach (var t in troopers) if (t.Alive) Kill(t);
+                (orphaned, orphanedAt) = (true, clock);
+                Log("unit gone");
             }
             if (orphaned)
             {
+                if (clock - orphanedAt > 1.5f) Leave();
                 bool any = false;
-                foreach (var t in troopers) any |= Present(t, dt, Vector3.zero, 0f, 0f);
+                foreach (var t in troopers) any |= Present(t, dt, Vector3.zero, 0f, heading);
                 if (!any) { Log("corpses gone: squad removed"); Destroy(gameObject); }
                 return;
             }
@@ -728,8 +986,41 @@ namespace Rts.Ui
             float target = speed > .3f ? Mathf.Atan2(squadVelocity.x, squadVelocity.z) * Mathf.Rad2Deg : anchor.eulerAngles.y;
             heading = Mathf.MoveTowardsAngle(heading, target, 240f * dt);
             Vector3 future = centre + squadVelocity * Predict;
+            if (hasOffsets) Loosen(dt);
             foreach (var t in troopers) Present(t, dt, future, speed, heading);
             if (SquadLog.Enabled && statusReal >= nextStatus) { nextStatus = statusReal + 2f; Status(centre, speed); }
+        }
+
+        // Recoil lets troopers pass at 1.25 m, closer than the shoulders of a wide model (1.75 m): in a doorway they walked
+        // through one another. What is drawn gives way by a few decimetres; hit boxes and paths stay as Recoil has them.
+        private void Loosen(float dt)
+        {
+            if (troopers[0].K.Wide <= 0f) return;
+            float keep = Mathf.Exp(-1.5f * dt), push = .5f * Mathf.Min(1f, 14f * dt);
+            foreach (var t in troopers) { t.ApartBefore = t.Apart; t.Apart *= keep; }
+            for (int i = 0; i < troopers.Count; i++)
+                for (int j = i + 1; j < troopers.Count; j++)
+                {
+                    var a = troopers[i];
+                    var b = troopers[j];
+                    if (!a.Alive || !b.Alive) continue;
+                    float wide = .5f * (a.K.Wide + b.K.Wide), deep = .5f * (a.K.Deep + b.K.Deep);
+                    Vector3 gap = Flat(a.Position - b.Position);
+                    if (wide <= 0f || gap.sqrMagnitude >= wide * wide) continue;
+                    // Bodies are ellipses, wider than deep: how far the pair is inside one another, and the short way out.
+                    var turn = Quaternion.Euler(0f, Mathf.LerpAngle(a.Yaw, b.Yaw, .5f), 0f);
+                    Vector3 local = Quaternion.Inverse(turn) * gap;
+                    float u = local.x / wide, v = local.z / deep, near = Mathf.Sqrt(u * u + v * v);
+                    if (near >= 1f) continue;
+                    if (near < .05f) (u, v, near) = (.05f, 0f, .05f);
+                    var way = new Vector3(u / wide, 0f, v / deep).normalized;
+                    float out1 = (1f - near) * near / (way.x * u / wide + way.z * v / deep);
+                    Vector3 shift = turn * way * (out1 * push);
+                    a.Apart = Vector3.ClampMagnitude(a.Apart + shift, .45f);
+                    b.Apart = Vector3.ClampMagnitude(b.Apart - shift, .45f);
+                }
+            // Their feet know nothing of this shift: it goes slowly, or the boots slide.
+            foreach (var t in troopers) t.Apart = Vector3.MoveTowards(t.ApartBefore, t.Apart, .35f * dt);
         }
 
         // Every 2 s: squad speed/heading and, per trooper, clip, speed and distance from its slot.
@@ -745,7 +1036,7 @@ namespace Rts.Ui
                 var t = troopers[i];
                 if (!t.Alive) { text.Append($" {i}:dead"); continue; }
                 alive++;
-                Vector3 expected = hasOffsets ? centre + Vector3.Lerp(t.PreviousOffset, t.Offset, Blend)
+                Vector3 expected = hasOffsets ? centre + Vector3.Lerp(t.PreviousOffset, t.Offset, Blend) + t.Apart
                     : SlotPoint(centre, heading, t);
                 float off = Flat(t.Position - expected).magnitude;
                 worst = Mathf.Max(worst, off);
@@ -776,6 +1067,12 @@ namespace Rts.Ui
                 float age = clock - t.DiedAt;
                 if (age > CorpseTime + SinkTime) { t.Root.gameObject.SetActive(false); return false; }
                 float sink = age > CorpseTime ? (age - CorpseTime) / SinkTime * 1.2f : 0f;
+                if (t.K.Explodes)
+                {
+                    if (t.Shards == null && clock >= t.BlastAt) Burst(t);
+                    if (t.Shards != null) Fly(t, dt, sink);
+                    return true;
+                }
                 t.Time += dt;
                 Pose(t);
                 t.Root.position = new Vector3(t.Position.x, surface(t.Position) - sink, t.Position.z);
@@ -783,9 +1080,14 @@ namespace Rts.Ui
             }
 
             Vector3 step;
-            if (hasOffsets)
+            if (orphaned)
             {
-                var next = anchor.position + Vector3.Lerp(t.PreviousOffset, t.Offset, Blend);
+                step = t.Velocity * dt;
+                t.Position += step;
+            }
+            else if (hasOffsets)
+            {
+                var next = anchor.position + Vector3.Lerp(t.PreviousOffset, t.Offset, Blend) + t.Apart;
                 step = Flat(next - t.Position);
                 t.Position = next;
                 t.Velocity = Vector3.Lerp(t.Velocity, step / dt, 1f - Mathf.Exp(-12f * dt));
@@ -848,7 +1150,7 @@ namespace Rts.Ui
             if (t.Walking) clip = (ownFire && hasWalkFire) ? k.WalkFire : fast ? k.Run : firing ? k.WalkFire : k.Walk;
             else if (clock < t.HitUntil) clip = k.Hit;
             else if (firing) clip = clock < t.KickUntil && k.Fire != null ? k.Fire : k.Aim ?? k.Idle;
-            else clip = k.Idle;
+            else clip = Standing(t);
             if (clip == null) clip = k.Idle;
             if (clip != t.Current)
             {
@@ -863,6 +1165,25 @@ namespace Rts.Ui
                 Quaternion.Euler(0f, t.Yaw, 0f));
             Pose(t);
             return true;
+        }
+
+        // Standing without a target: ready, or at ease with the rifle hanging. Each trooper changes in its own time, and a
+        // squad that has just stopped or fired stays ready for a while.
+        private Clip Standing(Trooper t)
+        {
+            var k = t.K;
+            if (k.Carry == null) return k.Idle;
+            if (t.Current != k.Idle && t.Current != k.Carry) { t.AtEase = false; t.NextStance = clock + Between(2.5f, 9f); }
+            else if (clock >= t.NextStance) { t.AtEase = !t.AtEase; t.NextStance = clock + Between(7f, 20f); }
+            return t.AtEase ? k.Carry : k.Idle;
+        }
+
+        // Somebody was hit: nobody stands at ease any more, each reacts in its own moment.
+        private void Alarm()
+        {
+            foreach (var t in troopers)
+                if (t.Alive && t.K.Carry != null)
+                    t.NextStance = t.AtEase ? Mathf.Min(t.NextStance, clock + Between(0f, .5f)) : Mathf.Max(t.NextStance, clock + Between(9f, 18f));
         }
 
         private void SteerLegacy(Trooper t, float dt, Vector3 future, float squadSpeed, float squadYaw)
@@ -927,6 +1248,20 @@ namespace Rts.Ui
         {
             if (t.Current == clip) return;
             if (SquadLog.Enabled) Log($"trooper {troopers.IndexOf(t)} clip {t.Current?.Name ?? "-"} -> {clip?.Name} speed={t.Velocity.magnitude:0.00}");
+            var set = t.K.Set;
+            if (set.Parents != null)
+            {
+                t.Held = Blending(t) && !t.Unposed;
+                if (t.Held)
+                {
+                    t.HeldRotation ??= new Quaternion[t.Parts.Length];
+                    for (int p = 0; p < t.Parts.Length; p++)
+                        t.HeldRotation[p] = set.Parents[p] < 0 ? t.Parts[p].localRotation
+                            : Quaternion.Inverse(t.Parts[set.Parents[p]].localRotation) * t.Parts[p].localRotation;
+                    t.HeldPosition = t.Parts[0].localPosition;
+                }
+                t.BlendFor = BlendOf(t.K, t.Current, clip);
+            }
             t.Previous = t.Current;
             t.PreviousTime = t.Time;
             t.BlendStart = clock;
@@ -936,7 +1271,19 @@ namespace Rts.Ui
             bool gait = IsGait(t, clip);
             t.Time = !gait ? 0f : IsGait(t, t.Previous) ? Phase(t.Previous, t.PreviousTime) * clip.Length
                 : (float)random.NextDouble() * clip.Length;
+            // The aim clip raises the gun from the idle pose. After firing it is up already: do not lower it first.
+            if (clip == t.K.Aim && t.Previous != null && (t.Previous == t.K.Fire || t.Previous == t.K.WalkFire && t.K.WalkFire != t.K.Walk))
+                t.Time = clip.Length;
         }
+
+        // How long one pose takes to become the next (models with a joint tree; the others keep BlendTime).
+        private static float BlendOf(Kit k, Clip from, Clip to)
+        {
+            bool stood = from == k.Idle || from == k.Carry, stands = to == k.Idle || to == k.Carry;
+            return stood && stands ? .6f : to == k.Fire || to == k.WalkFire ? .16f : stands ? .36f : stood ? .28f : BlendTime;
+        }
+
+        private bool Blending(Trooper t) => t.Previous != null && t.BlendStart >= 0f && clock - t.BlendStart < t.BlendFor;
 
         private static bool IsGait(Trooper t, Clip clip) => clip != null && (clip == t.K.Walk || clip == t.K.Run || clip == t.K.WalkFire);
 
@@ -959,14 +1306,17 @@ namespace Rts.Ui
         {
             t.Unposed = covered || !Drawn(t.Position);
             if (!t.Unposed) { ApplyPose(t); return; }
-            if (t.Previous != null && (t.BlendStart < 0f || clock - t.BlendStart >= BlendTime)) t.Previous = null;
+            if (!Blending(t)) t.Previous = null;
         }
 
         private void ApplyPose(Trooper t)
         {
             using var marker = MarkPose.Auto();
             t.Unposed = false;
-            float blend = t.Previous == null || t.BlendStart < 0f ? 1f : Mathf.Clamp01((clock - t.BlendStart) / BlendTime);
+            float blend = Blending(t) ? Mathf.Clamp01((clock - t.BlendStart) / t.BlendFor) : 1f;
+            // Kick of a rifle fired on the move: the fire clip's own movement on top of the walk.
+            float kick = t.Current == t.K.WalkFire && t.K.Fire != null && clock < t.KickUntil ? t.K.Fire.Length - (t.KickUntil - clock) : -1f;
+            if (t.K.Set.Parents != null && (blend < 1f || kick >= 0f)) { ApplyJoints(t, blend, kick); return; }
             for (int p = 0; p < t.Parts.Length; p++)
             {
                 var part = t.Parts[p];
@@ -983,6 +1333,45 @@ namespace Rts.Ui
             }
             if (blend >= 1f) t.Previous = null;
         }
+
+        private static Quaternion[] jointNow = new Quaternion[32], jointBefore = new Quaternion[32], jointStill = new Quaternion[32],
+            jointKick = new Quaternion[32], turned = new Quaternion[32];
+        private static readonly Vector3[] placed = new Vector3[32];
+
+        // Two poses mixed joint by joint: limbs keep their length and the rifle stays in the hand while the pose changes.
+        private void ApplyJoints(Trooper t, float blend, float kick)
+        {
+            var set = t.K.Set;
+            float s = blend * blend * (3f - 2f * blend);
+            for (int p = 0; p < t.Parts.Length; p++)
+            {
+                int parent = set.Parents[p];
+                Sample(t.Current, t.Time, p, out var position, out jointNow[p]);
+                Quaternion local = Hinge(jointNow, parent, p);
+                if (blend < 1f)
+                {
+                    Quaternion old;
+                    Vector3 before = t.HeldPosition;
+                    if (t.Held) old = t.HeldRotation[p];
+                    else { Sample(t.Previous, t.PreviousTime, p, out before, out jointBefore[p]); old = Hinge(jointBefore, parent, p); }
+                    local = Quaternion.Slerp(old, local, s);
+                    if (parent < 0) position = Vector3.Lerp(before, position, s);
+                }
+                if (kick >= 0f)
+                {
+                    Sample(t.K.Fire, 0f, p, out _, out jointStill[p]);
+                    Sample(t.K.Fire, kick, p, out _, out jointKick[p]);
+                    if (set.Upper[p]) local *= Quaternion.Inverse(Hinge(jointStill, parent, p)) * Hinge(jointKick, parent, p);
+                }
+                turned[p] = parent < 0 ? local : turned[parent] * local;
+                placed[p] = parent < 0 ? position : placed[parent] + turned[parent] * set.Joint[p];
+                t.Parts[p].SetLocalPositionAndRotation(placed[p], turned[p]);
+            }
+            if (blend >= 1f) { t.Previous = null; t.Held = false; }
+        }
+
+        private static Quaternion Hinge(Quaternion[] pose, int parent, int piece) =>
+            parent < 0 ? pose[piece] : Quaternion.Inverse(pose[parent]) * pose[piece];
 
         private static void Sample(Clip clip, float time, int piece, out Vector3 position, out Quaternion rotation)
         {
@@ -1001,8 +1390,17 @@ namespace Rts.Ui
         {
             var text = new System.Text.StringBuilder($"[{roster ?? "-"}] ");
             foreach (var t in troopers)
-                text.Append(t.Alive ? $"{t.Current?.Name}@{t.Velocity.magnitude:0.0} " : $"dead({t.Current?.Name}) ");
+                text.Append(t.Alive ? $"{t.Current?.Name}@{t.Velocity.magnitude:0.0} " : t.Shards != null ? "blown " : $"dead({t.Current?.Name}) ");
             return text.ToString();
         }
+
+        /// <summary>Editor check: one trooper, its clip with the time in it, and its drawn pieces.</summary>
+        internal (bool Alive, string Clip, float Time, bool Mixed, bool Blown, Transform Root, Transform[] Parts, string[] Names) TestTrooper(int index)
+        {
+            var t = troopers[index];
+            return (t.Alive, t.Current?.Name, t.Time, Blending(t) || t.Current == t.K.WalkFire && clock < t.KickUntil, t.Shards != null, t.Root, t.Parts, t.K.Set.Pieces);
+        }
+
+        internal int TestCount => troopers.Count;
     }
 }

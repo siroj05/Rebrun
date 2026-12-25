@@ -119,6 +119,8 @@ Aturannya ada di `Tools/recoil_formation.lua` (bagian "Loose walking"), dipakai 
 - Angka acak memakai `math.random` versi synced, jadi tetap deterministik.
 - Tidak berubah: kecepatan regu, statistik, hitbox, jangkauan, dan ring seleksi. Regu Elite melebar sekitar 15%.
 - Unity: klik mengenai badan prajurit dulu, baru kotak regu (`SquadTroopers.Raycast`, `Faction2Match.HitUnit`). Tiap prajurit mulai lari dari langkah yang berbeda. Arah badan dihaluskan selama tidak menembak.
+- Unity: di Recoil dua prajurit boleh berpapasan sedekat 1,25 m, padahal bahu prajurit F2 yang baru 1,75 m. Jadi gambarnya saling memberi jalan (`Loosen` di `SquadTroopers.cs`): paling jauh 0,45 m, 35 cm per detik supaya sol sepatunya tidak meluncur. Posisi, jalur, dan hitbox di Recoil tidak berubah. Hanya berlaku untuk model yang lebarnya lebih dari 1,4 m dan berkas klipnya memuat `parents`.
+- Unity: regu yang unitnya hilang dari kiriman Recoil belum tentu mati. Musuh yang masuk kabut perang dan regu yang dihapus di sandbox juga hilang. Penentunya event `v2_death` (`departedSquads` di `Faction2Match.cs`): ada event berarti sisanya jatuh atau meledak, tidak ada dalam 12 frame berarti mereka menghilang tanpa bekas (`Leave` di `SquadTroopers.cs`).
 
 Tes headless ada di scratchpad sesi Claude (tidak ikut proyek). Tes tampilan: stage `regujalan` di MapEditorCheck, hasilnya `Logs/RtsUiCheck/jalan-0-diam.png` sampai `jalan-5-tiba.png`.
 

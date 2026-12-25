@@ -2716,7 +2716,7 @@ namespace Rts.Ui
 
         // Moving golden-orange motor light under flying 3D bazooka, pod, and F2 artillery rockets (units + terrain!).
         internal bool SurfaceImpact(int projectileId, Vector3 point, Vector3 normal, Vector3 incomingHint,
-            float scaleHint, bool isBuilding, int seed, ImpactClass fallback, Dictionary<string, Transform> scout = null, int blast = 0)
+            float scaleHint, bool isBuilding, int seed, ImpactClass fallback, Dictionary<string, Transform> scout = null, int blast = 0, bool trooper = false)
         {
             bool ready = impactData?.classes != null && impactData.classes.Length >= 4;
             if (cards == null && !ready && scout == null) return false;
@@ -2772,12 +2772,12 @@ namespace Rts.Ui
 
             if (cards != null)
             {
-                Struck(kind, point, surfNorm, incoming, blast, isBuilding, scout, r);
+                Struck(kind, point, surfNorm, incoming, blast, isBuilding, scout, trooper, r);
                 return true;
             }
             if (scout != null && !isBuilding)
             {
-                ScoutHit(scout, ref point, incoming, ref surfNorm, scale, r);
+                ScoutHit(scout, ref point, incoming, ref surfNorm, scale, r, trooper);
                 if (ready && kind is ImpactClass.Roket or ImpactClass.Artileri)
                     SpawnImpactFx(kindIdx, point, scale, false, (seed & 1) == 0 ? 1f : -1f);
                 return true;

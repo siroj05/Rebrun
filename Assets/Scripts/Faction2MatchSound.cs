@@ -38,7 +38,7 @@ namespace Rts.Ui
         private readonly Dictionary<string, WeaponSound> styleSounds = new(); // captures without WEAPON lines
         private readonly Dictionary<int, Round> rounds = new();               // projectile -> the weapon that fired it
         private SoundBank.Sound siteSound, buildingSound, unitSound, weldSound, whistleSound, rocketFallSound,
-            trooperSound, laserSound;
+            trooperSound, trooperBlastSound, laserSound;
         private WeaponSound laserWeapon;
         private float soundScanned, nextSoundScan, nextAlarm;
         private int saidWinner = -1;
@@ -53,6 +53,7 @@ namespace Rts.Ui
             whistleSound = SoundBank.Find("siul_peluru");
             rocketFallSound = SoundBank.Find("siul_roket");
             trooperSound = SoundBank.Find("mati_prajurit");
+            trooperBlastSound = SoundBank.Find("kena_granat_tanah");   // a trooper that explodes: one small, dry blast
             laserSound = SoundBank.Find("laser_penembak");
             laserWeapon = Weapon("laser", new SoundBank.WeaponRow { fire = "laser_penembak", hit = "laser" });
         }
@@ -126,7 +127,7 @@ namespace Rts.Ui
         {
             if (sound == null) return;
             sound.Play(laserSound, from, 1f, Hears(from));
-            ClassifyImpactTarget(to, out _, out bool building);
+            ClassifyImpactTarget(to, out _, out bool building, out _);
             bool ground = !building && to.y - terrain.SurfaceHeight(to) < .3f;
             sound.Play(ground ? laserWeapon.Ground : building ? laserWeapon.Stone : laserWeapon.Steel, to, 1f, Hears(to));
         }
@@ -164,6 +165,7 @@ namespace Rts.Ui
         }
 
         private void SoundTrooperDeath(Vector3 point) => sound?.Play(trooperSound, point, 1f, Hears(point));
+        private void SoundTrooperBlast(Vector3 point) => sound?.Play(trooperBlastSound, point, .8f, Hears(point));
 
         private void SoundDeath(Unit unit, Vector3 point, float size, bool building)
         {

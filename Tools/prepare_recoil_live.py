@@ -576,8 +576,11 @@ BAZOOKA = dict(base="rts_robot_roket", name="Bazooka", damage=80, reload=2.5, ra
 ESCORT_RIFLE = dict(base="rts_robot_infanteri", name="Rifle", damage=10, reload=.6, range=26)
 # The Marksman Robot's Coil Rifle (110 per shot, 48 m, x.8 heavy, x.6 buildings). Each of the two snipers fires every
 # 6.4 s, so the team still lands one round per 3.2 s like the robot did (34 DPS).
-# Faction 2 submachine gun: more damage up close than the F1 Rifle/HMG, shorter reach (20 m against 26 m).
-SMG = dict(base="rts_robot_infanteri", name="Submachine Gun", damage=5, reload=.2, range=20)
+# Faction 2 assault rifle: more damage up close than the F1 Rifle/HMG. Since 2026-12-25 six rifles instead of five SMGs,
+# same totals: 6 x 4.2 per .2 s = 126 DPS (was 125). Range 25 m (was 20; F1 has 26), approved by the user 2026-12-25 to
+# even out the duel with the F1 Infantry Squad: 45 won, 45 lost of 96 (at 20 m: 4 of 48). Three squads against three
+# still go to F1 (7 of 40 won, at 20 m none); 4.6 damage would even those out, but then one against one goes 37 to 9.
+RIFLE_F2 = dict(base="rts_robot_infanteri", name="Assault Rifle", damage=4.2, reload=.2, range=25)
 # Anti-Swarm F1 (GPT model, 2026-12-18): a machine gun in each hand, both firing a steady stream. Built on the Anti-Swarm
 # Robot's Twin Repeater (4.6 m blast, edge .55). 10 rounds/s per trooper (5 per gun, the two barrels take turns in
 # SquadTroopers). Same damage split as the robot (infantry x4.27 of light vehicles, heavy x.5, buildings x.4). Weakness
@@ -649,12 +652,17 @@ SQUADS = [
          description="Tech 2 anti-armour. Five grenade launchers", armour="ringan", iron=450, energy=1800,
          seconds=35, speed=6.875, hitbox=(1.6, 3.9), wide=1.5,
          members=[dict(model="elite-gl-f1", count=5, hp=300, weapon=AT_GRENADE)]),
-    # Infantry Squad F2 (Gemini model, 2026-12-13) replaces the Infantry Robot F2. User: "isinya submachine gun semua
-    # isi 5 orang dalam 1 squad". Stats approved by the user 2026-12-13, matched to the F1 Infantry Squad (810 HP,
-    # ~108 DPS at 26 m, 240 iron): 5 x 150 HP = 750 HP, 5 x 25 DPS = 125 DPS but only 20 m, same cost and build time.
+    # Infantry Squad F2 replaces the Infantry Robot F2. Totals approved by the user 2026-12-13, matched to the F1
+    # Infantry Squad (810 HP, ~108 DPS at 26 m, 240 iron): 750 HP, 125 DPS, same cost and build time.
+    # User 2026-12-25: new model (blender-assets/regu-infanteri-f2, packed by its paket_prajurit_f2.py), six troopers.
+    # The same totals split over six (approved 2026-12-25): 6 x 125 HP. A trooper is 15 % wider than the old one, so the formation
+    # opens up by as much; the hit box stays 1 x 2 m (48 duels against the F1 squad: as strong as the old squad, a box
+    # 15 % wider lost them all). No fall clips: a killed trooper explodes (SquadTroopers.cs). The model of the five SMG
+    # troopers (infanteri-smg-f2) is no longer used.
     dict(key="robot_infanteri_f2", replace=True, name="Infantry Squad",
-         description="Five troopers with submachine guns", armour="ringan", iron=240, energy=670, seconds=18,
-         speed=4.5, members=[dict(model="infanteri-smg-f2", count=5, hp=150, weapon=SMG)]),
+         description="Six armoured troopers with assault rifles", armour="ringan", iron=240, energy=670, seconds=18,
+         speed=4.5, wide=1.15,
+         members=[dict(model="prajurit-f2", count=6, hp=125, weapon=RIFLE_F2)]),
     # Anti-Armour Squad F2 (Gemini models, 2026-12-13) replaces the Rocket Robot F2. User: "formasi 5, 3 rifle,
     # 2 bazooka untuk fraksi 2". Same weapons and stats as the F1 Anti-Armour Squad (approved 2026-12-13):
     # bazooka 150 HP, rifle 130 HP (690 HP), 220 iron; the Bazookas hold the rear row.
@@ -1896,12 +1904,106 @@ do
     movement[#movement + 1] = {name = "robot_riot_f2", footprintx = 2, footprintz = 2, speedmodclass = 1,
         maxslope = 28, maxwaterdepth = 0}
     table.insert(units.pabrik_robot_f2.buildOptions, "robot_riot_f2")
-    -- Its factory has the door in the middle, but the way out came from Faction I's factory, whose door is 2 m to the side: every
-    -- robot was pushed against the door frame, and this one is 3.2 m wide. Now a 6 m lane in the middle, like the vehicle factory.
-    assert(units.pabrik_robot_f2.yardMap, "pabrik_robot_f2 yardMap missing")
-    units.pabrik_robot_f2.yardMap = "h" .. ("oooooooooooooooo"):rep(5) .. ("oooooccccccooooo"):rep(11)
     table.insert(fraksi.armor.ringan, "robot_riot_f2")      -- moves on to "kendaraan" with the light vehicles (see below)
     padananF2.robot_riot_f2 = "riot_tank"
+end
+""", 1)
+
+
+def prepare_hq_f2(game, defs_code):
+    """HQ F2 (user 2026-12-24, blender-assets/hq-f2-baru: "lanjutin bangunan hq baru fraksi 2") in place of v3's Command Core F2.
+    Same file names (inti-komando-f2.glb, .png), so v3's copies are overwritten. Health, income, repair zone, sight and the
+    time an engineer takes stay. New: the engineer is built in the garage and drives out through the gate, the footprint is the
+    size of the smaller building, and shells hit its walls (mins/maxs in the .glb.lua). Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/inti_komando_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(PROJECT / "Tools/recoil_hq_f2.lua", game / "scripts/inti_komando_f2.lua")
+    # The free Defense Tower of the match start stands 19 m from the HQ towards the middle of the map, often straight in front.
+    # The old HQ built its engineer outside; now that place is the way out of the gate.
+    file = game / "luarules/Gadgets/mulai_skenario.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    for old, new in (
+        ("local function menaraAwal(nama, x, z, team, awal)\n", "local function menaraAwal(nama, x, z, team, awal, gerbang)\n"),
+        ("            if bebas and Spring.TestBuildOrder(def.id, bx, by, bz, hadap) == 2 then\n",
+         """            -- Experimental: not in front of the HQ's gate. Half the tower (4 m) and half an engineer's lane (3.5 m).
+            if gerbang then
+                local ax, az = unpack(({[0] = {0, 1}, {1, 0}, {0, -1}, {-1, 0}})[gerbang])
+                local depan, samping = (bx - x) * ax + (bz - z) * az, math.abs((bx - x) * az - (bz - z) * ax)
+                if depan > 0 and samping < 32 + 28 then bebas = false end
+            end
+            if bebas and Spring.TestBuildOrder(def.id, bx, by, bz, hadap) == 2 then
+"""),
+        ('            menaraAwal(k("menara_pertahanan"), x, z, team, awal)\n',
+         '            menaraAwal(k("menara_pertahanan"), x, z, team, awal, k("inti_komando") == "inti_komando_f2" and facing or nil)\n'),
+    ):
+        assert code.count(old) == 1, "mulai_skenario.lua changed in v3: " + old.strip()
+        code = code.replace(old, new, 1)
+    file.write_text(code, encoding="utf-8")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: HQ F2 (2026-12-24). 9 x 9 squares (18 m) like the HQ of Faction I; v3 used 11 x 11 for its 21 m model.
+-- Yard map, 1 m cells, back row first: solid behind the garage, a 6 m lane from the garage through the gate, and the last
+-- metre in front of the wall free, where only the ramp lies.
+do
+    local def = units.inti_komando_f2
+    assert(def.script and def.footprintx == 11 and def.footprintz == 11 and def.yardMap, "inti_komando_f2 changed in v3")
+    def.script, def.footprintx, def.footprintz = "inti_komando_f2.lua", 9, 9
+    def.yardMap = "h" .. ("o"):rep(18 * 8) .. ("oooooo" .. "cccccc" .. "oooooo"):rep(9) .. ("y"):rep(18)
+end
+""", 1)
+
+
+def prepare_barracks_f2(game, defs_code):
+    """Barracks F2 (user 2026-12-24, blender-assets/barracks-f2: "lanjut ke barracks pengganti pabrik robot") in place of v3's Robot
+    Factory F2. Same key and file names (pabrik-robot-f2.glb, .png), so the AI and every rule that asks for the robot factory find
+    it and v3's copies are overwritten. Cost, health, build time, footprint, sight and the time each squad or robot takes stay.
+    New: the name, the sliding doors and the searchlight, a lane that starts in the middle of the room, where squads are made
+    now, and shells hit its walls (mins/maxs in the .glb.lua). Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/pabrik_robot_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(PROJECT / "Tools/recoil_barracks_f2.lua", game / "scripts/barracks_f2.lua")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Barracks F2 in place of the Robot Factory F2 (2026-12-24).
+-- Yard map, 1 m cells, back row first: solid behind the room, then a 6 m lane from the room through the gate. The last 2 m left
+-- and right of the ramp are free: the walls end there. v3 took the way out from Faction I's factory, whose door is 2 m aside.
+do
+    local def = units.pabrik_robot_f2
+    assert(def.script and def.footprintx == 8 and def.footprintz == 8 and def.yardMap, "pabrik_robot_f2 changed in v3")
+    def.name, def.description, def.script = "Barracks", "Produces infantry squads and combat robots", "barracks_f2.lua"
+    def.yardMap = "h" .. ("o"):rep(16 * 4) .. ("oooooccccccooooo"):rep(10) .. ("yyyyyccccccyyyyy"):rep(2)
+end
+""", 1)
+
+
+def prepare_vehicle_factory_f2(game, defs_code):
+    """Vehicle Factory F2 (user 2026-12-24, blender-assets/pabrik-kendaraan-f2-baru: "lanjut pabrik kendaraan") in place of v3's.
+    Same key and file names (pabrik-kendaraan-f2.glb, .png), so the AI and every rule that asks for the vehicle factory find it
+    and v3's copies are overwritten. Name, cost, health, build time, footprint, sight and the time each vehicle takes stay.
+    New: a block that splits in two instead of a gate, the lasers, a free last metre left and right of the way out, and shells
+    hit the block as wide as it stands open (mins/maxs in the .glb.lua, then the unit script). Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/pabrik_kendaraan_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(PROJECT / "Tools/recoil_vehicle_factory_f2.lua", game / "scripts/vehicle_factory_f2.lua")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: the new Vehicle Factory F2 (2026-12-24).
+-- Yard map, 1 m cells, back row first: solid engine block, then the 6 m lane through the gap. Left and right of it is solid too,
+-- because the halves slide there; only the last metre is free, the front walls end before it.
+do
+    local def = units.pabrik_kendaraan_f2
+    assert(def.script and def.footprintx == 8 and def.footprintz == 8 and def.yardMap, "pabrik_kendaraan_f2 changed in v3")
+    def.script = "vehicle_factory_f2.lua"
+    def.yardMap = "h" .. ("o"):rep(16 * 4) .. ("oooooccccccooooo"):rep(11) .. "yyyyyccccccyyyyy"
 end
 """, 1)
 
@@ -2875,6 +2977,9 @@ end
     defs_code = prepare_light_artillery_f2(game, defs_code)
     defs_code = prepare_light_tank_f2(game, defs_code)
     defs_code = prepare_riot_robot_f2(game, defs_code)
+    defs_code = prepare_hq_f2(game, defs_code)
+    defs_code = prepare_barracks_f2(game, defs_code)
+    defs_code = prepare_vehicle_factory_f2(game, defs_code)
     defs_code = prepare_light_tank_f1(game, defs_code)
     defs_code = prepare_walker_mg_f1(game, defs_code)
     defs_code = prepare_sniper_f1(game, defs_code)

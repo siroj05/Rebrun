@@ -208,14 +208,16 @@ namespace Rts.Ui
             if (tier >= 3 && r.NextDouble() < .35) Haze(point, 4f, r);
         }
 
-        /// <summary>A round that strikes something. vehicle: its visible parts, null for a building or a soldier.</summary>
+        /// <summary>A round that strikes something. vehicle: its visible parts, null for a building or a soldier. An armoured
+        /// trooper gives its parts too (trooper): bullets strike the same sparks off it, a shell bursts at its feet.</summary>
         private void Struck(ImpactClass kind, Vector3 point, Vector3 normal, Vector3 incoming, int blast, bool building,
-            Dictionary<string, Transform> vehicle, Random r)
+            Dictionary<string, Transform> vehicle, bool trooper, Random r)
         {
             int tier = Mathf.Clamp(blast / 10, 0, 5);
             if (tier == 0) tier = kind switch { ImpactClass.Artileri => 4, ImpactClass.Meriam => 3, ImpactClass.Roket => 2, _ => 0 };
             bool bullet = kind == ImpactClass.Senapan;
-            if (vehicle != null && !building) ScoutHit(vehicle, ref point, incoming, ref normal, bullet ? .62f : .7f + .15f * tier, r);
+            if (trooper && !bullet) vehicle = null;
+            if (vehicle != null && !building) ScoutHit(vehicle, ref point, incoming, ref normal, bullet ? .62f : .7f + .15f * tier, r, trooper);
             float height = AboveGround(point);
             if (bullet && building)
                 cards.Explode(bulletClips[r.Next(3)], point, height, Range(r, 1.1f, 1.6f), 1f, ImpactStart, Range(r, -12f, 12f),
@@ -322,6 +324,29 @@ namespace Rts.Ui
         private void SuitBlast(Vector3 chest, Random r) =>
             Burst(hullClips[r.Next(2)], chest, AboveGround(chest), Range(r, .40f, .50f), 15f, r,
                 new SmokeCards.Manner(1.1f) { Pull = 2.2f, Smoke = .55f }, Vector3.zero);
+
+        /// <summary>An armoured trooper that blows up when it dies (Infantry Squad F2, user 2026-12-25: "kalau mati meledak"): the
+        /// explosion of a small vehicle at a trooper's size. Its pieces are thrown by SquadTroopers.</summary>
+        internal void TrooperBlast(Vector3 point, int seed)
+        {
+            if (cards == null) { TrooperDeath(point, seed); return; }
+            var r = new Random(seed);
+            point.y = terrain.SurfaceHeight(point);
+            Burst(deathClips[r.Next(2)], point, 0f, Range(r, .47f, .55f), 6f, r, new SmokeCards.Manner(1.2f) { Pull = 1f, Smoke = .85f }, Vector3.zero);
+            Vector3 chest = point + Vector3.up * 1.3f;
+            for (int i = 0; i < 16; i++)
+            {
+                Vector3 d = Direction(r, -.15f);
+                AddSpark(r, chest + d * .3f, d * Range(r, 6f, 17f), .85f);
+            }
+            Spray(debris, r, chest, 16, 3f, 9f, .03f, .10f, .6f, 1.4f, Steel, Vector3.up, -.1f, .4f, ahead: .6f);
+#if UNITY_EDITOR
+            TestTrooperBlasts++;
+#endif
+        }
+#if UNITY_EDITOR
+        internal int TestTrooperBlasts;
+#endif
 
         // What is left burning after an explosion: the recorded fire repeats for life seconds.
         private void Burn(Vector3 point, float size, float delay, float life, float fadeIn, Random r)

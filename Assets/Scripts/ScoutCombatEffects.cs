@@ -106,7 +106,7 @@ namespace Rts.Ui
 
         // Recoil reports contact with its simplified hull. Find the first triangle along the
         // incoming ray on the moving Unity model without adding colliders to gameplay layers.
-        private Transform Strike(Dictionary<string, Transform> parts, Vector3 direction, ref Vector3 point, ref Vector3 normal)
+        private Transform Strike(Dictionary<string, Transform> parts, Vector3 direction, ref Vector3 point, ref Vector3 normal, bool trooper)
         {
             Vector3 start = point - 8f * direction;
             float closest = 11f;
@@ -114,7 +114,7 @@ namespace Rts.Ui
             foreach (var part in parts.Values)
             {
                 if (!part.gameObject.activeInHierarchy || !part.TryGetComponent<MeshRenderer>(out var renderer)
-                    || !renderer.enabled || !part.TryGetComponent<MeshFilter>(out var filter)) continue;
+                    || !renderer.enabled && !trooper || !part.TryGetComponent<MeshFilter>(out var filter)) continue;
                 var ray = new Ray(part.InverseTransformPoint(start), part.InverseTransformDirection(direction));
                 Mesh mesh = filter.sharedMesh;
                 if (!mesh.bounds.IntersectRay(ray, out float entry) || entry >= closest) continue;
@@ -145,15 +145,16 @@ namespace Rts.Ui
         }
 
         // Moves the contact onto the visible hull and leaves a dent there, with a few 3D sparks. The older look (no recorded
-        // cards) also draws its fire and smoke here.
-        private void ScoutHit(Dictionary<string, Transform> parts, ref Vector3 point, Vector3 incoming, ref Vector3 normal, float scale, Random r)
+        // cards) also draws its fire and smoke here. trooper: a squad's trooper, whose pieces are drawn as one mesh.
+        private void ScoutHit(Dictionary<string, Transform> parts, ref Vector3 point, Vector3 incoming, ref Vector3 normal, float scale, Random r,
+            bool trooper = false)
         {
-            var part = Strike(parts, incoming, ref point, ref normal);
+            var part = Strike(parts, incoming, ref point, ref normal, trooper);
             if (part == null && parts.TryGetValue("badan", out var hull))
             {
                 // A glancing hit can lie outside the render mesh, even with the correct impact ID.
-                Vector3 toHull = hull.position + Vector3.up * 1.25f - point;
-                if (toHull.sqrMagnitude > .01f) part = Strike(parts, toHull.normalized, ref point, ref normal);
+                Vector3 toHull = hull.position + Vector3.up * (trooper ? .3f : 1.25f) - point;
+                if (toHull.sqrMagnitude > .01f) part = Strike(parts, toHull.normalized, ref point, ref normal, trooper);
             }
             if (part != null)
                 dents[dentIndex++ % dents.Length] = (part, part.InverseTransformPoint(point), part.InverseTransformDirection(normal), .14f * scale);

@@ -79,7 +79,7 @@ namespace Rts.Ui
             Application.runInBackground = true;   // the project setting is off: without this the check stands still while another window is in front
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("tanah" or "loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("tanah" or "loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "hqf2" or "barracksf2" or "vehiclef2" or "prajuritf2" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             yield return Guarded(Stages(ui));
             foreach (string error in errors) Note("ERROR " + error);
@@ -167,6 +167,10 @@ namespace Rts.Ui
             if (request.stage is "artilleryringanf2") yield return ArtilleryF2Run(true);
             if (request.stage is "lightf2") yield return LightTankF2Run();
             if (request.stage is "riotf2" && ui != null) yield return RiotRobotF2Run(ui);
+            if (request.stage is "hqf2" && ui != null) yield return HqF2Run(ui);
+            if (request.stage is "barracksf2" && ui != null) yield return BarracksF2Run(ui);
+            if (request.stage is "vehiclef2" && ui != null) yield return VehicleFactoryF2Run(ui);
+            if (request.stage is "prajuritf2" && ui != null) yield return SquadF2Run(ui);
             if (request.stage is "tanah" && ui != null) yield return BuildingGroundRun(ui);
             if (request.stage is "tanahlaga") yield return BuildingGroundBattle();
             if (request.stage is "mediumtank" && ui != null) yield return RiotTankRun(ui, "medium_tank", "mg", "medium-f1");
@@ -2208,6 +2212,10 @@ namespace Rts.Ui
             var tips = new[] { "nano", "nano_kanan" }.Select(Part).ToArray();
             var barrels = new[] { "laras_laser_kiri", "laras_laser_kanan" }.Select(Part).ToArray();
             var sites = new[] { ("menara_pertahanan_f2", new Vector3(20f, 0f, 6f)), ("konverter_besi_f2", new Vector3(-6f, 0f, -20f)), ("pabrik_robot_f2", new Vector3(-24f, 0f, -22f)) };
+            // Only the building that is asked for, from three sides.
+            bool around = !string.IsNullOrEmpty(request.unit);
+            if (around) sites = new[] { (-24f, -22f), (24f, -22f), (24f, 22f) }.Select(at => (request.unit, new Vector3(at.Item1, 0f, at.Item2))).ToArray();
+            int photos = 0;
             foreach (var (building, away) in sites)
             {
                 var site = match.TestPosition(unit) + away;
@@ -2236,7 +2244,13 @@ namespace Rts.Ui
                         yawMax = Mathf.Max(yawMax, Mathf.Abs(Mathf.DeltaAngle(model.eulerAngles.y, barrels[i].eulerAngles.y)));
                         offMax = Mathf.Max(offMax, Vector3.Angle(barrels[i].forward, ray.direction));
                     }
-                    if (!photographed && Time.realtimeSinceStartup > end - 3.5f)
+                    if (around && Time.realtimeSinceStartup > end - (photos % 2 == 0 ? 4f : .4f) && photos / 2 == Array.IndexOf(sites, (building, away)))
+                    {
+                        Vector3 from = match.TestPosition(unit), to = target.position;
+                        Pose(world.View, world.SurfaceHeight, Vector3.Lerp(from, to, .6f) + Vector3.up * 2f, 11f, 38f, Quaternion.LookRotation(to - from).eulerAngles.y + 70f);
+                        yield return Capture(world.View, $"{tag}-keliling-{++photos}.png");
+                    }
+                    else if (!around && !photographed && Time.realtimeSinceStartup > end - 3.5f)
                     {
                         photographed = true;
                         Vector3 at = match.TestPosition(unit);

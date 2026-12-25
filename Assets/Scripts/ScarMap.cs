@@ -95,6 +95,7 @@ namespace Rts.Ui
                 "artileri" => new Pending { Radius = 3.4f, Depth = .62f, Soot = 1f, Bowl = .36f },
                 "small" => new Pending { Radius = .75f, Depth = .06f, Soot = .7f, Bowl = .3f },
                 "scout" => new Pending { Radius = 3.1f * scale, Depth = 0f, Soot = 1f, Bowl = .42f },
+                "prajurit" => new Pending { Radius = 1.25f, Depth = 0f, Soot = .9f, Bowl = .42f },   // an exploded trooper
                 "bangunan" => new Pending { Radius = 8.2f * scale, Depth = 0f, Soot = .95f, Bowl = .45f },
                 "roket" => new Pending { Radius = 2.2f * scale, Depth = .3f, Soot = 1f, Bowl = .3f },
                 _ => new Pending { Radius = 1.7f * scale, Depth = .26f * Mathf.Min(scale, 1.6f), Soot = .9f, Bowl = .32f },

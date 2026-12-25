@@ -50,7 +50,7 @@ namespace Rts.Ui
         private static string ScarOf(int blast) => blast < 10 ? "small" : "tier" + blast / 10;
         // Models whose mask carries Blender's own roughness (G) and metallic (B) instead of Recoil's reflection strength.
         private static readonly HashSet<string> PbrModels = new() { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2",
-            "artileri_ringan_f2", LightTank, "robot_riot_f2" };
+            "artileri_ringan_f2", LightTank, "robot_riot_f2", "inti_komando_f2", "pabrik_robot_f2", "pabrik_kendaraan_f2", "prajurit_f2" };
         private static readonly HashSet<string> MobileUnits = new()
         {
             "tank_insinyur_f2", "pengintai_f2", LightTank, "medium_tank_f2", "heavy_tank_f2",
@@ -180,6 +180,8 @@ namespace Rts.Ui
             internal bool Building;
         }
         private readonly Dictionary<int, Leaving> leaving = new();
+        // Squads that left the match, and when: the event that tells a death from a walk into the fog often comes a few frames later.
+        private readonly Dictionary<int, (int Frame, SquadTroopers Squad)> departedSquads = new();
         private readonly Dictionary<int, (float Clock, float Size)> felled = new();   // deaths heard before the unit was gone
         private readonly List<int> left = new();
         private readonly List<string> snapshot = new();
@@ -992,6 +994,8 @@ namespace Rts.Ui
             : key + " missing";
         internal Transform TestModel(int id) => units.TryGetValue(id, out var u) ? u.Model : null;
         internal Vector3[] TestTroopers(int id) => units.TryGetValue(id, out var u) && u.Squad != null ? u.Squad.TestPositions() : Array.Empty<Vector3>();
+        internal SquadTroopers[] TestEnemySquads() => units.Values.Where(u => u.Team == 1 && u.Squad != null).Select(u => u.Squad).ToArray();
+        internal SquadTroopers TestSquad(int id) => units.TryGetValue(id, out var u) ? u.Squad : null;
         internal int TestHitUnit(Vector2 screen, bool own) => HitUnit(screen, own)?.Id ?? 0;
         internal bool TestSquadInside(int id) => units.TryGetValue(id, out var u) && u.Squad != null && u.Squad.AnyInside();
         // Squad test hook (sandbox): kill one trooper in Recoil (Tools/recoil_regu.lua).
@@ -1824,6 +1828,9 @@ namespace Rts.Ui
                     if (departingScouts.Count != 0)
                         foreach (int expiredScout in departingScouts.Where(x => frame - x.Value.frame > 12).Select(x => x.Key).ToArray())
                             departingScouts.Remove(expiredScout);
+                    if (departedSquads.Count != 0)
+                        foreach (int past in departedSquads.Where(x => frame - x.Value.Frame > 12).Select(x => x.Key).ToArray())
+                            if (departedSquads.Remove(past, out var alive) && alive.Squad != null) alive.Squad.Leave();
                     if (firstUnitsAt < 0f && units.Count > 0) firstUnitsAt = Time.unscaledTime;
                     bool changed = false;
                     foreach (int unitId in units.Where(entry => entry.Value.Seen != frame).Select(entry => entry.Key).ToArray())
@@ -1832,6 +1839,7 @@ namespace Rts.Ui
                         SetCovered(removed, false);   // the fall or the bodies outlive the icon
                         if (VehicleFx(removed))
                             departingScouts[unitId] = (ScoutPose(removed), frame);
+                        if (removed.Squad != null) departedSquads[unitId] = (frame, removed.Squad);
                         if (removed.Infantry != null && removed.Infantry.Dying && removed.Visible)
                         {
                             removed.Hit.enabled = false;
@@ -2177,13 +2185,13 @@ namespace Rts.Ui
                     }
                     else
                     {
-                        var scout = ClassifyImpactTarget(surfaceHit, out Vector3 surfNorm, out bool isBldg);
+                        var scout = ClassifyImpactTarget(surfaceHit, out Vector3 surfNorm, out bool isBldg, out bool trooper);
                         SoundHit(surfaceProj, surfaceHit, false, isBldg, surfaceScale < .6f);
                         var fallbackKind = p[3] == "artileri"
                             ? CombatEffects.ImpactClass.Artileri
                             : surfaceScale < .6f ? CombatEffects.ImpactClass.Senapan : CombatEffects.ImpactClass.Meriam;
                         if (!combat.SurfaceImpact(surfaceProj, surfaceHit, surfNorm, new Vector3(F(p[10]), 0, F(p[11])),
-                            surfaceScale, isBldg, seed, fallbackKind, scout, BlastOf(p, 13, 0)))
+                            surfaceScale, isBldg, seed, fallbackKind, scout, BlastOf(p, 13, 0), trooper))
                             combat.Impact(p[3], surfaceHit, new Vector3(F(p[10]), 0, F(p[11])), surfaceScale, seed);
                     }
                     break;
@@ -2205,11 +2213,11 @@ namespace Rts.Ui
                     }
                     else
                     {
-                        var scout = ClassifyImpactTarget(hit, out Vector3 surfNorm, out bool isBldg);
+                        var scout = ClassifyImpactTarget(hit, out Vector3 surfNorm, out bool isBldg, out bool trooper);
                         SoundHit(projectile, hit, false, isBldg, small);
                         var fallbackKind = small ? CombatEffects.ImpactClass.Senapan : CombatEffects.ImpactClass.Meriam;
                         if (!combat.SurfaceImpact(projectile, hit, surfNorm, Vector3.zero, small ? .45f : 1f,
-                            isBldg, seed, fallbackKind, scout, BlastOf(p, 11, 0)) && !combat.RocketImpact(projectile, hit, seed))
+                            isBldg, seed, fallbackKind, scout, BlastOf(p, 11, 0), trooper) && !combat.RocketImpact(projectile, hit, seed))
                             combat.FallbackImpact(hit, small, ground, seed);
                     }
                     break;
@@ -2217,18 +2225,23 @@ namespace Rts.Ui
                     int artProj = int.Parse(p[12]);
                     Vector3 artHit = Struck(p, 3);
                     combat.FinishProjectile(artProj, artHit);
-                    var artScout = ClassifyImpactTarget(artHit, out _, out bool artBldg);
+                    var artScout = ClassifyImpactTarget(artHit, out _, out bool artBldg, out bool artTrooper);
                     SoundHit(artProj, artHit, false, artBldg, false);
                     if (!combat.SurfaceImpact(artProj, artHit, Vector(p, 6), Vector(p, 9), 1f, artBldg, seed,
-                        CombatEffects.ImpactClass.Artileri, artScout, BlastOf(p, 13, 40)))
+                        CombatEffects.ImpactClass.Artileri, artScout, BlastOf(p, 13, 40), artTrooper))
                         combat.ArtilleryUnitImpact(artHit, Vector(p, 6), Vector(p, 9), seed);
                     break;
                 case "v2_death":
                     bool building = p[9] == "true";
                     // Faction 1 T2 machines carry the secret energy core: teal paket-5 blast.
                     bool known = int.TryParse(p[7], out int deadId) & units.TryGetValue(deadId, out var dying);
-                    // A squad has no vehicle blast: its last troopers just fall (SquadTroopers).
+                    // A squad has no vehicle blast: its last troopers fall or explode one by one (SquadTroopers).
                     if (known && dying.Squad != null) { dying.Squad.Health(0f, 1f); break; }
+                    if (!known && departedSquads.Remove(deadId, out var fallen))
+                    {
+                        if (fallen.Squad != null) fallen.Squad.Health(0f, 1f);
+                        break;
+                    }
                     if (known && dying.Infantry != null) { dying.Infantry.Dying = true; SoundTrooperDeath(World(p, 3)); break; }
                     SoundDeath(known ? dying : null, World(p, 3), F(p[6]), building);
                     if (leaving.TryGetValue(deadId, out var stays)) Fell(stays, combat.Clock, F(p[building ? 10 : 6]));
@@ -2252,10 +2265,11 @@ namespace Rts.Ui
             }
         }
 
-        private Dictionary<string, Transform> ClassifyImpactTarget(Vector3 point, out Vector3 normal, out bool isBuilding)
+        // What a round has struck: the visible parts of a vehicle or of an armoured trooper, for sparks on their surface.
+        private Dictionary<string, Transform> ClassifyImpactTarget(Vector3 point, out Vector3 normal, out bool isBuilding, out bool trooper)
         {
             normal = Vector3.up;
-            isBuilding = false;
+            isBuilding = trooper = false;
             float bestDist = 4.5f * 4.5f;
             Unit best = null;
             foreach (var u in units.Values)
@@ -2264,6 +2278,8 @@ namespace Rts.Ui
                 Bounds b = u.Hit.bounds;
                 Vector3 closest = b.ClosestPoint(point);
                 float d2 = (closest - point).sqrMagnitude;
+                // A squad's box spans the ground between its troopers as well.
+                if (u.Squad != null && d2 < bestDist) d2 = Mathf.Max(d2, u.Squad.Near(point));
                 if (d2 < bestDist)
                 {
                     bestDist = d2;
@@ -2284,6 +2300,11 @@ namespace Rts.Ui
             {
                 Vector3 flat = new(fromCenter.x, 0f, fromCenter.z);
                 normal = flat.sqrMagnitude > .01f ? (flat.normalized + Vector3.up * .25f).normalized : Vector3.up;
+            }
+            if (best.Squad != null)
+            {
+                trooper = true;
+                return best.Visible ? best.Squad.BodyAt(point) : null;
             }
             // The broad 4.5 m fallback above only estimates a normal. A nearby miss must never
             // snap onto a Scout. Test against its oriented selection box, including on slopes.
@@ -2364,7 +2385,13 @@ namespace Rts.Ui
                     }
                     if (troopers.Configure(slotKeys, slotPrefabs, model.transform, terrain.SurfaceHeight,
                             InsideBuilding, material => TeamMaterial(material, team), id,
-                            (at, trooperSeed) => { combat.TrooperDeath(at, trooperSeed); SoundTrooperDeath(at); }, def.SquadWidth))
+                            (at, trooperSeed, explodes) =>
+                            {
+                                if (!explodes) { combat.TrooperDeath(at, trooperSeed); SoundTrooperDeath(at); return; }
+                                combat.TrooperBlast(at, trooperSeed);
+                                scars.Hit(at, "prajurit", 1f, trooperSeed);
+                                SoundTrooperBlast(at);
+                            }, def.SquadWidth))
                         unit.Squad = troopers;
                     else
                     {

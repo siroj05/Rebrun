@@ -54,3 +54,6 @@ gave permission on 2026-12-23 to use the design in this game as long as the game
 
 The Faction II Light Tank is an original 3D model based on the drawing "Special Block 01 / Prototype B-Tank" by the same
 artist, Patrick Wagesreither.
+
+The Faction II Infantry Squad is an original 3D model based on the "Block Grunts, Set A" concept drawings by the same
+artist, Patrick Wagesreither.

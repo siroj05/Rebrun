@@ -49,6 +49,8 @@ Ukuran yang sama dipakai untuk kilat di badan unit (`HullHits`) dan di tembok (`
 
 - Potongan asli unit (turret, laras, roda) dan serpihan gosong tetap terlempar, diam sebentar, lalu tenggelam.
 - Kendaraan Tech 2 fraksi 1 mendapat kilat teal dari inti energinya.
+- Prajurit Infantry Squad F2 (`robot_infanteri_f2`) meledak kalau mati: ledakan kelas kecil dengan ukuran ±0,5, badannya habis di kilat, dan 17 bagian lain terlempar gosong lalu tenggelam setelah 9 detik. Yang mati bersamaan meledak susul-menyusul. Kodenya `TrooperBlast` di `TieredCombatEffects.cs` dan `Burst`/`Fly` di `SquadTroopers.cs`. Regu yang berkas klipnya punya `death_a` tetap jatuh seperti biasa.
+- Peluru yang mengenai prajurit itu memercikkan api di badannya, sama dengan kendaraan (`BodyAt` di `SquadTroopers.cs`).
 - Bangunan: `CollapseOf` menghitung ukuran debu dari lebar tapaknya. Modelnya turun dan miring 7° di dalam debu itu, lalu tersisa tiga titik api.
 
 ## Mengubah tampilan
@@ -83,6 +85,7 @@ Batasnya 2.048 kartu. Kalau penuh, kartu yang paling dekat ke akhir rekamannya d
 Tahap di `MapEditorCheck`:
 
 - `efeksinematik`: unit hancur, bangunan runtuh, roket, dan perang kecil dengan unit sungguhan. Isi `map` dengan `mati`, `bangunan`, `roket`, atau `perang` untuk menjalankan satu bagian saja.
+- `prajuritf2`: Infantry Squad F2 kena tembak dan meledak, lengkap dengan film dan suaranya di `Logs/RtsUiCheck/regu-f2-*.mp4`. Bagiannya `model`, `pose`, `tembak`, `kena`, `mati`, `kabut` (musuh yang masuk kabut dan regu yang dihapus tidak boleh meledak), `pulih`, `film`. Dua bagian lagi hanya jalan kalau disebut: `barak` (keluar dari Barracks) dan `beban` (waktu per frame untuk 12 regu, dibandingkan dengan regu F1).
 - `efektingkat`: lima ukuran × tiga variasi, jarak dekat, delapan arah laras, memori, dan biaya layar ramai.
 - `artileriroket`: salvo roket T2. Gambar `fx-b` diambil setelah kamera diputar, jadi jejak yang tidak ikut berputar langsung kelihatan.
 - `efektempur`: 21 jenis unit menembak tanah. Laporannya mencatat ukuran yang diterima tiap senjata.
