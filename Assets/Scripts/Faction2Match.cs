@@ -17,7 +17,7 @@ namespace Rts.Ui
         // Both factions. Faction I's engineer is a robot; Faction II's is a tank.
         private static readonly HashSet<string> Engineers = new() { "robot_insinyur", "tank_insinyur_f2" };
         // Units that play their Blender demo walk (RobotGait.UseClip) instead of the procedural gait.
-        private static readonly HashSet<string> GaitClips = new() { "robot_artileri", "robot_artileri_f2", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "robot_mg_t2_f1", "robot_sniper_t2_f1", "robot_riot_f2", "robot_anti_swarm_f2" };
+        private static readonly HashSet<string> GaitClips = new() { "robot_artileri", "robot_artileri_f2", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "robot_mg_t2_f1", "robot_sniper_t2_f1", "robot_riot_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2" };
         // Machine guns that fire a round every second snapshot. Showing the unit at the newest snapshot for each round (see
         // LaunchSnapshot) would make it stutter all burst long; the flash comes out of the drawn barrel instead (DrawnMuzzle).
         private static readonly HashSet<string> RapidGuns = new() { "robot_riot_f2", "raider_f2", "robot_anti_swarm_f2" };
@@ -50,7 +50,7 @@ namespace Rts.Ui
         private static string ScarOf(int blast) => blast < 10 ? "small" : "tier" + blast / 10;
         // Models whose mask carries Blender's own roughness (G) and metallic (B) instead of Recoil's reflection strength.
         private static readonly HashSet<string> PbrModels = new() { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2",
-            "artileri_ringan_f2", LightTank, "robot_riot_f2", "raider_f2", "robot_anti_swarm_f2", "inti_komando_f2", "pabrik_robot_f2", "pabrik_kendaraan_f2", "prajurit_f2", "bazooka_f2" };
+            "artileri_ringan_f2", LightTank, "robot_riot_f2", "raider_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2", "inti_komando_f2", "pabrik_robot_f2", "pabrik_kendaraan_f2", "prajurit_f2", "bazooka_f2" };
         private static readonly HashSet<string> MobileUnits = new()
         {
             "tank_insinyur_f2", "pengintai_f2", LightTank, "medium_tank_f2", "heavy_tank_f2",
@@ -138,6 +138,7 @@ namespace Rts.Ui
             internal string Facing;   // REGUYAW: trooper yaws in 3-degree steps
             internal string Magazines;   // REGUISI: rockets left per trooper (Bazooka F2)
             internal BuildingCycle BuildingCycle;
+            internal RailGunParts Rail;     // a railgun whose barrel glows while it charges (Rail Skirmisher F2)
             internal readonly Dictionary<Transform, (PartPose Previous, PartPose Current, int Frame)> Poses = new();
         }
 
@@ -1500,6 +1501,11 @@ namespace Rts.Ui
                     unit.WalkerMotion?.Present(deltaTime, draw);
                     unit.RobotGait?.Present(deltaTime, draw);
                 }
+                if (unit.Rail != null)
+                {
+                    if (draw) combat.RailGun(unit.Rail);
+                    SoundCharge(unit);
+                }
                 unit.Infantry?.Present(deltaTime, (unit.Position - unit.PreviousPosition).sqrMagnitude > .00005f, unit.Build >= 1f);
                 unit.BuildingCycle?.Present(renderFrame);
             }
@@ -2188,6 +2194,38 @@ namespace Rts.Ui
                         SoundLaser(laserMuzzle != null ? laserMuzzle.position : World(p, 4), World(p, 7));
                     }
                     break;
+                case "rel":
+                    // Railgun (recoil_unity_faction2_fx.lua): owner, weapon, muzzle, end, frame, what it met (0 nothing, 1 a unit or
+                    // building, 2 open ground), size of the hit. It arrives at once: no projectile, one event per shot.
+                    {
+                        int met = int.Parse(p[12]);
+                        Vector3 railFrom = World(p, 5), railTo = met == 0 ? World(p, 8) : Struck(p, 8);
+                        RailGunParts railGun = null;
+                        if (units.TryGetValue(int.Parse(p[3]), out var railShooter) && railShooter.Visible && railShooter.Rail != null)
+                        {
+                            if (railShooter.PosesStale) PoseNow(railShooter);
+                            railGun = railShooter.Rail;
+                            railFrom = railGun.Muzzle.position;
+                        }
+                        combat.RailShot(railGun, railFrom, railTo, met == 0, seed);
+                        int railBlast = BlastOf(p, 13, 20);
+                        bool railStone = false;
+                        if (met == 2)
+                        {
+                            if (!combat.GroundHit(railTo, railBlast, seed)) combat.FallbackImpact(railTo, false, true, seed);
+                            scars.Hit(railTo, ScarOf(railBlast), 1f, seed);
+                        }
+                        else if (met == 1)
+                        {
+                            var struck = ClassifyImpactTarget(railTo, out Vector3 railNormal, out railStone, out bool railTrooper);
+                            if (!combat.SurfaceImpact(-1, railTo, railNormal, railTo - railFrom, 1f, railStone, seed,
+                                CombatEffects.ImpactClass.Meriam, struck, railBlast, railTrooper))
+                                combat.FallbackImpact(railTo, false, false, seed);
+                            combat.RailSplinters(railTo, railTo - railFrom, seed);
+                        }
+                        SoundRail(int.Parse(p[4]), railShooter, railFrom, railTo, met, railStone);
+                    }
+                    break;
                 case "rts_benturan":
                     int surfaceProj = int.Parse(p[7]);
                     Vector3 surfaceHit = Struck(p, 4);
@@ -2379,7 +2417,8 @@ namespace Rts.Ui
                 if (def.Speed <= 0f) buildingBoxes.Add(hit);
                 unit = units[id] = new Unit
                 {
-                    Id = id, Team = team, Model = model.transform, Hit = hit, Ring = ring, Definition = def, Parts = parts
+                    Id = id, Team = team, Model = model.transform, Hit = hit, Ring = ring, Definition = def, Parts = parts,
+                    Rail = RailGunParts.Of(parts)
                 };
                 model.transform.SetPositionAndRotation(position, rotation);
                 if (def.Key == LightTank && def.Rig == null)

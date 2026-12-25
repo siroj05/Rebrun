@@ -38,7 +38,7 @@ namespace Rts.Ui
         private readonly Dictionary<string, WeaponSound> styleSounds = new(); // captures without WEAPON lines
         private readonly Dictionary<int, Round> rounds = new();               // projectile -> the weapon that fired it
         private SoundBank.Sound siteSound, buildingSound, unitSound, weldSound, whistleSound, rocketFallSound,
-            trooperSound, trooperBlastSound, laserSound;
+            trooperSound, trooperBlastSound, laserSound, chargeSound;
         private WeaponSound laserWeapon;
         private float soundScanned, nextSoundScan, nextAlarm;
         private int saidWinner = -1;
@@ -55,6 +55,7 @@ namespace Rts.Ui
             trooperSound = SoundBank.Find("mati_prajurit");
             trooperBlastSound = SoundBank.Find("kena_granat_tanah");   // a trooper that explodes: one small, dry blast
             laserSound = SoundBank.Find("laser_penembak");
+            chargeSound = SoundBank.Find("railgun_isi");
             laserWeapon = Weapon("laser", new SoundBank.WeaponRow { fire = "laser_penembak", hit = "laser" });
         }
 
@@ -99,6 +100,7 @@ namespace Rts.Ui
                 "roket_t2" => ("roket_berat", "roket_berat"),
                 "granat" => ("granat", "granat"),
                 "laser" => ("laser_penembak", "laser"),
+                "rel" => ("railgun", "ringan"),
                 "meriam" => perShot < .35f ? ("meriam_otomatis", "ringan") : damage >= 190f ? ("meriam_super", "super")
                     : damage >= 125f ? ("meriam_berat", "berat") : damage >= 60f ? ("meriam_sedang", "sedang") : ("meriam_ringan", "ringan"),
                 _ => damage >= 90f ? ("senapan_runduk", "peluru") : perShot < .2f ? ("mg_f1", "peluru") : ("senapan", "peluru")
@@ -130,6 +132,26 @@ namespace Rts.Ui
             ClassifyImpactTarget(to, out _, out bool building, out _);
             bool ground = !building && to.y - terrain.SurfaceHeight(to) < .3f;
             sound.Play(ground ? laserWeapon.Ground : building ? laserWeapon.Stone : laserWeapon.Steel, to, 1f, Hears(to));
+        }
+
+        // A railgun reaches its target at once: the shot and its hit come together. met: 0 nothing, 1 something solid, 2 open ground.
+        private void SoundRail(int weapon, Unit shooter, Vector3 from, Vector3 to, int met, bool stone)
+        {
+            if (sound == null) return;
+            if (!weaponSounds.TryGetValue(weapon, out var w) && !styleSounds.TryGetValue("rel", out w))
+                w = styleSounds["rel"] = Weapon("rel", Guess("rel", 160f, 5f));
+            if (w.Fire == null) BattleAudio.Missing.Add("fire " + w.Name);
+            sound.Play(w.Fire, from, 1f, Spectator || shooter != null && shooter.Visible || Hears(from));
+            if (met > 0) sound.Play(met == 2 ? w.Ground : stone ? w.Stone : w.Steel, to, 1f, Hears(to));
+        }
+
+        // The hum of its capacitors, from the moment the unit script starts to charge them.
+        private void SoundCharge(Unit unit)
+        {
+            if (!unit.Poses.TryGetValue(unit.Rail.Charge, out var charge) || !unit.Poses.TryGetValue(unit.Rail.Gun, out var gun)) return;
+            float load = RailGunParts.ChargeOf(charge.Current.Rotation, gun.Current.Rotation);
+            if (load > .015f && unit.Rail.Heard <= .015f && unit.Visible) sound?.Play(chargeSound, unit.Rail.Breech.position);
+            unit.Rail.Heard = load;
         }
 
         // One sound per round: Recoil can report the same hit twice (ground effect and unit effect).

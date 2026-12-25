@@ -46,6 +46,7 @@ Membangun semuanya butuh sekitar 1,5 menit dengan 7 proses.
 - **Tidak ada suara langkah**, baik robot maupun regu. Regu berjalan tanpa suara.
 - **Ledakan hanya ledakannya.** Satu letupan yang langsung meluruh. Tidak ada serpihan, tanah atau besi jatuh, runtuhan, dentang baja, atau ledakan susulan. Ini berlaku untuk benturan peluru, unit dan bangunan hancur, dan tembakan meriam, termasuk versi jauhnya. Beda tanah, baja, dan bangunan cuma di warna nadanya.
 - **Robot anti-kerumunan faksi 2 bersuara MG34, dan hanya tembakannya (2026-12-25).** Tidak ada dengung motor laras, selongsong, atau bunyi besi. Rekaman MG34 asli yang lisensinya jelas tidak ditemukan, jadi klipnya dirakit: letusan dari rentetan senapan mesin asli (USC R12-18, 850 per menit) dipotong satu per satu dan ditaruh di laju MG34, 900 per menit, lalu diberi retak senapan militer (`rangkai` di `resep_senjata.py`). Rekaman MG42 di Freesound jangan dipakai: yang satu dari game, yang satu dari video YouTube orang.
+- **Railgun robot skirmisher faksi 2 dibuat dari rekaman railgun asli (2026-12-25, permintaan user: "suara senjatanya khas rail gun").** Tembakannya (`railgun`) satu letusan dari uji tembak Angkatan Laut AS, ditambah cambukan listrik pendek dan pukulan rendah. Sebelum menembak terdengar kapasitornya mengisi daya 0,9 detik (`railgun_isi`): dengung asli yang nadanya naik. Game memutarnya saat celah larasnya mulai membara. Jangan menambah nada yang jatuh di letusannya, karena langsung terdengar seperti pistol laser mainan. Resepnya `resep_rel.py`.
 - **Burung bersih.** Tiap kicau dicabut dari rekamannya (`kicau` di `olah.py`), jadi di antara kicau benar-benar sunyi. Alas suasana hanya angin rendah.
 - Desis diukur dengan `sound-bahan/_alat/cek_derau.py`: loop mesin harus turun minimal 45 dB di atas 1,2 kHz. Penebak suara otomatis tidak bisa dipakai untuk ini, karena loop yang berdesis tetap dianggapnya "mesin tank".
 - Bunyi susulan diukur dengan `sound-bahan/_alat/cek_susulan.py`: `letupan baru/klip` harus 0 untuk `kena_*`, `mati_*`, dan `meriam_*`. Yang membuangnya adalah `satu_letupan` di `olah.py`.
@@ -61,6 +62,8 @@ Membangun semuanya butuh sekitar 1,5 menit dengan 7 proses.
 | [Free Firearm Sound Effects Library](https://archive.org/details/the-free-firearm-sound-effects-library-by-still-north-media) | CC0 1.0 | Senapan, SMG, senapan mesin |
 | [FSD50K](https://zenodo.org/records/4060432), klip CC0 saja | CC0 1.0 | Meriam Abrams, howitzer, granat, roket, logam, mesin kecil dan sedang, burung |
 | [National Park Service, Rocky Mountain](https://www.nps.gov/romo/learn/photosmultimedia/soundlibrary.htm) | Domain publik | Angin, gagak |
+| [Office of Naval Research, DVIDS 144231](https://www.dvidshub.net/video/144231/bae-railgun-distro) | Domain publik (karya pemerintah AS) | Railgun: letusan |
+| Freesound [162260](https://freesound.org/s/162260) (qubodup), [410559](https://freesound.org/s/410559) (MichelleGrobler), [396240](https://freesound.org/s/396240) (weaveofkev) | CC0 1.0 | Railgun: letusan kedua, dengung kapasitor, percik listrik |
 
 Rekaman mentah ada di `D:/code/GAME DEV/sound-bahan` (di luar git). Folder `_cache` di dalamnya berisi potongan letupan yang sudah dipisah. Isinya boleh dihapus karena akan dibuat lagi. Jangan memakai bunyi yang gampang dikenali dari film di pustaka USC, misalnya Wilhelm scream, Castle Thunder, dan Star Trek.
 

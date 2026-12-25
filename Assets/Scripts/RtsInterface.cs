@@ -167,11 +167,11 @@ namespace Rts.Ui
             Text(card, "CREDITS", "heading pause-title");
             Credit(card, "GAME", "siroj05");
             // The 155 is used with the artist's permission (2026-12-23) on condition of this credit and a free game.
-            // Special Block 01, the Magnum Bockgrunt, the Block Grunts and the Ballsplitter are drawings by the same artist.
-            Credit(card, "UNIT DESIGN", "Faction II Light Artillery, Light Tank, Anti-Swarm Robot, Infantry Squad\nand Anti-Armour Squad, based on \"155\", \"Special Block 01\",\n\"Magnum Bockgrunt\", \"Block Grunts\" and \"Ballsplitter BS1\"\nby Patrick Wagesreither");
+            // Special Block 01, the Magnum Bockgrunt, the Cubelander Railman, the Block Grunts and the Ballsplitter are drawings by the same artist.
+            Credit(card, "UNIT DESIGN", "Faction II Light Artillery, Light Tank, Anti-Swarm Robot, Rail Skirmisher,\nInfantry Squad and Anti-Armour Squad, based on \"155\",\n\"Special Block 01\", \"Magnum Bockgrunt\", \"Cubelander Railman\",\n\"Block Grunts\" and \"Ballsplitter BS1\" by Patrick Wagesreither");
             Credit(card, "SIMULATION ENGINE", "Recoil Engine (GPL-2.0-or-later)\ngithub.com/beyond-all-reason/RecoilEngine");
             Credit(card, "MADE WITH", "Unity 6 · Universal Render Pipeline");
-            Credit(card, "SOUND EFFECTS", "USC Sound Effects Library · Free Firearm Library by Still North Media\nFSD50K (CC0 clips) · National Park Service");
+            Credit(card, "SOUND EFFECTS", "USC Sound Effects Library · Free Firearm Library by Still North Media\nFSD50K and Freesound (CC0 clips) · National Park Service\nOffice of Naval Research");
             Credit(card, "FONTS", "Barlow and Barlow Condensed by The Barlow Project Authors\nSIL Open Font License 1.1");
             Button(card, "Back", ShowMainMenu, "pause-button credits-back");
         }

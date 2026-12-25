@@ -63,6 +63,15 @@ Kekurangan efek tempur ada di [efek.md](efek.md), bagian "Kekurangan yang ditund
 - Waktu diam di game badannya benar-benar diam. Di demo Blender dia bernapas dan menengok pelan.
 - Suara MG34-nya rakitan dari letusan senapan mesin asli lain di laju MG34. Rekaman MG34 asli yang lisensinya jelas belum ada.
 
+**Rail Skirmisher "62"** (`robot_skirmisher_f2`)
+- Sisi kiri, belakang, atap, dan pangkal senapannya rancangan sendiri, karena gambarnya cuma memperlihatkan depan dan sisi kanan.
+- Moncongnya 2,8 m di depan titik tengahnya. Musuh di bawah ±5 m kena tepat di moncong, dan di jarak 7 m garisnya bisa melenceng 9° dari arah laras. Di jarak tembak biasa lurus.
+- Waktu menembak, dari dekat badannya jadi jingga sekejap karena kena cahaya kilatnya sendiri.
+- Garis tembaknya menembus teman dan pohon tanpa meninggalkan bekas. Peluru semua unit lain juga begitu.
+- Waktu diam di game badannya benar-benar diam. Di demo Blender dia bernapas pelan.
+- Badannya jauh lebih besar dari penembak jitu lama, jadi lebih gampang kena. Railgun-nya selalu tepat, jadi dengan darah yang sama (140) kekuatannya setara: menang 50 % dari 400 duel berbiaya sama, unit lama 54 %. Lawan infanteri lebih kuat, lawan Scout Car dan tank ringan sedikit lebih lemah.
+- Berkas penembak jitu lama masih ada dan tidak dipakai lagi: `Tools/recoil_sniper.lua`, `Tools/recoil_units/infanteri_sniper_f2`, `SoloInfantryMotion.cs`, dan model Unity `infanteri-sniper-f2*` serta `robot-skirmisher-f2-bangkai*`.
+
 **Raider Car "28"** (`raider_f2`)
 - Tutup jendelanya ±20 % lebih tinggi dan roda belakangnya sedikit lebih kecil dari gambar acuan.
 - Atap, belakang, dan kotak peluru di bawah senapan rancangan sendiri, karena gambarnya cuma memperlihatkan depan dan satu sisi.
@@ -126,3 +135,4 @@ Bukan soal model. Ditemukan 2026-12-25 waktu bidikan roket regu dibenahi.
 **Gatling Walker dan Sniper Mech**
 - Mesh kaki kiri dan kanannya tertukar sisi. Hampir tidak kelihatan karena bentuknya nyaris simetris.
 - 16 peluru Gatling Walker keluar dalam 0,5 detik, padahal dirancang ±1 detik. Daya rusaknya sama. Sebabnya sama dengan Riot Robot Fraksi 2.
+- Sinar Sniper Mech melemah menurut jarak: dari 450 di dekatnya tinggal kira-kira separuh di jarak tembak terjauh. Belum jelas apakah ini disengaja. Obatnya satu baris data (`minintensity`).

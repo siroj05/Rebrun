@@ -44,6 +44,9 @@ repository. No recording needs attribution, but thanks are due:
   https://zenodo.org/records/4060432
 - Nature recordings of Rocky Mountain National Park, U.S. National Park Service, public domain:
   https://www.nps.gov/romo/learn/photosmultimedia/soundlibrary.htm
+- The railgun: test firing filmed by the U.S. Office of Naval Research, public domain:
+  https://www.dvidshub.net/video/144231/bae-railgun-distro
+  and three Freesound clips, CC0 1.0: 162260 by qubodup, 410559 by MichelleGrobler, 396240 by weaveofkev
 
 ## Art assets
 
@@ -56,6 +59,9 @@ The Faction II Light Tank is an original 3D model based on the drawing "Special 
 artist, Patrick Wagesreither.
 
 The Faction II Anti-Swarm Robot is an original 3D model based on the drawing "Magnum Bockgrunt" by the same artist,
+Patrick Wagesreither.
+
+The Faction II Rail Skirmisher is an original 3D model based on the drawing "Cubelander Railman" by the same artist,
 Patrick Wagesreither.
 
 The Faction II Infantry Squad is an original 3D model based on the "Block Grunts, Set A" concept drawings by the same

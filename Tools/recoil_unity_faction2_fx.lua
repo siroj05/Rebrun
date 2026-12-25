@@ -25,6 +25,7 @@ local function blastOf(def, style)
     if style == "kecil" or style == "smg_biru" or style == "smg_merah" or style == "laser" then return 0 end
     if style == "artileri" or style == "roket_t2" then return 40 end
     if style == "roket_kecil" then return 10 end
+    if style == "rel" then return 20 end           -- a small slug: a hard hit, but no shell that explodes
     local damage = def.damages and def.damages[0] or 50
     return damage < 10 and 10 or damage < 82 and 20 or damage < 125 and 30 or damage < 190 and 40 or 50
 end
@@ -33,7 +34,8 @@ local rotaryWeapon
 local mediumTank, mediumCannon
 -- Tanks whose extra weapons (machine guns) must not kick the main barrel: unitDefID -> main weapon def.
 local mainGunOnly = {}
-local forwarded = {v2_muzzle = true, v2_death = true, v2_impact = true, v2_hit_unit = true, rts_benturan = true, laser = true}
+local forwarded = {v2_muzzle = true, v2_death = true, v2_impact = true, v2_hit_unit = true, rts_benturan = true, laser = true,
+    rel = true}
 -- These two end with GetGameFrame(), which returns two numbers; what this gadget appends must keep its place. (With the
 -- eighth value of v2_impact Unity took every bullet in the dirt for a hit on a unit.)
 local valueCount = {
@@ -44,6 +46,16 @@ local valueCount = {
 local laserWeapons = {}
 -- A BeamLaser with beamtime fires every frame of the beam (about 10 explosions per shot): one event per shot.
 local lastLaser = {}
+-- Railguns (fx_unity = "rel", Rail Skirmisher F2) are hitscan too, with one hit per shot. The shot is noted when the beam is
+-- made (muzzle, direction) and reported when it hits: owner, weapon, muzzle, end, frame, what it met (0 nothing, 1 unit or
+-- building, 2 open ground), size of the hit. A beam that meets nothing gives no Explosion: reported one frame later.
+local railWeapons, rails = {}, {}
+local function reportRail(owner, x, y, z, what)
+    local shot = rails[owner]
+    rails[owner] = nil
+    GG.ExperimentalCombatEvent("rel", owner, shot.weapon, shot.x, shot.y, shot.z, x, y, z, shot.frame, what,
+        what > 0 and blastProfiles[shot.weapon] or 0)
+end
 
 -- Explosion supplies a position, but no ID for the struck object. Ground-height hits
 -- inside a possible collision volume keep the old effect (e.g. a hit on a building's base).
@@ -139,6 +151,7 @@ function gadget:Initialize()
     for id, def in pairs(WeaponDefs) do
         local style = def.customParams.fx_unity or def.customParams.fx_jejak or "meriam"
         if style == "laser" then laserWeapons[id] = true end
+        if style == "rel" then railWeapons[id] = def.range end
         local scale = enlarged[id] and 2 or 1
         projectileProfiles[id] = string.format("%s,%.2f", style, scale)
         blastProfiles[id] = blastOf(def, style)
@@ -153,6 +166,13 @@ end
 
 function gadget:ProjectileCreated(id, owner, weapon)
     if weapon and laserWeapons[weapon] then return end
+    if weapon and railWeapons[weapon] then
+        local x, y, z = sp.GetProjectilePosition(id)
+        if not (owner and x) then return end
+        local dx, dy, dz = sp.GetProjectileDirection(id)
+        rails[owner] = {weapon = weapon, frame = sp.GetGameFrame(), x = x, y = y, z = z, dx = dx, dy = dy, dz = dz}
+        return
+    end
     if weapon then live[id] = projectileProfiles[weapon] end
     if not owner then return end
     local ownerDef = sp.GetUnitDefID(owner)
@@ -201,11 +221,20 @@ function gadget:Explosion(weapon, x, y, z, owner)
         end
     end
     impactX, impactY, impactZ, impactOwner, impactWeapon = x, y, z, owner, weapon
+    if railWeapons[weapon] and owner and rails[owner] then
+        reportRail(owner, x, y, z, isTerrainContact(x, y, z) and 2 or 1)
+    end
     impacts[#impacts+1] = string.format("%.2f,%.2f,%.2f", x, y, z)
     return false
 end
 
 function gadget:GameFrame(frame)
+    for owner, shot in pairs(rails) do
+        if shot.frame < frame then
+            local far = railWeapons[shot.weapon]
+            reportRail(owner, shot.x + shot.dx * far, shot.y + shot.dy * far, shot.z + shot.dz * far, 0)
+        end
+    end
     if combatDirty then
         sp.SetGameRulesParam("experimental_combat_fx", table.concat(combatEvents, ";"))
         sp.SetGameRulesParam("experimental_combat_serial", fxSerial)

@@ -408,6 +408,7 @@ namespace Rts.Ui
                     new Vector3(.86f,.06f,-.42f), new Vector3(.54f,.13f,.75f), new Vector3(-.74f,-.14f,.49f) },
                 new[] { 0,3,2, 0,4,3, 0,5,4, 0,2,5, 1,2,3, 1,3,4, 1,4,5, 1,5,2 });
             beams = new Beams();
+            LoadRails();
             LoadCards();
             if (cards == null) LoadAtlases();
 
@@ -3183,6 +3184,7 @@ namespace Rts.Ui
             }
             UpdateLaunches(ref count);
             DrawRounds(ref count);
+            DrawRails();
             UpdateBlastLights(ref count);
             testLastGroundFlashes = count;
             Shader.SetGlobalFloat(FlashCount, count);

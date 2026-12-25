@@ -101,6 +101,45 @@
    "weight": 1.0
   },
   {
+   "key": "railgun",
+   "near": [
+    "railgun_1",
+    "railgun_2",
+    "railgun_3",
+    "railgun_4"
+   ],
+   "far": [
+    "railgun_jauh_1",
+    "railgun_jauh_2",
+    "railgun_jauh_3",
+    "railgun_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.82,
+   "full": 42,
+   "range": 340,
+   "gap": 0.08,
+   "pitch": 0.03,
+   "voices": 4,
+   "weight": 1.05
+  },
+  {
+   "key": "railgun_isi",
+   "near": [
+    "railgun_isi_1",
+    "railgun_isi_2"
+   ],
+   "far": [],
+   "bus": "Weapon",
+   "volume": 0.4,
+   "full": 24,
+   "range": 130,
+   "gap": 0.1,
+   "pitch": 0.03,
+   "voices": 3,
+   "weight": 0.5
+  },
+  {
    "key": "meriam_otomatis",
    "near": [
     "meriam_otomatis_1",
@@ -2634,9 +2673,9 @@
   },
   {
    "weapon": "rts_robot_skirmisher_f2",
-   "fire": "senapan_runduk",
+   "fire": "railgun",
    "fire2": "",
-   "hit": "peluru"
+   "hit": "ringan"
   },
   {
    "weapon": "rts_robot_sniper_t2_f1",
@@ -3320,12 +3359,12 @@
   },
   {
    "unit": "robot_skirmisher_f2",
-   "idle": "",
-   "move": "",
+   "idle": "mesin_kecil_diam",
+   "move": "mesin_kecil_jalan",
    "work": "",
-   "death": "mati_prajurit",
-   "select": "pilih_regu",
-   "size": 0.5
+   "death": "mati_robot",
+   "select": "pilih_robot",
+   "size": 0.95
   },
   {
    "unit": "ekstraktor_besi",

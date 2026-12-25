@@ -1,4 +1,4 @@
-// Tracers, shells, rocket flames and the thin smoke behind a shell (Beams.cs): one camera-facing strip each, in two instanced
+// Tracers, shells, rocket flames, the line of a railgun and the thin smoke behind a shell (Beams.cs): one camera-facing strip each, in two instanced
 // draws. The glowing ones only add light; they never get thinner than a few pixels, so a rifle round still shows from high up.
 Shader "RTS/Beams"
 {
@@ -20,7 +20,8 @@ Shader "RTS/Beams"
                 float4 head;    // xyz, half width (m)
                 float4 tail;    // xyz, half width (m)
                 float4 core;    // colour of the hot centre, power (smoke: colour, opacity)
-                float4 glow;    // colour around it, kind: 0 streak, 1 ball, 2 smoke (age at head, age at tail, seed)
+                float4 glow;    // colour around it, kind: 0 streak, 1 ball, 2 smoke (age at head, age at tail, seed; the part after
+                                // the point * 1000 = metres of smoke before this piece), 3 even line, 4 line that fades out at its head
             };
             StructuredBuffer<Beam> _Beams;
             float _Haze;
@@ -42,7 +43,7 @@ Shader "RTS/Beams"
                 float3 way = beam.head.xyz - beam.tail.xyz, here = lerp(beam.tail.xyz, beam.head.xyz, at.x);
                 // Metres per pixel at this distance.
                 float pixel = 2 * TransformWorldToHClip(here).w / (abs(UNITY_MATRIX_P._m11) * _ScreenParams.y);
-                bool ball = beam.glow.w > .5 && beam.glow.w < 1.5, smoke = beam.glow.w > 1.5;
+                bool ball = beam.glow.w > .5 && beam.glow.w < 1.5, smoke = beam.glow.w > 1.5 && beam.glow.w < 2.9;
                 float thick = max(lerp(beam.tail.w, beam.head.w, at.x), pixel * (smoke ? .9 : 1.7));
                 float3 world;
                 if (ball)
@@ -58,7 +59,7 @@ Shader "RTS/Beams"
                 float4 pulled = TransformWorldToHClip(world + normalize(_WorldSpaceCameraPos - world) * .4);
                 o.position.z = pulled.z / pulled.w * o.position.w;
                 o.at = float3(ball ? at.x * 2 - 1 : at.x, at.y, o.position.w);
-                o.along = at.x * length(way);
+                o.along = at.x * length(way) + (smoke ? (beam.glow.w - 2) * 1000 : 0);
                 o.beam = instance;
                 return o;
             }
@@ -75,7 +76,7 @@ Shader "RTS/Beams"
                 Beam beam = _Beams[i.beam];
                 float clear = lerp(1, saturate(i.at.z * unity_FogParams.z + unity_FogParams.w), _Haze);
                 float x = i.at.x, y = i.at.y;
-                if (beam.glow.w > 1.5)
+                if (beam.glow.w > 1.5 && beam.glow.w < 2.9)
                 {
                     float age = lerp(beam.glow.y, beam.glow.x, x);
                     clip(min(age, 1 - age));
@@ -85,7 +86,13 @@ Shader "RTS/Beams"
                     return half4(lerp(unity_FogColor.rgb, beam.core.rgb, clear) * f, f);
                 }
                 float side, glow, power = beam.core.w;
-                if (beam.glow.w > .5)
+                if (beam.glow.w > 2.9)
+                {
+                    side = exp(-26 * y * y);
+                    glow = exp(-3.4 * abs(y)) * (1 - y * y);
+                    if (beam.glow.w > 3.5) power *= saturate((1 - x) * 5);
+                }
+                else if (beam.glow.w > .5)
                 {
                     float r2 = x * x + y * y;
                     side = exp(-7 * r2);

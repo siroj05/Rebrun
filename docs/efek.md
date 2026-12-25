@@ -16,6 +16,7 @@ Demo Blender-nya ada di `blender-assets/efek/efek-tempur-3/` (`Demo-Efek-Sinemat
 | `Tools/recoil_unity_faction2_fx.lua` | Menentukan ukuran ledakan tiap senjata (`blasts`, `blastOf`) |
 | `Assets/Scripts/SmokeCards.cs` | Menggambar semua kartu, cahaya udara, dan bayangan asap dalam dua panggilan gambar |
 | `Assets/Scripts/Beams.cs` | Garis peluru, api roket, dan jejak uap |
+| `Assets/Scripts/RailShots.cs` | Railgun: celah laras yang membara (`HotSlots.shader`, `railgun-slots.json`), garis putih panas, uap, dan asap laras |
 | `Assets/Scripts/TieredCombatEffects.cs` | Kejadian game menjadi kartu, cahaya, dan sisa api |
 | `Assets/Scripts/ScoutCombatEffects.cs` | Titik kena di badan, percikan, potongan unit yang terlempar |
 | `Assets/Scripts/Faction2Match.cs` | `Linger` dan `Fell`: model bertahan sesaat sampai tertutup ledakannya, bangunan amblas ke dalam debunya |
@@ -59,6 +60,7 @@ Ukuran yang sama dipakai untuk kilat di badan unit (`HullHits`) dan di tembok (`
 - **Bentuk atau kecepatan:** ubah `resep.py`, rekam ulang resep itu dengan `kartu.py`, lalu kemas dan pasang. Rekaman `.npz` (±8 GB) tidak disimpan permanen. Merekam ulang semuanya ±25 menit.
 - **Kilat laras:** `Cannons` (meriam per kelas), `RapidFlash` (Riot Tank F1), dan `Discharge` di `TieredCombatEffects.cs`.
 - **Roket:** tabel `Rockets` (luncuran, ekor, cahaya) dan `Rounds` di `CombatEffects.cs`. Gaya `bazooka_f2` untuk peluncur berlubang belakang (Anti-Armour Squad F2): api dan asapnya keluar di titik `buang`, moncongnya hanya dapat kilat kecil (`vent` di `LaunchRocket`), dan yang terbang adalah model roketnya sendiri (`TubeRocket`).
+- **Railgun** (Rail Skirmisher F2): `RailPower` dan `RailHalf` (terang dan setengah lebar garis tiap 1/30 detik), `VapourLife`, `WispLife`, dan `RailGain` (terang celah laras) di `RailShots.cs`. Ukurannya disalin dari `blender-assets/skirmisher-railgun-f2/Demo-Railgun-Skirmisher.mp4`. Senjatanya langsung kena tanpa proyektil: `fx_unity = "rel"` membuat Lua mengirim satu kejadian `rel` per tembakan. Isi dayanya dibaca dari putaran titik kosong `daya` di modelnya (0° kosong, 90° penuh).
 
 Urutan perintahnya:
 
@@ -87,6 +89,7 @@ Tahap di `MapEditorCheck`:
 - `efeksinematik`: unit hancur, bangunan runtuh, roket, dan perang kecil dengan unit sungguhan. Isi `map` dengan `mati`, `bangunan`, `roket`, atau `perang` untuk menjalankan satu bagian saja.
 - `prajuritf2`: Infantry Squad F2 kena tembak dan meledak, lengkap dengan film dan suaranya di `Logs/RtsUiCheck/regu-f2-*.mp4`. Bagiannya `model`, `pose`, `tembak`, `kena`, `mati`, `kabut` (musuh yang masuk kabut dan regu yang dihapus tidak boleh meledak), `pulih`, `film`. Dua bagian lagi hanya jalan kalau disebut: `barak` (keluar dari Barracks) dan `beban` (waktu per frame untuk 12 regu, dibandingkan dengan regu F1).
 - `bazookaf2`: tahap yang sama untuk Anti-Armour Squad F2 (`bazooka-f2-*.mp4`), ditambah bagian `roket`: jeda 2 detik, isi ulang 5 detik, isi ulang sambil lari, dan isi ulang waktu sasarannya sudah habis.
+- `railf2`: Rail Skirmisher F2 (`rail-f2-*.mp4`). Bagiannya `model`, `pose`, `kartu`, `jalan`, `tembak`, `sasaran` (tanah, tank, regu, bangunan), `perang`, `lawan`, `mati`. `TestRails` dan `TestRailShot` memeriksa pijar laras dan letak garisnya.
 - `efektingkat`: lima ukuran × tiga variasi, jarak dekat, delapan arah laras, memori, dan biaya layar ramai. Gambar `tingkat-tepi-*` menembak di sembilan titik layar dengan tongkat di sepanjang laras: apinya harus berimpit dengan tongkat.
 - `artileriroket`: salvo roket T2. Gambar `fx-b` diambil setelah kamera diputar, jadi jejak yang tidak ikut berputar langsung kelihatan.
 - `efektempur`: 21 jenis unit menembak tanah. Laporannya mencatat ukuran yang diterima tiap senjata.

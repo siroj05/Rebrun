@@ -79,7 +79,7 @@ namespace Rts.Ui
             Application.runInBackground = true;   // the project setting is off: without this the check stands still while another window is in front
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("tanah" or "loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "raiderf2" or "swarmf2" or "hqf2" or "barracksf2" or "vehiclef2" or "prajuritf2" or "bazookaf2" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("tanah" or "loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "raiderf2" or "swarmf2" or "railf2" or "hqf2" or "barracksf2" or "vehiclef2" or "prajuritf2" or "bazookaf2" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             yield return Guarded(Stages(ui));
             foreach (string error in errors) Note("ERROR " + error);
@@ -169,6 +169,7 @@ namespace Rts.Ui
             if (request.stage is "riotf2" && ui != null) yield return RiotRobotF2Run(ui);
             if (request.stage is "raiderf2" && ui != null) yield return RaiderF2Run(ui);
             if (request.stage is "swarmf2" && ui != null) yield return SwarmRobotF2Run(ui);
+            if (request.stage is "railf2" && ui != null) yield return RailSkirmisherF2Run(ui);
             if (request.stage is "hqf2" && ui != null) yield return HqF2Run(ui);
             if (request.stage is "barracksf2" && ui != null) yield return BarracksF2Run(ui);
             if (request.stage is "vehiclef2" && ui != null) yield return VehicleFactoryF2Run(ui);
@@ -360,14 +361,13 @@ namespace Rts.Ui
             Pose(world.View, world.SurfaceHeight, origin + Vector3.right * 9f, 26f, 52f, 10f);
             yield return new WaitForSecondsRealtime(.6f);
 
-            // Spawn all 3 F1 squads (MG+Rifle, Bazooka+Rifle, Sniper) on team 0 facing all 3 F2 squads on team 1!
+            // Spawn all 3 F1 squads (MG+Rifle, Bazooka+Rifle, Sniper) on team 0 facing both F2 squads on team 1.
             Spawn("robot_infanteri", 0, origin + new Vector3(0f, 0f, -4f));
             Spawn("robot_roket", 0, origin + new Vector3(0f, 0f, 3f));
             Spawn("robot_skirmisher", 0, origin + new Vector3(-4f, 0f, 0f));
 
             Spawn("robot_infanteri_f2", 1, origin + new Vector3(18f, 0f, -4f));
             Spawn("robot_roket_f2", 1, origin + new Vector3(18f, 0f, 3f));
-            Spawn("robot_skirmisher_f2", 1, origin + new Vector3(22f, 0f, 0f));
 
             // Wait for squads to settle into aiming & firing stances
             yield return new WaitForSecondsRealtime(2.2f);
@@ -378,8 +378,7 @@ namespace Rts.Ui
             int[] f1Sn = match.TestIds("robot_skirmisher");
             int[] f2Inf = match.TestIds("robot_infanteri_f2");
             int[] f2At = match.TestIds("robot_roket_f2");
-            int[] f2Sn = match.TestIds("robot_skirmisher_f2");
-            Note($"POSE INFANTERI spawned: f1=({f1Inf.Length},{f1At.Length},{f1Sn.Length}) f2=({f2Inf.Length},{f2At.Length},{f2Sn.Length})");
+            Note($"POSE INFANTERI spawned: f1=({f1Inf.Length},{f1At.Length},{f1Sn.Length}) f2=({f2Inf.Length},{f2At.Length})");
 
             // 1. RTS overview of both sides engaging
             Pose(world.View, world.SurfaceHeight, origin + new Vector3(9f, 0f, 0f), 22f, 52f, 15f);
@@ -398,16 +397,11 @@ namespace Rts.Ui
             yield return new WaitForSecondsRealtime(.25f);
             yield return Capture(world.View, "pose-infanteri-f2-close.png");
 
-            // 4. Close-up F1 & F2 Snipers
+            // 4. Close-up F1 Sniper
             Vector3 pSn1 = f1Sn.Length > 0 ? match.TestPosition(f1Sn[0]) : origin + new Vector3(-4f, 0f, 0f);
             Pose(world.View, world.SurfaceHeight, pSn1 + new Vector3(0.4f, 0f, 0f), 5.5f, 32f, 45f);
             yield return new WaitForSecondsRealtime(.25f);
             yield return Capture(world.View, "pose-infanteri-sniper-f1.png");
-
-            Vector3 pSn2 = f2Sn.Length > 0 ? match.TestPosition(f2Sn[0]) : origin + new Vector3(22f, 0f, 0f);
-            Pose(world.View, world.SurfaceHeight, pSn2 + new Vector3(-0.4f, 0f, 0f), 5.5f, 32f, -45f);
-            yield return new WaitForSecondsRealtime(.25f);
-            yield return Capture(world.View, "pose-infanteri-sniper-f2.png");
 
             world.Suspended = false;
         }
@@ -4694,9 +4688,8 @@ namespace Rts.Ui
             match.Click(ScreenOf(start), true, false);
             yield return new WaitForSecondsRealtime(2f);
             int id = match.TestIds(key).Single();
-            var sniper = match.GetComponentsInChildren<SoloInfantryMotion>().Single();
-            if (sniper.GetComponentInChildren<SquadTroopers>() != null)
-                throw new InvalidOperationException("Sniper spawned a squad");
+            // One walking robot since 2026-12-25 (stage "railf2"), one infantryman before.
+            if (match.TestSquad(id) != null) throw new InvalidOperationException("Sniper spawned a squad");
             var spawn = match.TestPosition(id);
             match.TestSelectIds(id);
             match.Click(ScreenOf(goal), true, false);

@@ -64,6 +64,10 @@ namespace Rts.Ui
         internal void Ball(Vector3 centre, float half, float power, Vector4 core, Vector4 glow) =>
             Glow(centre, centre, half, power, core, glow, 1f);
 
+        /// <summary>A straight line, as bright at one end as at the other. fades: its last fifth thins out (a shot into the open).</summary>
+        internal void Line(Vector3 from, Vector3 to, float half, float power, Vector4 core, Vector4 glow, bool fades) =>
+            Glow(to, from, half, power, core, glow, fades ? 4f : 3f);
+
         private void Glow(Vector3 head, Vector3 tail, float half, float power, Vector4 core, Vector4 glow, float kind)
         {
             glow.w = kind;
@@ -78,6 +82,21 @@ namespace Rts.Ui
             float Half(float age) => (.09f + .22f * Mathf.Clamp01(age)) * size;
             colour.w = opacity;
             smoke.Add(new Beam { Head = Four(b, Half(ageB)), Tail = Four(a, Half(ageA)), Core = colour, Glow = new Vector4(ageB, ageA, seed, 2f) });
+        }
+
+        /// <summary>One piece of a longer wisp of smoke: half width and opacity at both ends. along: metres of the wisp before this
+        /// piece, so that its billows run on from one piece to the next.</summary>
+        internal void Wisp(Vector3 a, Vector3 b, float halfA, float halfB, float opacityA, float opacityB, Vector4 colour, float seed, float along)
+        {
+            if (Mathf.Max(opacityA, opacityB) < .004f) return;
+            // The shader fades smoke by (1 - age) ^ 1.4.
+            static float Age(float opacity) => 1f - Mathf.Pow(Mathf.Clamp(opacity, .0005f, .999f), 1f / 1.4f);
+            colour.w = 1f;
+            smoke.Add(new Beam
+            {
+                Head = Four(b, halfB), Tail = Four(a, halfA), Core = colour,
+                Glow = new Vector4(Age(opacityB), Age(opacityA), seed, 2f + Mathf.Clamp(along, 0f, 800f) / 1000f)
+            });
         }
 
         private static Vector4 Four(Vector3 p, float w) => new(p.x, p.y, p.z, w);

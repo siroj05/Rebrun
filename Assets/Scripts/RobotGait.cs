@@ -249,8 +249,10 @@ namespace Rts.Ui
         // steady: while the robot aims, this arm keeps the direction Recoil gives it, whatever the body does under it. It aims
         // when its script lifts the piece `aim` against `aimBase` (the shield; aimAngle = degrees when it is up).
         // crouch (optional; Anti-Swarm Robot F2, 2026-12-25): metres the hips go down while the robot aims standing still.
+        // calm (optional; Rail Skirmisher F2, 2026-12-25): the part of a piece's nod and roll that is gone while the robot aims.
+        // Its yaw stays whole: that is what keeps the torso straight over turning hips.
         [Serializable] private sealed class ClipPiece { public string name, attach; public float[] rest, pos, rot; }
-        [Serializable] private sealed class ClipUpper { public string name; public bool steady; public string[] carries; public float[] rot; }
+        [Serializable] private sealed class ClipUpper { public string name; public bool steady; public float calm; public string[] carries; public float[] rot; }
         [Serializable] private sealed class ClipData { public float stride, speed; public int samples; public float[] dist; public ClipPiece[] pieces;
             public ClipUpper[] upper; public string aim, aimBase; public float aimAngle, crouch; }
 
@@ -288,6 +290,7 @@ namespace Rts.Ui
             internal List<Piece> Carried;
             internal Quaternion[] Rotation;
             internal bool Steady;
+            internal float Calm;
             internal Quaternion Aimed;     // Recoil's direction this frame
 
             // Turn the piece about its own pivot, with everything mounted on it.
@@ -380,7 +383,7 @@ namespace Rts.Ui
                 if (piece == null || u.rot.Length != 4 * data.samples) return false;
                 var sway = new ClipSway
                 {
-                    Piece = piece, Steady = u.steady, Rotation = new Quaternion[data.samples],
+                    Piece = piece, Steady = u.steady, Calm = u.calm, Rotation = new Quaternion[data.samples],
                     Carried = pieces.FindAll(p => Array.IndexOf(u.carries, p.Name) >= 0)
                 };
                 for (int i = 0; i < data.samples; i++)
@@ -557,7 +560,13 @@ namespace Rts.Ui
             foreach (var s in clipSways) s.Aimed = s.Piece.Rotation;
             foreach (var s in clipSways)
             {
-                Quaternion sway = Quaternion.Slerp(Quaternion.identity, Quaternion.Slerp(s.Rotation[a], s.Rotation[b], f), w);
+                Quaternion sway = Quaternion.Slerp(s.Rotation[a], s.Rotation[b], f);
+                if (s.Calm > 0f && aiming > 0f)
+                {
+                    var yaw = new Quaternion(0f, sway.y, 0f, sway.w).normalized;
+                    sway = yaw * Quaternion.Slerp(Quaternion.identity, Quaternion.Inverse(yaw) * sway, 1f - s.Calm * aiming);
+                }
+                sway = Quaternion.Slerp(Quaternion.identity, sway, w);
                 s.Turn(s.Piece.Rotation * sway * Quaternion.Inverse(s.Piece.Rotation));
             }
             foreach (var p in pieces)

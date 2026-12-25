@@ -314,19 +314,28 @@ end
 
 
 
-def prepare_marksman_f2(game, defs_code):
-    """Replace the F2 marksman with one infantry sniper, keeping its production and AI key."""
-    source = PROJECT / "Tools/recoil_units/infanteri_sniper_f2"
+def prepare_skirmisher_f2(game, defs_code):
+    """Rail Skirmisher F2 (user 2026-12-25, blender-assets/skirmisher-railgun-f2: "ini skirmisher gantiin yang lama senjatanya
+    railgun"). A walker built after a drawing, with the paint of that drawing, packaged 1:1 by paket_skirmisher_f2.py. It takes the
+    place of the F2 Sniper (one infantryman, before that the Marksman Robot F2) and keeps its key, so the AI treats it as before.
+    Returns defs.lua with the unit added."""
+    source = PROJECT / "Tools/recoil_units/robot_skirmisher_f2"
     for folder in ("objects3d", "unittextures", "unitpics"):
         for file in (source / folder).iterdir():
             shutil.copy2(file, game / folder / file.name)
-    shutil.copy2(PROJECT / "Tools/recoil_sniper.lua", game / "scripts/sniper.lua")
+    shutil.copy2(source / "robot_skirmisher_f2-rig.lua", game / "gamedata/robot_skirmisher_f2-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_robot_skirmisher_f2.lua", game / "scripts/robot_skirmisher_f2.lua")
     anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
     assert anchor in defs_code, "defs.lua changed in v3"
     return defs_code.replace(anchor, anchor + """
--- Experimental: Marksman Robot F2, the sniper version of the F1 Marksman (user 2026-12-09: "gua pilih stat B").
--- Outranges its own sight (48 m), so shots past 48 m need a spotter. Slower and more fragile than the F1 Marksman.
+-- Experimental: Rail Skirmisher F2 in place of the F2 Sniper (2026-12-25). Cost, build time, health, range, sight, damage, reload
+-- and top speed are the Sniper's (user 2026-12-09: "gua pilih stat B"): it outranges its own sight (48 m), so shots past 48 m need
+-- a spotter. A railgun hits at once, so the round is a beam of one frame; the unit script charges it during the reload.
+-- Claude's proposal: 140 degrees/s (300). Its body is bigger but its shots never miss: with the Sniper's 140 health it wins 50 % of
+-- 400 simulated duels at equal cost, the Sniper 54 % (better against infantry, a little worse against scouts). From 155 up it wins
+-- three of four. Three of them lose to one Medium Tank.
 do
+    local elmo, fps = 8, 30
     local function salin(t)
         if type(t) ~= "table" then return t end
         local hasil = {}
@@ -334,20 +343,28 @@ do
         return hasil
     end
     local def = salin(units.robot_skirmisher)
-    def.name, def.description = "Sniper", "Solo marksman. Needs a spotter beyond 48 m"
-    def.objectname, def.buildpic, def.script = "infanteri-sniper-f2.glb", "infanteri-sniper-f2.png", "sniper.lua"
+    def.name, def.description = "Rail Skirmisher", "Railgun walker, needs a spotter beyond 48 m"
+    def.objectname, def.buildpic, def.script = "robot-skirmisher-f2.glb", "robot-skirmisher-f2.png", "robot_skirmisher_f2.lua"
     def.corpse, def.featuredefs = nil, nil
-    def.footprintx, def.footprintz = 1, 1
-    def.collisionvolumetype, def.collisionvolumescales, def.collisionvolumeoffsets = "Box", "8 16 6", "0 8 0"
-    def.customparams.solo_infantry = "infanteri-sniper-f2"
-    def.health, def.speed = 140, 3.0 * 8
-    def.customparams.dasar, def.customparams.fraksi = "robot_skirmisher", "2"
-    def.weapons[1].name = "rts_robot_skirmisher_f2"
+    def.movementclass, def.footprintx, def.footprintz = "robot_skirmisher_f2", 3, 3
+    movement[#movement + 1] = {name = "robot_skirmisher_f2", footprintx = 3, footprintz = 3, speedmodclass = 1,
+        maxslope = 28, maxwaterdepth = 0}
+    -- the body with its arms, without the gun and the antenna: 2.5 x 2.1 m, 3.9 m tall
+    def.collisionvolumetype, def.collisionvolumescales, def.collisionvolumeoffsets = "Box", "20 31 17", "0 0 0"
+    def.health = 140
+    def.speed, def.maxacc, def.turnrate = 3 * elmo, 4 * elmo / (fps * fps), 140 * 65536 / (360 * fps)
+    def.customparams.dasar, def.customparams.fraksi, def.customparams.turret_speed = "robot_skirmisher", "2", "120"
+    def.weapons[1].name, def.weapons[1].maxAngleDif = "rts_robot_skirmisher_f2", 360
     units.robot_skirmisher_f2 = def
-    local weapon = salin(weapons.rts_robot_skirmisher)
-    weapon.name, weapon.range, weapon.reloadtime, weapon.weaponVelocity = "Long Coil Rifle", 60 * 8, 5, 200 * 8
-    weapon.damage = {default = 160, berat = 160 * .8, bangunan = 160 * .6}
-    weapons.rts_robot_skirmisher_f2 = weapon
+    local gun = salin(weapons.rts_robot_skirmisher)
+    gun.name, gun.weaponType, gun.range, gun.reloadtime = "Railgun", "BeamLaser", 60 * elmo, 5
+    gun.beamtime, gun.beamttl, gun.minintensity = 1 / fps, 0, 1          -- one hit, as strong at every distance
+    gun.accuracy, gun.sprayangle = 0, 0
+    gun.damage = {default = 160, berat = 160 * .8, bangunan = 160 * .6}
+    gun.customparams = gun.customparams or {}
+    -- Unity draws the shot and its hit from the "rel" event (recoil_unity_faction2_fx.lua), not from v3's hit event.
+    gun.customparams.fx_jejak, gun.customparams.fx_unity, gun.customparams.efek_benturan_baja = nil, "rel", "0"
+    weapons.rts_robot_skirmisher_f2 = gun
     table.insert(units.pabrik_robot_f2.buildOptions, "robot_skirmisher_f2")
     padananF2.robot_skirmisher_f2 = "robot_skirmisher"
     table.insert(fraksi.armor.ringan, "robot_skirmisher_f2")
@@ -3082,7 +3099,7 @@ end
         with (game / "scripts" / name).open("a", encoding="utf-8") as script:
             script.write('\nVFS.Include("scripts/experimental_aim_gate.lua")(unitID, script)\n')
     defs = game / "gamedata/defs.lua"
-    defs_code = prepare_marksman_f2(game, defs.read_text(encoding="utf-8-sig"))
+    defs_code = prepare_skirmisher_f2(game, defs.read_text(encoding="utf-8-sig"))
     defs_code = prepare_artillery_robot(game, defs_code)
     defs_code = prepare_raider_robot(game, defs_code)
     defs_code = prepare_squads(game, defs_code)
