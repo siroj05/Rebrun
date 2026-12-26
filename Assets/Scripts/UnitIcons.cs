@@ -129,6 +129,9 @@ namespace Rts.Ui
             view3d.enabled = vertices.Count > 0;
         }
 
+        /// <summary>From the middle of an icon to its edge, in screen pixels.</summary>
+        internal float HalfPixels(int type) => atlas == null ? 0f : .5f * BasePixels * atlas.sizes[type];
+
         // True when icons are fully shown and this unit's icon is at least as large on screen as its model
         // (size = the model's longest side in metres).
         internal bool Covers(Vector3 position, int type, float size)

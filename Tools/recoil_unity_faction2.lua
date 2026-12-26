@@ -23,6 +23,7 @@ local previousRoster = {}
 local previousFacing = {}
 local previousMagazine = {}
 local previousCrew = {}
+local previousLoad = {}      -- unit -> frame its slow gun is ready, as sent
 local forgetPieces            -- defined next to pieces()
 -- Units in sight at the previous snapshot. The trooper roster (in-LOS rules param) is resent whenever a squad comes
 -- back into sight, so Unity never keeps troopers that fell in the fog (user 2026-12-20: squad "rontok semua").
@@ -625,6 +626,43 @@ local function squadOffsets(unit, id, x, z)
     return table.concat(offsets, ",")
 end
 
+-- What our factories are making: PROD|factory~def~progress~units ordered;...  (tile over the factory, BattleOverlay.cs)
+local function production()
+    local lines = {}
+    for _, unit in ipairs(sp.GetTeamUnits(team)) do
+        local def = UnitDefs[sp.GetUnitDefID(unit)]
+        local target = def and def.isFactory and sp.GetUnitIsBuilding(unit)
+        if target then
+            local ordered = 0
+            for _, group in pairs(sp.GetFactoryCounts(unit) or {}) do
+                if type(group) == "table" then
+                    for _, count in pairs(group) do ordered = ordered + count end
+                end
+            end
+            local _, _, _, _, progress = sp.GetUnitHealth(target)
+            lines[#lines + 1] = string.format("%d~%d~%.3f~%d", unit, sp.GetUnitDefID(target), progress or 0, ordered)
+        end
+    end
+    return "PROD|" .. table.concat(lines, ";")
+end
+
+-- The slowest gun of a unit, if it takes three seconds or more: {weapon, frames}. Squads count their own rounds.
+local slowGuns = {}
+local function slowGun(id)
+    local gun = slowGuns[id]
+    if gun == nil then
+        gun = false
+        if not UnitDefs[id].customParams.regu then
+            for i, slot in ipairs(UnitDefs[id].weapons) do
+                local frames = math.floor((WeaponDefs[slot.weaponDef].reload or 0) * 30 + .5)
+                if frames >= 90 and (not gun or frames > gun[2]) then gun = {i, frames} end
+            end
+        end
+        slowGuns[id] = gun
+    end
+    return gun
+end
+
 local function snapshot(frame)
     send("FRAME|" .. frame)
     local metal, _, _, mi, me = sp.GetTeamResources(team, "metal")
@@ -702,7 +740,7 @@ local function snapshot(frame)
         if not seen[unit] then forgetPieces(unit); previousCycle[unit], previousRoster[unit] = nil, nil; previousFacing[unit], previousMagazine[unit], previousCrew[unit] = nil, nil, nil end
     end
     for unit, c in pairs(previousUnit) do
-        if c.frame ~= frame then previousUnit[unit] = nil end
+        if c.frame ~= frame then previousUnit[unit], previousLoad[unit] = nil, nil end
     end
     local fire = sp.GetGameRulesParam("experimental_vehicle_fire")
     if fire then
@@ -779,11 +817,18 @@ local function snapshot(frame)
         end
         send("SITES|" .. table.concat(sites, ";"))
         -- Order queue of the selected units, for the waypoint lines: PATHS|unit~cmd~x~z;...
+        -- The fifth field is the unit an order is about (its mark on the ground). LOAD|unit|ready frame|frames: slow guns.
         local paths = {}
         for _, unit in ipairs(hudSelection) do
             if owned(unit) then
+                local gun = slowGun(sp.GetUnitDefID(unit))
+                local ready = gun and sp.GetUnitWeaponState(unit, gun[1], "reloadState")
+                if ready and ready ~= previousLoad[unit] then
+                    previousLoad[unit] = ready
+                    send(string.format("LOAD|%d|%d|%d", unit, ready, gun[2]))
+                end
                 for _, command in ipairs(sp.GetUnitCommands(unit, 16) or {}) do
-                    local p, x, z = command.params, nil, nil
+                    local p, x, z, about = command.params, nil, nil, 0
                     if p and #p >= 3 then x, z = p[1], p[3]
                     elseif p and #p >= 1 then
                         local target = p[1]
@@ -792,14 +837,15 @@ local function snapshot(frame)
                             x, z = fx, fz
                         elseif sp.ValidUnitID(target) then
                             local ux, _, uz = sp.GetUnitPosition(target)
-                            x, z = ux, uz
+                            x, z, about = ux, uz, target
                         end
                     end
-                    if x and z then paths[#paths + 1] = string.format("%d~%d~%.1f~%.1f", unit, command.id, x, z) end
+                    if x and z then paths[#paths + 1] = string.format("%d~%d~%.1f~%.1f~%d", unit, command.id, x, z, about) end
                 end
             end
         end
         send("PATHS|" .. table.concat(paths, ";"))
+        send(production())
     end
     send("END")
 end

@@ -130,6 +130,7 @@ namespace Rts.Ui
             bloom.threshold.Override(1.05f);
             bloom.intensity.Override(look.Bloom);
             bloom.scatter.Override(.55f);
+            bloom.clamp.Override(600f);     // above every flame; one broken pixel must not turn half the screen white
             bloom.tint.overrideState = false;
             bloom.dirtTexture.overrideState = false;
             bloom.dirtIntensity.overrideState = false;

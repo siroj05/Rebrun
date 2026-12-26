@@ -118,6 +118,12 @@ namespace Rts.Ui
                 "settings-mode" + (windowed ? "" : " pause-default"));
             Button(modes, "Windowed", () => { SetDisplayMode(true); redraw(); },
                 "settings-mode" + (windowed ? " pause-default" : ""));
+            Text(card, "HEALTH BARS", "heading settings-section");
+            var bars = Element(card, "row settings-modes");
+            Button(bars, "When needed", () => { BattleOverlay.Always = false; redraw(); },
+                "settings-mode" + (BattleOverlay.Always ? "" : " pause-default"));
+            Button(bars, "Always", () => { BattleOverlay.Always = true; redraw(); },
+                "settings-mode" + (BattleOverlay.Always ? " pause-default" : ""));
             var slider = new Slider("Master Volume", 0, 1) { value = AudioListener.volume };
             slider.AddToClassList("volume");
             slider.RegisterValueChangedCallback(evt =>
@@ -242,6 +248,16 @@ namespace Rts.Ui
                 };
                 foreach (var (key, cmd) in keys)
                     if (key.wasPressedThisFrame) { factionMatch.Hotkey(cmd); break; }
+                // Control groups: Ctrl + 1-9 makes one, Shift adds to it, the number alone selects it and twice goes there.
+                // Space looks at the last alarm.
+                for (int number = 1; number <= 9; number++)
+                {
+                    if (!keyboard[Key.Digit1 + (number - 1)].wasPressedThisFrame) continue;
+                    if (keyboard.ctrlKey.isPressed) factionMatch.SetGroup(number);
+                    else if (keyboard.shiftKey.isPressed) factionMatch.AddToGroup(number);
+                    else factionMatch.CallGroup(number);
+                }
+                if (keyboard.spaceKey.wasPressedThisFrame) factionMatch.GoToAlarm();
             }
             else if (keyboard.fKey.wasPressedThisFrame && pause == null) pathTest?.ArmAttackMove();
         }
@@ -630,6 +646,14 @@ namespace Rts.Ui
         internal void TestScrollBuilds(int rows) => matchHud?.TestScroll(rows);
         internal void TestHudCard(int? def) { if (matchHud != null) matchHud.TestCard = def; }
         internal string TestHudLayout() => matchHud?.TestLayout() ?? "no hud";
+
+        // Editor check: a place on the minimap, what a click there means (both 0..1), and where the map card has the player's start.
+        internal (Vector2 Drawn, Vector2 Place, Vector2 Meant, Vector2 Card) TestMinimap(Vector3 world)
+        {
+            var place = new Vector2(world.x / TestMatch.MapWidth + .5f, world.z / TestMatch.MapDepth + .5f);
+            var (drawn, meant) = matchHud.TestMapSpot(place);
+            return (drawn, place, meant, CurrentMap.starts[0]);
+        }
         // Check hook: lay the UI out as a window of width x height would (0 = back to normal) and return the screen
         // rectangle it occupies in the current Game view, top-left origin.
         internal RectInt TestEmulateWindow(int width, int height)
@@ -748,6 +772,9 @@ namespace Rts.Ui
             match.HoldCamera(true);
             var hud = Element(root, "screen");
             hud.pickingMode = PickingMode.Position;
+            match.AttachOverlay(hud);   // first, so that every panel lies over it
+            // A clicked button must not keep the keyboard: Space, which looks at the last alarm, would press it again.
+            hud.RegisterCallback<FocusInEvent>(evt => (evt.target as Focusable)?.Blur());
             if (!spectator && !productionTest && !fireTest)
             {
                 // Skirmish: the final v3 HUD (MatchHud). Restart keeps the same map, players and factions.

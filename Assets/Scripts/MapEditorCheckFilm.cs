@@ -14,10 +14,13 @@ namespace Rts.Ui
     internal sealed partial class MapEditorCheck
     {
         /// <summary>Films the match camera in real time, with the sound of the game: frames go to ffmpeg as they are drawn (1280 x 720,
-        /// 30 a second, repeated when the game draws slower). Recoil runs on its own clock, so slowing Unity down is no option.</summary>
+        /// 30 a second, repeated when the game draws slower). Recoil runs on its own clock, so slowing Unity down is no option.
+        /// screen: the whole Game view with the interface (UI Toolkit draws after the camera).</summary>
         private sealed class Film
         {
-            private const int Width = 1280, Height = 720, Rate = 30;
+            private const int Rate = 30;
+            private readonly int width, height;
+            private readonly bool screen;
             private readonly MapEditorCheck owner;
             private readonly Camera camera;
             private readonly string name, silent;
@@ -34,20 +37,24 @@ namespace Rts.Ui
 
             internal float Now => (float)(Time.realtimeSinceStartupAsDouble - began);
 
-            internal Film(MapEditorCheck owner, Camera camera, string name)
+            internal Film(MapEditorCheck owner, Camera camera, string name, bool screen = false)
             {
-                (this.owner, this.camera, this.name) = (owner, camera, name);
+                (this.owner, this.camera, this.name, this.screen) = (owner, camera, name, screen);
+                (width, height) = screen ? (Screen.width, Screen.height) : (1280, 720);
                 silent = Path.Combine(Folder, name + "-bisu.mp4");
-                ffmpeg = Process.Start(new ProcessStartInfo("ffmpeg", $"-y -v error -f rawvideo -pix_fmt rgba -s {Width}x{Height} -r {Rate} -i - "
-                    + $"-vf vflip -c:v libx264 -preset veryfast -crf 17 -threads 4 -pix_fmt yuv420p \"{silent}\"")
+                ffmpeg = Process.Start(new ProcessStartInfo("ffmpeg", $"-y -v error -f rawvideo -pix_fmt rgba -s {width}x{height} -r {Rate} -i - "
+                    + $"-vf {(screen ? "scale=1280:720:flags=area" : "vflip")} -c:v libx264 -preset veryfast -crf 17 -threads 4 -pix_fmt yuv420p \"{silent}\"")
                     { UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true });
                 writer = new Thread(Write) { IsBackground = true };
                 writer.Start();
-                target = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
+                target = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32) { antiAliasing = screen ? 1 : 4 };
                 target.Create();
                 (before, aspect) = (camera.targetTexture, camera.aspect);
-                camera.targetTexture = target;
-                camera.aspect = Width / (float)Height;
+                if (!screen)
+                {
+                    camera.targetTexture = target;
+                    camera.aspect = width / (float)height;
+                }
                 owner.StartMix();
                 began = Time.realtimeSinceStartupAsDouble;
                 owner.StartCoroutine(Roll());
@@ -65,11 +72,12 @@ namespace Rts.Ui
                     int copies = want - asked;
                     asked = want;
                     open++;
+                    if (screen) ScreenCapture.CaptureScreenshotIntoRenderTexture(target);
                     AsyncGPUReadback.Request(target, 0, TextureFormat.RGBA32, r =>
                     {
                         open--;
                         if (r.hasError) { failure = "readback"; return; }
-                        if (!spare.TryTake(out var data)) data = new byte[Width * Height * 4];
+                        if (!spare.TryTake(out var data)) data = new byte[width * height * 4];
                         r.GetData<byte>().CopyTo(data);
                         queue.Add((data, copies));
                     });
@@ -101,8 +109,11 @@ namespace Rts.Ui
                 owner.SaveMix(name);
                 queue.CompleteAdding();
                 while (writer.IsAlive || !ffmpeg.HasExited) yield return null;
-                camera.targetTexture = before;
-                camera.aspect = aspect;
+                if (!screen)
+                {
+                    camera.targetTexture = before;
+                    camera.aspect = aspect;
+                }
                 target.Release();
                 Destroy(target);
                 string sound = Path.Combine(Folder, name + ".wav"), result = Path.Combine(Folder, name + ".mp4");

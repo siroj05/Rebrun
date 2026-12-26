@@ -215,6 +215,17 @@ namespace Rts.Ui
             troopers.ConvertAll(t => t.Alive ? t.Position : new Vector3(float.NaN, 0f, float.NaN)).ToArray();
 
         private float bodySize = 1f;   // Elite troopers are 1.5x taller (customParams.regu_lebar)
+        internal float BodySize => bodySize;
+
+        /// <summary>Where the living troopers are drawn: for the rings under them and the badge over the squad.</summary>
+        internal void Standing(List<Vector3> into)
+        {
+            into.Clear();
+            foreach (var t in troopers) if (t.Alive && t.Root != null) into.Add(t.Root.position);
+        }
+
+        /// <summary>Rockets a trooper's launcher holds; 0 = he has none.</summary>
+        internal int Tubes(int index) => index < troopers.Count ? troopers[index].K.Rockets?.Length ?? 0 : 0;
 
         /// <summary>Distance along the ray to the nearest living trooper it touches. Loose squads (2026-12-22) also stand
         /// outside the squad's click box and through one another.</summary>

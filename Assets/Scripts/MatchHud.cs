@@ -80,6 +80,7 @@ namespace Rts.Ui
         private readonly Dictionary<string, Texture2D> textures = new();
         private readonly List<Hit> hits = new();
         private readonly List<(Vector2 Point, int Team, bool Selected)> dots = new();
+        private readonly List<(Vector2 Point, float Age)> alarms = new();
         private readonly Vector2[] footprint = new Vector2[4];
         private float w, h;
         private Rect? grid, leftActive, commandPanel, result;
@@ -557,15 +558,14 @@ namespace Rts.Ui
             minimap.MarkDirtyRepaint();
         }
 
-        // Unit dots and the camera's ground footprint over the minimap texture (Recoil's own minimap does this in v3).
-        // Map space: x left to right, z = 0 at the top of the minimap (Recoil's z axis).
+        // Unit dots, alarms and the camera's ground footprint over the map picture.
         private void DrawMinimapOverlay(MeshGenerationContext context)
         {
             var rect = minimap.contentRect;
             if (rect.width <= 0) return;
             var painter = context.painter2D;
             match.MinimapUnits(dots);
-            Vector2 ToLocal(Vector2 p) => new(p.x * rect.width, p.y * rect.height);
+            Vector2 ToLocal(Vector2 p) => OnPicture(p) * new Vector2(rect.width, rect.height);
             foreach (var dot in dots)
             {
                 var c = match.TeamColor(dot.Team);
@@ -574,6 +574,17 @@ namespace Rts.Ui
                 painter.BeginPath();
                 painter.Arc(q, dot.Selected ? 1.8f : 1.4f, 0, 360);
                 painter.Fill();
+            }
+            // Under attack: three waves run inwards, then the place keeps blinking.
+            match.MinimapAlarms(alarms);
+            foreach (var (point, age) in alarms)
+            {
+                float wave = age % .6f / .6f;
+                painter.strokeColor = new Color(1f, .36f, .26f, age < 1.8f ? .35f + .65f * wave : .55f + .4f * Mathf.Cos(age * 7f));
+                painter.lineWidth = 1.4f;
+                painter.BeginPath();
+                painter.Arc(ToLocal(point), age < 1.8f ? Mathf.Lerp(15f, 4f, wave) : 4f, 0, 360);
+                painter.Stroke();
             }
             if (match.CameraFootprint(footprint))
             {
@@ -770,9 +781,20 @@ namespace Rts.Ui
                 Mathf.Clamp(mouse.y, mapArea.y, mapArea.yMax))));
         }
 
-        // Minimap point in map space: x left to right, z = 0 at the top.
+        // Map space: x from west to east, z from south to north, 0..1. The pictures of the maps have north at the top, and so has the
+        // view when a match begins. Until 2026-12-26 dots, camera frame and clicks were upside down on them: in Recoil z = 0 is at the top.
+        private static Vector2 OnPicture(Vector2 place) => new(place.x, 1f - place.y);      // from the top left corner
+
+        // What a click on the minimap means (the HUD counts y from the bottom).
         private Vector2 MapPoint(Vector2 mouse) =>
-            new((mouse.x - mapArea.x) / mapArea.width, 1f - (mouse.y - mapArea.y) / mapArea.height);
+            new((mouse.x - mapArea.x) / mapArea.width, (mouse.y - mapArea.y) / mapArea.height);
+
+        /// <summary>Editor check: where a place is drawn on the map picture, and which place a click there means.</summary>
+        internal (Vector2 Drawn, Vector2 Meant) TestMapSpot(Vector2 place)
+        {
+            var spot = OnPicture(place);
+            return (spot, MapPoint(new Vector2(mapArea.x + spot.x * mapArea.width, mapArea.yMax - spot.y * mapArea.height)));
+        }
 
         private void OnWheel(WheelEvent evt)
         {

@@ -18,7 +18,8 @@ local largeShellWeapons = {
 -- Ground explosion Unity draws for each weapon: size * 10 + variation (0 = any of the three; 1 burst of earth,
 -- 2 fireball, 3 wide burst). Sizes: 0 bullet, 1 small, 2 light gun, 3 medium gun, 4 heavy gun and artillery, 5 Tech 2 gun.
 -- Looks only: damage and its area stay in the weapon defs. Weapons not listed here follow the rule in blastOf.
-local blasts = {rts_robot_roket_f2_1 = 20}   -- 88 a rocket, but still a squad's rocket
+local blasts = {rts_robot_roket_f2_1 = 20,   -- 88 a rocket, but still a squad's rocket
+    rts_robot_anti_armor_t2_f2 = 30}   -- 55 by default, 130 to the armour it is made for
 local blastProfiles = {}
 local function blastOf(def, style)
     if blasts[def.name] then return blasts[def.name] end

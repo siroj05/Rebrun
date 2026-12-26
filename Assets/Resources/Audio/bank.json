@@ -2912,6 +2912,12 @@
    "hit": "roket_kecil"
   },
   {
+   "weapon": "rts_robot_anti_armor_t2_f2",
+   "fire": "bazooka",
+   "fire2": "",
+   "hit": "roket"
+  },
+  {
    "weapon": "rts_tank_mbt_t2_f2_roket",
    "fire": "roket_kecil",
    "fire2": "",
@@ -3341,6 +3347,15 @@
   },
   {
    "unit": "robot_assault_t2_f2",
+   "idle": "mesin_besar_diam",
+   "move": "mesin_besar_jalan",
+   "work": "",
+   "death": "mati_robot_berat",
+   "select": "pilih_robot",
+   "size": 1.2
+  },
+  {
+   "unit": "robot_anti_armor_t2_f2",
    "idle": "mesin_besar_diam",
    "move": "mesin_besar_jalan",
    "work": "",

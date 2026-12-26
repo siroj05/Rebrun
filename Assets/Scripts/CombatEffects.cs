@@ -35,7 +35,7 @@ namespace Rts.Ui
         private const float GrenadeBall = .42f;   // ball diameter (m) at the default zoom
         private static readonly Vector4 BallCore = new(1f, .80f, .45f);
 
-        // Per projectile style. Shells (0 cannon, 1 small arms, 2 artillery) are one glowing streak; rockets (3 to 9) are a 3D
+        // Per projectile style. Shells (0 cannon, 1 small arms, 2 artillery) are one glowing streak; rockets (3 and up) are a 3D
         // body with a flame behind it: length and half width in metres, brightness.
         private static readonly (float Length, float Half, float Power)[] Rounds =
         {
@@ -47,13 +47,14 @@ namespace Rts.Ui
             (2.1f, .34f, 11f),      // roket_t2_f2 (Rocket Artillery T2 F2)
             (1.25f, .20f, 10f),     // bazooka_f2 (four-tube launcher of the Anti-Armour Squad F2)
             (1.0f, .12f, 7f),       // roket_tabung (small tubes on the roof of the Heavy Robot F2)
+            (1.6f, .17f, 10f),      // roket_mech (pods of the Anti-Armour Mech F2)
         };
         // Particle smoke of rockets (style 3 and up) when the recorded cards are missing.
         private static readonly (float Spacing, float Diameter, float Opacity, float Life)[] SmokeProfiles =
         {
             (.41f, .75f, .57f, 1.5f), (.27f, .42f, .33f, .9f), (.44f, .42f, .36f, 3f),
             (.19f, .32f, .34f, 1.55f), (.19f, .33f, .35f, 1.65f),
-            (.20f, .38f, .36f, 2.8f), (.19f, .32f, .34f, 1.55f), (.19f, .30f, .33f, .9f)
+            (.20f, .38f, .36f, 2.8f), (.19f, .32f, .34f, 1.55f), (.19f, .30f, .33f, .9f), (.20f, .36f, .36f, 1.6f)
         };
 
         private sealed class AtlasBurst
@@ -353,7 +354,7 @@ namespace Rts.Ui
         private readonly ParticleSystem.Particle[] sandParticles = new ParticleSystem.Particle[SandCapacity];
         private readonly List<AtlasBurst> atlases = new();
         private readonly List<Trace> traces = new();
-        private readonly RocketBody[] bodies = new RocketBody[11];    // per projectile style
+        private readonly RocketBody[] bodies = new RocketBody[12];    // per projectile style
         private readonly Wake[] wakes = new Wake[1024];
         private int wakeSerial;
         private Beams beams;
@@ -426,7 +427,23 @@ namespace Rts.Ui
             bodies[7] = Body(podMissileMesh, podMissileMaterials, PodMissileLength, .42f);
             bodies[8] = Body(f2T2RocketMesh, f2T2RocketMaterials, F2T2RocketLength, .44f);
             bodies[10] = SmallRocket();
+            bodies[11] = MechRocket();
+#if UNITY_EDITOR
+            foreach (var body in bodies) if (body != null) CheckNormals(body.Mesh);
+            CheckNormals(casingMesh);
+#endif
         }
+
+#if UNITY_EDITOR
+        // A corner without a normal is a broken pixel, and the bloom spreads it into a white ball. Every editor check reports this error.
+        private static void CheckNormals(Mesh mesh)
+        {
+            var normals = mesh.normals;
+            int bad = 0;
+            foreach (int corner in new HashSet<int>(mesh.triangles)) if (!(normals[corner].sqrMagnitude > .5f)) bad++;
+            if (bad > 0) Debug.LogError($"{mesh.name}: {bad} corners without a normal");
+        }
+#endif
 
         // The older baked effects, only for a copy of the game without the recorded cards (CombatFx/efek3*): they need twice the
         // video memory of the cards.
@@ -1222,7 +1239,7 @@ namespace Rts.Ui
 
         private static int Style(string type) => type switch
         {
-            "kecil" => 1, "artileri" => 2, "roket" => 3, "roket_kecil" => 4, "roket_t2" => 5, "bazooka" => 6, "roket_pod" => 7, "roket_t2_f2" => 8, "bazooka_f2" => 9, "smg_biru" => 1, "smg_merah" => 1, "gentel" => 1, "roket_tabung" => 10, "granat" => 0, _ => 0
+            "kecil" => 1, "artileri" => 2, "roket" => 3, "roket_kecil" => 4, "roket_t2" => 5, "bazooka" => 6, "roket_pod" => 7, "roket_t2_f2" => 8, "bazooka_f2" => 9, "smg_biru" => 1, "smg_merah" => 1, "gentel" => 1, "roket_tabung" => 10, "roket_mech" => 11, "granat" => 0, _ => 0
         };
 
         internal void Projectile(Vector3 point, Vector3 velocity, int id = -1, string type = "", float scale = 1f)
@@ -1242,8 +1259,8 @@ namespace Rts.Ui
                 point += shifted.Offset * Mathf.Clamp01(1f - flown / shifted.OffsetRange);
                 // While it closes the gap the round flies the straight line from the barrel (Origin): its tail points
                 // back at the barrel, not along Recoil's own line a little beside it (user 2026-12-12: "peluru keluar
-                // belum pas di larasnya").
-                if (flown < shifted.OffsetRange && (point - shifted.Origin).sqrMagnitude > .01f)
+                // belum pas di larasnya"). Not the rockets of the Anti-Armour Mech: they climb and come down on their target.
+                if (style != 11 && flown < shifted.OffsetRange && (point - shifted.Origin).sqrMagnitude > .01f)
                     direction = (point - shifted.Origin).normalized;
             }
             // Thickness follows the barrel class. Grow dash length more gently to retain its shape at RTS zoom.
@@ -1542,7 +1559,7 @@ namespace Rts.Ui
                 lamp.transform.position = trace.Head;
                 lamp.intensity = (12f + 13f * size) * Mathf.Lerp(.85f, 1.1f, flutter);
                 // Out of the tubes on the robot's own roof: a weaker lamp that comes up on the way, or six rockets flood the robot with light.
-                if (trace.Style == 10) lamp.intensity *= .35f * (trace.FromMuzzle ? Mathf.Clamp01((trace.Head - trace.Origin).magnitude / 5f) : 1f);
+                if (trace.Style is 10 or 11) lamp.intensity *= .35f * (trace.FromMuzzle ? Mathf.Clamp01((trace.Head - trace.Origin).magnitude / 5f) : 1f);
                 lamp.enabled = true;
                 LightGround(lamp, ref flashCount);
             }
@@ -1651,6 +1668,7 @@ namespace Rts.Ui
             if (cards != null) { Discharge(type, style, point, direction, scale, seed, smoke, cannonTier, rapid, light, vent); return; }
             if (type == 9) type = 6;
             if (type == 10) type = 4;
+            if (type == 11) type = 6;
             if (type is 5 or 8) return;   // the baked launch (RocketLaunch) carries the flames, backblast and smoke
             if (type == 7 && podRocketData != null)
             {

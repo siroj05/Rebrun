@@ -31,7 +31,7 @@ from ceklis import ROOT, TOOLS, WORK
 ENGINE = ROOT.parent / "recoil-fork/engine"
 MAP, PORT = "puncakedit", 9310
 # test: match arguments, longest time in seconds, AI plays
-TESTS = {"data": ("12", 150, False), "keluar": ("22", 240, False), "tembakan": ("12", 180, False), "duel": ("12", 600, False), "ai": ("2222", 420, True)}
+TESTS = {"data": ("12", 150, False), "keluar": ("22", 240, False), "lift": ("12", 300, False), "tembakan": ("12", 180, False), "duel": ("12", 600, False), "ai": ("2222", 420, True)}
 slots, gate, last_start = threading.Semaphore(2), threading.Lock(), [0.0]
 
 
@@ -313,7 +313,7 @@ def main():
         lines, errors = match(Path(what), key, factions, float(sys.argv[3]) if len(sys.argv) > 3 else 120, ai)
         return print(*lines, *("ERROR " + e for e in errors), sep="\n")
     asset = ceklis.Asset(key)
-    applies = [r[1] for r in ceklis.items() if r[3] == "simulasi" and (not r[4] or asset.kind in r[4])]
+    applies = [r[1] for r in ceklis.items() if r[3] == "simulasi" and asset.takes(r[4])]
     tests = applies if what == "semua" else what.split(",")
     allowed = next((x[6:].split(",") for x in sys.argv if x.startswith("boleh=")), [])
     if "data" in tests or "duel" in tests:

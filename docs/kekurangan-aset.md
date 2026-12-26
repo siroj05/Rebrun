@@ -7,13 +7,15 @@ Kekurangan efek tempur ada di [efek.md](efek.md), bagian "Kekurangan yang ditund
 ## Semua aset F2 baru
 
 - **Normal map dan height map belum ada.** Baut dan garis panel kecil cuma dilukis di tekstur warna, jadi dari dekat tidak menangkap cahaya. Perbaikannya dua langkah: bake petanya, lalu tambahkan pembacanya di shader unit (`Faction2/V3Material`), karena shader itu juga belum memakainya.
-- **Camo belum seragam.** 138 dan 139 hampir tanpa tambalan bersudut (139 memakai pita lebar dan panel putih), 140 dan 73 samar, sedangkan 141, 155, 01, 370, dan empat bangunan jelas. User pernah meminta camo 139 jangan diubah.
+- **Camo belum seragam.** 138 dan 139 hampir tanpa tambalan bersudut (139 memakai pita lebar dan panel putih), 140 dan 73 samar, sedangkan 141, 155, 01, 370, dan lima bangunan jelas. User pernah meminta camo 139 jangan diubah.
 - **Strip tim** tidak ada di potret menu, dan dari kamera terjauh tinggal titik warna.
 - Unit dan bangunan F2 lainnya masih memakai model dan camo lama.
 
 ## Kendaraan dan robot
 
 "Menumpuk" berarti dua permukaan yang menghadap ke arah sama dan berjarak kurang dari 1,2 mm, jadi bisa berkedip. Diukur dari model yang dipakai game. Belum dicek apakah kedipnya kelihatan waktu main.
+
+Robot yang jalannya memakai klip Blender tidak meninggalkan jejak kaki di tanah. Kendaraan meninggalkan bekas track atau ban.
 
 **Medium Tank "138"** (`medium_tank_f2`)
 - 54 segitiga menumpuk, 0,26 m²: piringan radar, badan, dan turret.
@@ -73,6 +75,15 @@ Kekurangan efek tempur ada di [efek.md](efek.md), bagian "Kekurangan yang ditund
 - Kira-kira satu dari 70 roketnya tidak keluar: mesin memperbarui perintah serangnya tiap 5,5 detik, dan roket yang jatuh temponya persis saat itu dilewati.
 - Waktu diam di game badannya benar-benar diam. Di demo Blender dia bernapas dan menengok pelan.
 
+**Anti-Armour Mech "140"** (`robot_anti_armor_t2_f2`)
+- Sisi kiri, belakang, dan atapnya rancangan sendiri, karena gambarnya cuma memperlihatkan depan dan sisi kanan.
+- Waktu menembak sambil jalan, badannya bisa menembus pelat paha sampai 7,7 cm di beberapa langkah. Tidak kelihatan dari kamera RTS.
+- Lawan regu kadang cuma 3 atau 4 dari 8 roketnya yang keluar per salvo: titik yang dibidik pindah prajurit tiap 10 frame, dan badannya belum sempat mengejar.
+- Jarak tembaknya 60 m, tapi pandangannya cuma 46 m. Jarak penuhnya baru terpakai kalau ada unit lain yang melihat musuhnya.
+- Tabung kosong terisi lagi begitu saja: tutupnya maju dari dalam tabung, tidak ada yang mengisinya.
+- Delapan roket yang jatuh di satu titik tanah menumpuk jadi bola api oranye ±1 detik. Di badan tank tidak begitu.
+- Waktu diam di game badannya benar-benar diam. Di demo Blender dia bernapas pelan.
+
 **Machine Gun Team "63"** (`robot_mg_f2`)
 - Sisi kiri, belakang, dan bawah senapannya rancangan sendiri, karena gambarnya cuma memperlihatkan depan kanan. Cara membawanya juga: di gambar senapannya sudah terpasang.
 - Ketiga prajurit memakai cat yang sama dengan regu infanteri, jadi nomornya sama-sama 06. Di gambar nomornya beda-beda.
@@ -131,12 +142,13 @@ Bukan soal model. Ditemukan 2026-12-25 waktu bidikan roket regu dibenahi.
 - Ledakan musuh di tengah regu selalu memberi kerusakan penuh ke prajurit terdekat, walaupun dia di luar jangkauan ledakannya.
 - Riot Robot Fraksi 2 kena di bagian badannya, bukan di kotak tembaknya, karena datanya disalin dari regu.
 - Titik yang dibidik di sebuah regu pindah ke prajurit lain tiap 10 frame, 2 sampai 10 m jauhnya. Badan atau turet penembaknya ikut berayun (robot berat Fraksi 1 dan 2 sama-sama ±11° per detik), dan peluru rentetan unit Fraksi 2 yang jatuh temponya waktu laras masih mengejar ditahan. Diukur di Heavy Robot 2026-12-26: ±seperempat peluru MG-nya tidak keluar waktu menembak regu, lawan tank tidak ada yang hilang.
+- Roket Assault Walker Fraksi 2 (model lama) melukai penembaknya sendiri, 42 per roket, kalau musuhnya menempel di badannya. Ditemukan 2026-12-26 waktu Anti-Armour Mech diuji. Di mech itu sudah dicegah (`noSelfDamage`), di Assault Walker belum.
 - Semua unit tempur pemain mulai dengan sikap Hold, karena skrip AI dari game dasar memberikannya ke setiap tim. Unit yang punya roket pasif tetap maju sendiri, jadi tulisan "Hold" di tombolnya tidak berlaku buat mereka.
 
 ## Bangunan
 
-**HQ, Barracks, Barracks T2, dan Vehicle Factory**
-- Dari dekat sekali teksturnya lebih lembut dari unit: 76 sampai 105 texel per meter, sedangkan unit 167 ke atas. Satu tekstur 4096 harus menutup bangunan 15 sampai 17 m.
+**HQ, Barracks, Vehicle Factory, dan versi T2-nya**
+- Dari dekat sekali teksturnya lebih lembut dari unit: 76 sampai 105 texel per meter, sedangkan unit 167 ke atas. Satu tekstur 4096 harus menutup bangunan 15 sampai 17 m. Vehicle Factory T2 paling lembut, ±66, karena bangunannya 22 × 26 m.
 - Gerbang, pintu, belahan, dan lift bergerak tanpa bunyi. Yang terdengar cuma bunyi produksi.
 - Waktu runtuh, puingnya potongan beton abu-abu, padahal bangunannya logam hijau.
 
@@ -153,14 +165,20 @@ Bukan soal model. Ditemukan 2026-12-25 waktu bidikan roket regu dibenahi.
 
 **Barracks T2** (`pabrik_t2_robot_f2`)
 - Selama robotnya dibuat, pintunya tertutup (disengaja, permintaan user 2026-12-26). Dari luar tandanya cuma kipas yang berputar, lampu sorot yang menyapu, dan bunyi produksi.
-- Dibantu engineer sebanyak apa pun, robotnya keluar paling cepat tiap ±11,5 detik, karena pintu dan liftnya butuh waktu.
-- Musuh yang berdiri di tepi lubang menahan liftnya tetap di atas, jadi robot berikutnya menunggu. Unit sendiri disuruh minggir.
+- Dibantu engineer sebanyak apa pun, robotnya keluar paling cepat tiap ±12 detik, karena pintu dan liftnya butuh waktu.
+- Kalau jalan di depannya tersumbat, robot yang baru jadi berdiri di lubangnya dan liftnya tetap di atas, jadi yang berikutnya menunggu.
 - Porosnya cukup untuk robot sepanjang ±6 m. Robot berlaras sepanjang Sniper Mech F1 (7,7 m) akan menembus dinding poros. Sekarang yang dibuat di sini cuma Assault Walker, dan itu muat.
-- Kliknya cuma mengenai pelat setinggi 1,3 m. Mengeklik puncak lampu sorot dari kamera rendah kena tanah di belakangnya.
+- Kotak tembaknya cuma pelat setinggi 1,3 m. Peluru yang mengarah ke unit di belakangnya lewat menembus lampu sorotnya.
 - Tanah yang berlubang cuma ada di peta buatan editor (sekarang memang cuma itu yang ada di menu). Di peta lama, tanahnya akan menutup lubangnya.
 
-**Pabrik T2 Kendaraan**
-- Model barunya baru bentuk low-poly, belum dicat. Game masih memakai model lama.
+**Vehicle Factory T2** (`pabrik_t2_kendaraan_f2`)
+- Selama kendaraannya dibuat, pintunya tertutup dan tidak ada bagian luar yang bergerak (Barracks T2 punya kipas dan lampu sorot). Tandanya cuma bunyi produksi.
+- Kerjanya 10 persen lebih cepat untuk mengganti waktu pintu dan lift. Heavy Tank dan Rocket Artillery tetap 45 detik, tapi Main Battle Tank jadi 54 detik (dulu 55).
+- Dibantu 20 engineer, kendaraannya keluar tiap ±10 sampai 15 detik. Lebih cepat dari itu tidak bisa, karena pintu dan liftnya butuh waktu.
+- Kalau jalan di depannya tersumbat, kendaraan yang baru jadi berdiri di lubangnya dan liftnya tetap di atas, jadi yang berikutnya menunggu.
+- Kotak tembaknya cuma pelat setinggi 1,3 m. Peluru yang mengarah ke unit di belakangnya lewat menembus ruang kendali dan menara udaranya.
+- Tiga kendaraan yang dibuat di sini masih model lama, jadi warnanya abu-abu dan tidak seragam dengan pabriknya.
+- Tanah yang berlubang cuma ada di peta buatan editor, sama seperti Barracks T2.
 
 ## Fraksi 1
 

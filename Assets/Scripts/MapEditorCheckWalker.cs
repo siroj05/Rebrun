@@ -49,6 +49,17 @@ namespace Rts.Ui
             new() { Scene = scene, Label = label, Truth = truth, Clip = clip, Speed = speed, Height = height, Half = half, Live = live, Steady = steady,
                 Poses = JsonUtility.FromJson<WalkerPoses>(File.ReadAllText(Path.Combine(Folder, truth))) };
 
+        // Standing and aiming in the match itself: the hips go down by the clip's `crouch`, and the knees bend the way they do in the demo.
+        // Needs Faction2Match.TestMoveHeld, or the legs stand still while the camera is held.
+        private void WalkerAims(Walker w, float crouch)
+        {
+            var legs = w.Poses.aim.Where(p => new[] { "pinggul", "paha", "betis", "telapak", "selang" }.Any(p.name.StartsWith)).ToArray();
+            string worst = Worst(legs, 0, w.Scene.Model, w.Scene.Part, out float far, out float bent);
+            float low = w.Scene.Match.TestStoop(w.Scene.Id);
+            Note($"{w.Label} aims in the match, legs against the demo: {worst}, hips {low * 100f:0.0} cm lower");
+            if (far > .12f || bent > 10f || low < .8f * crouch) Note($"ERROR {w.Label} its legs while it aims are not as in the demo");
+        }
+
         // A picture while the game stands still.
         private IEnumerator WalkerPhoto(Walker w, string name, Vector3 from, float scale, Vector3 target)
         {

@@ -77,11 +77,12 @@ namespace Rts.Ui
         internal readonly List<(Vector3 Position, float Yaw, float Width, float Length)> Landings = new();
         internal IEnumerable<Transform> DriveParts => owned;
         internal bool Owns(Transform part) => active && owned.Contains(part);
+        internal float Stoop => stooped;
         internal string Describe()
         {
             if (clip != null)
                 return $"clip stride {clip.stride:0.00} phase {travel / clip.stride:0.00} weight {weight:0.00} speed {speed:0.00} "
-                    + $"pelvisY {(pelvisTrack != null ? pelvisTrack.Piece.Part.localPosition.y : 0f):0.000} tilt {Quaternion.Angle(Quaternion.identity, tilt):0.0} sink {sink:0.00}";
+                    + $"pelvisY {(pelvisTrack != null ? pelvisTrack.Piece.Part.localPosition.y : 0f):0.000} tilt {Quaternion.Angle(Quaternion.identity, tilt):0.0} sink {sink:0.00} stoop {stooped:0.000}";
             var l = legs[0];
             return $"L {legLength:0.00} hipY {hipHeight:0.00} soleY {soleHeight:0.00} scale {transform.lossyScale} rot {transform.rotation.eulerAngles} "
                 + $"bob {bob.X:0.00} base {baseline.X:0.00} lat {lateral.X:0.00} pitch {pitch.X:0.00} active {active} started {started} "
@@ -251,8 +252,10 @@ namespace Rts.Ui
         // crouch (optional; Anti-Swarm Robot F2, 2026-12-25): metres the hips go down while the robot aims standing still.
         // calm (optional; Rail Skirmisher F2, 2026-12-25): the part of a piece's nod and roll that is gone while the robot aims.
         // Its yaw stays whole: that is what keeps the torso straight over turning hips.
+        // rise (optional; Anti-Armour Mech F2, 2026-12-26): metres the piece goes up on the one that carries it. Its torso rides a ring
+        // that lifts it while it turns, so that its corners pass over the hip plates.
         [Serializable] private sealed class ClipPiece { public string name, attach; public float[] rest, pos, rot; }
-        [Serializable] private sealed class ClipUpper { public string name; public bool steady; public float calm; public string[] carries; public float[] rot; }
+        [Serializable] private sealed class ClipUpper { public string name; public bool steady; public float calm; public string[] carries; public float[] rot, rise; }
         [Serializable] private sealed class ClipData { public float stride, speed; public int samples; public float[] dist; public ClipPiece[] pieces;
             public ClipUpper[] upper; public string aim, aimBase; public float aimAngle, crouch; }
 
@@ -289,6 +292,7 @@ namespace Rts.Ui
             internal Piece Piece;
             internal List<Piece> Carried;
             internal Quaternion[] Rotation;
+            internal float[] Rise;
             internal bool Steady;
             internal float Calm;
             internal Quaternion Aimed;     // Recoil's direction this frame
@@ -303,6 +307,12 @@ namespace Rts.Ui
                     c.Rotation = by * c.Rotation;
                 }
             }
+
+            internal void Lift(float metres)
+            {
+                Piece.Position.y += metres;
+                foreach (var c in Carried) c.Position.y += metres;
+            }
         }
 
         private readonly List<ClipSway> clipSways = new();
@@ -315,7 +325,7 @@ namespace Rts.Ui
         private ClipTrack pelvisTrack;
         private float travel, weight;
         private Quaternion tilt = Quaternion.identity;
-        private float sink;
+        private float sink, stooped;      // metres: legs that cannot reach, knees that bend while it aims
 
         /// <summary>Use the keyframed walk from a gait clip (JSON). False (procedural walk stays) if it does not fit.</summary>
         internal bool UseClip(string json)
@@ -384,6 +394,7 @@ namespace Rts.Ui
                 var sway = new ClipSway
                 {
                     Piece = piece, Steady = u.steady, Calm = u.calm, Rotation = new Quaternion[data.samples],
+                    Rise = u.rise != null && u.rise.Length == data.samples ? u.rise : null,
                     Carried = pieces.FindAll(p => Array.IndexOf(u.carries, p.Name) >= 0)
                 };
                 for (int i = 0; i < data.samples; i++)
@@ -453,7 +464,7 @@ namespace Rts.Ui
             Quaternion Now(Piece p) => hasRecoilPose(p.Part) ? p.Part.localRotation : p.RestRotation;
             float aiming = aimPiece == null || aimBase == null || clip.aimAngle <= 0f ? 0f
                 : Mathf.Clamp01(Quaternion.Angle(Now(aimBase), Now(aimPiece)) / clip.aimAngle);
-            float stoop = clip.crouch * aiming * (1f - w);
+            float stoop = stooped = clip.crouch * aiming * (1f - w);
             Vector3 Body(Vector3 p) => pivot + tilt * (p - pivot) + Vector3.down * (sink + stoop);
 
             // Foot targets: the clip's foot, raised or lowered to the ground under it.
@@ -487,8 +498,10 @@ namespace Rts.Ui
                 float side = Mathf.Sqrt(Mathf.Max(0f, l.Upper * l.Upper - along * along));
                 if (stoop > 0f)
                 {
-                    // Knees that bend for the stoop go straight ahead, not further out, as in the demo.
+                    // Knees that bend for the stoop go straight ahead, not further out, as in the demo. Knees behind the hip (Anti-Armour
+                    // Mech F2) go straight back instead.
                     Vector3 ahead = Vector3.ProjectOnPlane(tilt * Vector3.forward, u).normalized;
+                    if (Vector3.Dot(knees, ahead) < 0f) ahead = -ahead;
                     Vector3 across = knees - ahead * Vector3.Dot(knees, ahead);
                     Vector3 bent = across + ahead * Mathf.Sqrt(Mathf.Max(1e-8f, side * side - across.sqrMagnitude));
                     bend = Vector3.Slerp(bend, bent.normalized, stoop / clip.crouch);
@@ -568,6 +581,7 @@ namespace Rts.Ui
                 }
                 sway = Quaternion.Slerp(Quaternion.identity, sway, w);
                 s.Turn(s.Piece.Rotation * sway * Quaternion.Inverse(s.Piece.Rotation));
+                if (s.Rise != null) s.Lift(Mathf.Lerp(s.Rise[a], s.Rise[b], f) * w);
             }
             foreach (var p in pieces)
             {

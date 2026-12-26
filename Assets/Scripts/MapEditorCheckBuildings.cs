@@ -35,6 +35,7 @@ namespace Rts.Ui
         private IEnumerator OpenBuilding(RtsInterface ui, string key, string tag, Action<BuildingScene> ready)
         {
             if (!ui.isActiveAndEnabled) throw new InvalidOperationException("Building test needs the menu: name its stage in Start().");
+            Faction2Match.TestMoveHeld = false;
             ui.TestStartSandbox("puncakedit");
             var watch = Stopwatch.StartNew();
             Faction2Match match = null;

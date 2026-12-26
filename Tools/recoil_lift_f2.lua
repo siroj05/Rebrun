@@ -1,7 +1,7 @@
--- Robots made under a hatch (experimental, user 2026-12-26: "kalau udah beres baru kebuka bukan kebuka saat dibuat"), for the
--- factories with customParams.lift (Barracks T2 F2). The engine hands a robot over on the frame it is finished, but then the hatch
--- has yet to open. So the end of the work is held back here: the factory's own unit script says how far its robot may be made
--- (MostDone in Tools/recoil_barracks_t2_f2.lua), opens the hatch, brings the robot up and finishes it there.
+-- Units made under a hatch (experimental, user 2026-12-26: "kalau udah beres baru kebuka bukan kebuka saat dibuat"), for the
+-- factories with customParams.lift (Barracks T2 F2, Vehicle Factory T2 F2). The engine hands a unit over on the frame it is
+-- finished, but then the hatch has yet to open. So the end of the work is held back here: the factory's own unit script says how far
+-- its unit may be made (MostDone in Tools/recoil_pabrik_lift_f2.lua), opens the hatch, brings the unit up and finishes it there.
 function gadget:GetInfo()
     return {name = "Experimental lifts", layer = 0, enabled = true}
 end
@@ -9,7 +9,7 @@ end
 if not gadgetHandler:IsSyncedCode() then return end
 
 local sp = Spring
-local factories, robots = {}, {}      -- unit definitions with a lift; robot being made -> its factory
+local factories, made = {}, {}        -- unit definitions with a lift; unit being made -> its factory
 
 function gadget:Initialize()
     for id, def in pairs(UnitDefs) do
@@ -19,14 +19,14 @@ function gadget:Initialize()
 end
 
 function gadget:UnitCreated(unit, _, _, builder)
-    if builder and factories[sp.GetUnitDefID(builder)] then robots[unit] = builder end
+    if builder and factories[sp.GetUnitDefID(builder)] then made[unit] = builder end
 end
-function gadget:UnitFinished(unit) robots[unit] = nil end
-function gadget:UnitDestroyed(unit) robots[unit] = nil end
+function gadget:UnitFinished(unit) made[unit] = nil end
+function gadget:UnitDestroyed(unit) made[unit] = nil end
 
 -- The engine asks before every step of every builder, so engineers that help the factory are held back too.
 function gadget:AllowUnitBuildStep(_, _, unit, _, step)
-    local factory = robots[unit]
+    local factory = made[unit]
     if not factory or step <= 0 then return true end
     local script = sp.UnitScript.GetScriptEnv(factory)
     local most = script and script.MostDone and script.MostDone() or 1

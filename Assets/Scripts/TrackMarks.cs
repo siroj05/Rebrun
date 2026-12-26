@@ -368,6 +368,17 @@ namespace Rts.Ui
             }
         }
 
+        // Check hook: how many points lie where a test says.
+        internal int TestCount(System.Func<Vector3, bool> there)
+        {
+            int count = 0;
+            foreach (var kind in new[] { strips, stamps })
+                foreach (var strip in kind)
+                    for (int i = 0; i < strip.Points.Count; i++)
+                        if (there(strip.Points[i].Position)) count++;
+            return count;
+        }
+
         private void OnDestroy()
         {
             if (points.IsCreated) points.Dispose();

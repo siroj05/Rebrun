@@ -268,7 +268,11 @@ namespace Rts.Ui
                 float speed = Vector2.Distance(Planar(position), Planar(unit.SoundAt)) / span;
                 unit.SoundAt = position;
                 unit.SoundSpeed = Mathf.Lerp(unit.SoundSpeed, Mathf.Min(speed, 30f), .45f);
-                if (!Spectator && unit.Team == 0 && unit.Build >= 1f && unit.Hp < unit.SoundHp - .5f) hurt = unit;
+                if (!Spectator && unit.Team == 0 && unit.Build >= 1f && unit.Hp < unit.SoundHp - .5f)
+                {
+                    hurt = unit;
+                    Struck(unit);
+                }
                 unit.SoundHp = unit.Hp;
                 if (!unit.Visible || unit.Build < 1f) continue;
                 if (!mobile)

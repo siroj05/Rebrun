@@ -45,7 +45,7 @@ namespace Rts.Ui
         private static readonly (float Launch, float Tail, float Peak)[] Rockets =
         {
             (.50f, .80f, 36f), (.35f, .50f, 24f), (.92f, 1.10f, 60f), (.40f, .70f, 44f), (.50f, .75f, 32f), (.90f, 1.05f, 60f),
-            (.72f, .70f, 44f), (.21f, .34f, 3f),
+            (.72f, .70f, 44f), (.21f, .34f, 3f), (.62f, .66f, 22f),
         };
         // Hits by explosion size (1 to 5).
         private static readonly float[] HullHits = { .6f, .6f, .8f, 1f, 1.2f, 1.5f }, WallHits = { .55f, .55f, .75f, .95f, 1.15f, 1.4f };
@@ -56,10 +56,13 @@ namespace Rts.Ui
         private readonly List<BlastLight> blastLights = new();
         private readonly Launcher[] launchers = new Launcher[8];
         private readonly float[] hazes = new float[8];      // when each drifting haze is gone
-        private int lastVariation, blastSerial, testShotgunShots, testTubeShots;
+        private int lastVariation, blastSerial, testShotgunShots, testTubeShots, testMechShots;
 
         /// <summary>Editor check: shotgun shots and rockets of the Heavy Robot F2, and how many of those rockets are in the air.</summary>
         internal (int Shotgun, int Tubes, int Flying) TestHeavyRobot => (testShotgunShots, testTubeShots, Flying(10));
+
+        /// <summary>Editor check: rockets of the Anti-Armour Mech F2 that left their tubes, and how many are in the air.</summary>
+        internal (int Launched, int Flying) TestMech => (testMechShots, Flying(11));
 
         /// <summary>Editor check: every ground hit, with the blast code Recoil sent (tier * 10 + variation).</summary>
         internal Action<Vector3, int> TestGroundHit;
@@ -117,7 +120,7 @@ namespace Rts.Ui
             flat = flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;
             float height = AboveGround(point);
             if (type == 10) { LaunchTube(point, aim, height, r); return; }
-            if (type >= 3) { LaunchRocket(type, point, flat, height, scale, r, vent); return; }
+            if (type >= 3) { LaunchRocket(type, point, type == 11 ? aim : flat, height, scale, r, vent); return; }
             if (style == "gentel") { Shotgun(point, aim, height, r); return; }
             int tier = cannonTier is >= 1 and <= 4 ? cannonTier - 1 : type == 2 ? 2 : scale < .78f ? 0 : scale > 1.25f ? 2 : 1;
             if (type == 1 || rapid)
@@ -144,27 +147,32 @@ namespace Rts.Ui
         }
 
         // vent: a launcher with a nozzle at its rear (Bazooka F2). The fire comes out there and only a small flash at the muzzle
-        // (blender-assets/regu-bazooka-f2/semburan.py); the other launchers blow out both ends from the muzzle.
+        // (blender-assets/regu-bazooka-f2/semburan.py); the other launchers blow out both ends from the muzzle. The Anti-Armour Mech F2 (11)
+        // does the same out of the pods beside its own body, eight times in a second: weaker flashes, a third of the glow, and a lamp that
+        // reaches the rear of its pods, or it stands in an orange cloud (in its Blender demo only the fire itself is bright).
         private void LaunchRocket(int type, Vector3 point, Vector3 flat, float height, float scale, Random r, Vector3? vent)
         {
             var (size, _, peak) = Rockets[type - 3];
+            bool mech = type == 11;
             if (vent != null)
             {
-                cards.Fire(highCannonClip, point, flat, height, .30f, 1f, ImpactStart, new SmokeCards.Manner(.8f) { Smoke = .7f, Pull = .4f }, terrain.View);
-                IlluminateBazooka(point + flat * .35f, 16f, 4.5f, .12f, new Color(1f, .58f, .14f));
+                cards.Fire(highCannonClip, point, flat, height, mech ? .34f : .30f, 1f, ImpactStart,
+                    new SmokeCards.Manner(mech ? .5f : .8f) { Smoke = .7f, Pull = .4f }, terrain.View);
+                IlluminateBazooka(point + flat * .35f, mech ? 7f : 16f, mech ? 3f : 4.5f, .12f, new Color(1f, .58f, .14f));
                 (point, height) = (vent.Value, AboveGround(vent.Value));
             }
             if (type == 7) size *= Mathf.Clamp(scale, .75f, 1.25f);
             int before = RocketsBefore(point);
             float smoke = Mathf.Lerp(1f, .5f, before / 8f) * (before % 2 == 0 ? 1f : .75f);
-            float glow = Mathf.Lerp(1.2f, .45f, before / 3f);     // or the glows of a fast salvo add up to one orange disc
+            float glow = Mathf.Lerp(1.2f, .45f, before / 3f) * (mech ? .35f : 1f);     // or the glows of a fast salvo add up to one orange disc
             cards.Fire(rocketClip, point, flat, height, size * Range(r, .95f, 1.05f), Range(r, .95f, 1.06f), ImpactStart,
                 new SmokeCards.Manner(glow) { Smoke = smoke, Pull = vent != null ? 0f : 1f }, terrain.View);
             Vector3 back = point - flat * ((vent != null ? 1f : 2.6f) * size);
             back.y = Mathf.Max(terrain.SurfaceHeight(back) + .8f, point.y - 1.2f * size);
-            IlluminateBazooka(back, peak, 5f + 9f * size, .22f, new Color(1f, .50f, .10f));
+            IlluminateBazooka(back, peak, mech ? 4.5f : 5f + 9f * size, .22f, new Color(1f, .50f, .10f));
             if (type is 6 or 9) testBazookaShots++;
             else if (type == 7) testPodRocketShots++;
+            else if (type == 11) testMechShots++;
         }
 
         // Rockets of one salvo leave through the smoke of those before them, so the later ones add less: how many were there?
@@ -239,10 +247,16 @@ namespace Rts.Ui
             {
                 float a = (fin * 90f + 45f) * Mathf.Deg2Rad;
                 Vector3 outward = new(Mathf.Cos(a), Mathf.Sin(a), 0f);
-                int first = vertices.Count;
-                foreach (var (radius, z) in new[] { (.045f, -.54f), (.115f, -.56f), (.115f, -.47f), (.045f, -.37f) })
-                    vertices.Add(outward * radius + Vector3.forward * z);
-                body.AddRange(new[] { first, first + 1, first + 2, first, first + 2, first + 3, first, first + 2, first + 1, first, first + 3, first + 2 });
+                // Each side has its own corners. While they shared them, their normals cancelled out, the shader divided by zero, and the
+                // bloom made a white ball metres wide out of every such pixel (seen on the real screen, 2026-12-26).
+                for (int side = 0; side < 2; side++)
+                {
+                    int first = vertices.Count;
+                    foreach (var (radius, z) in new[] { (.045f, -.54f), (.115f, -.56f), (.115f, -.47f), (.045f, -.37f) })
+                        vertices.Add(outward * radius + Vector3.forward * z);
+                    body.AddRange(side == 0 ? new[] { first, first + 1, first + 2, first, first + 2, first + 3 }
+                        : new[] { first, first + 2, first + 1, first, first + 3, first + 2 });
+                }
             }
             var mesh = Own(new Mesh { name = "Small rocket", subMeshCount = 2 });
             mesh.SetVertices(vertices);
@@ -250,23 +264,24 @@ namespace Rts.Ui
             mesh.SetTriangles(nose, 1);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
-            Material Paint(Color linear, float metallic, float smoothness)
-            {
-                var lit = Resources.Load<Material>("BuildShaders/Lit");
-                Shader shader = lit != null ? lit.shader : Shader.Find("Universal Render Pipeline/Lit");
-                var m = shader != null ? Own(new Material(shader)) : MaterialOf(0);
-                m.enableInstancing = true;
-                m.SetColor("_BaseColor", linear.gamma);
-                m.SetColor("_Color", linear.gamma);
-                m.SetFloat("_Metallic", metallic);
-                m.SetFloat("_Smoothness", smoothness);
-                return m;
-            }
             return new RocketBody
             {
-                Mesh = mesh, Materials = new[] { Paint(new Color(.115f, .13f, .085f), .2f, .4f), Paint(new Color(.40f, .035f, .02f), .1f, .5f) },
+                Mesh = mesh, Materials = new[] { RocketPaint(new Color(.115f, .13f, .085f), .2f, .4f), RocketPaint(new Color(.40f, .035f, .02f), .1f, .5f) },
                 Length = .54f, Zoom = .40f, Nozzle = .94f,
             };
+        }
+
+        private Material RocketPaint(Color linear, float metallic, float smoothness)
+        {
+            var lit = Resources.Load<Material>("BuildShaders/Lit");
+            Shader shader = lit != null ? lit.shader : Shader.Find("Universal Render Pipeline/Lit");
+            var m = shader != null ? Own(new Material(shader)) : MaterialOf(0);
+            m.enableInstancing = true;
+            m.SetColor("_BaseColor", linear.gamma);
+            m.SetColor("_Color", linear.gamma);
+            m.SetFloat("_Metallic", metallic);
+            m.SetFloat("_Smoothness", smoothness);
+            return m;
         }
 
         // The recorded smoke behind a rocket: one piece every two metres, left where the nozzle was when it passed.

@@ -131,13 +131,13 @@ namespace Rts.Ui
                         }
                 return $"steepest near it {drawn:0} deg (map {made:0}), clicks {click * 100f:0.0} cm off in {points} points";
             }
-            int Metres(string key) => key.StartsWith("inti_komando") ? 18 : key.StartsWith("pabrik_t2_robot_f2") ? 20 : key.StartsWith("pabrik") ? 16
+            int Metres(string key) => key.StartsWith("inti_komando") ? 18 : key == "pabrik_t2_kendaraan_f2" ? 26 : key == "pabrik_t2_robot_f2" ? 20 : key.StartsWith("pabrik") ? 16
                 : key.StartsWith("konverter") ? 6 : 8;
 
             // ----- One building at a time on the worst slope it may stand on -----
             if (Wanted("lereng"))
                 foreach (string key in !string.IsNullOrEmpty(request.unit) ? request.unit.Split(',')
-                    : new[] { "pabrik_kendaraan", "pabrik_robot_f2", "inti_komando_f2", "pabrik_t2_robot_f2", "menara_pertahanan_f2", "radar", "konverter_besi" })
+                    : new[] { "pabrik_kendaraan", "pabrik_robot_f2", "inti_komando_f2", "pabrik_t2_robot_f2", "pabrik_t2_kendaraan_f2", "menara_pertahanan_f2", "radar", "konverter_besi" })
                 {
                     int metres = Metres(key);
                     var (at, span, uphill) = Site(metres);

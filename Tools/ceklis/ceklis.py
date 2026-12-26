@@ -37,6 +37,10 @@ NEW_F2 = ("medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_in
           "robot_infanteri_f2", "robot_roket_f2", "inti_komando_f2", "pabrik_robot_f2", "pabrik_kendaraan_f2")
 # Metres free, width and height. The block of the Vehicle Factory slides apart, so nothing hangs over that gap.
 DOORS = {"pabrik_kendaraan_f2": (7.5, 99), "pabrik_robot_f2": (5.3, 5.15), "inti_komando_f2": (5.4, 6.67)}
+# Factories with a lift: what they build, and how far the walls of the shaft are from the middle of a unit on it, in eight
+# directions clockwise from the front (m).
+SHAFTS = {"pabrik_t2_robot_f2": (("robot_assault_t2_f2", "robot_anti_armor_t2_f2"), (5.0,) * 8),
+          "pabrik_t2_kendaraan_f2": (("heavy_tank_f2", "tank_mbt_t2_f2", "artileri_roket_t2_f2"), (10.4, 10.89, 5.0, 7.78, 6.0, 7.78, 5.0, 10.89))}
 STRIP = {"kendaraan": 40, "robot": 40, "regu": 14, "bangunan": 400}   # pixels from the player's camera, for a squad per trooper
 ITEM = re.compile(r"^- \[ \] \*\*(\w+)\*\* (.+?) \*\((\w+)(?:, khusus ([^;)]+))?(?:; ulang kalau ([^)]+) berubah)?\)\*$")
 
@@ -89,6 +93,10 @@ class Asset:
         self.block = json.dumps(self.squad, sort_keys=True) if self.squad else "".join(
             p for p in parts if p.startswith("def prepare_") and re.search(rf"recoil_units/{key}\"", p))
         self.portrait = RESOURCES / f"RtsUi/Portraits/{key.replace('_', '-')}.png"
+
+    def takes(self, kinds):
+        """Does a line of the list that is only for these kinds apply? "lift": factories that lift their units out of the ground."""
+        return not kinds or self.kind in kinds or "lift" in kinds and "customParams.lift" in self.block
 
     # ----- files -----
     def textures(self, i):
@@ -213,6 +221,11 @@ def cek_muat(a):
     door = next((d for d in DOORS if f"units.{d}.buildOptions" in a.block), "pabrik_robot_f2" if a.kind == "robot" else
                 "inti_komando_f2" if a.key.startswith("tank_insinyur") else "pabrik_kendaraan_f2")
     at, _ = a.surface(0, .05)
+    shaft = next((s for s, (makes, _) in SHAFTS.items() if a.key in makes or f"units.{s}.buildOptions" in a.block), None)
+    if shaft:
+        turn = np.arange(8) * np.pi / 4
+        room = np.array(SHAFTS[shaft][1]) - (at[:, :2] @ np.array([np.sin(turn), np.cos(turn)])).max(axis=0)
+        return room.min() > .15, f"{room.min():.2f} m dari dinding poros {shaft} ({['depan', 'serong depan', 'samping', 'serong belakang', 'belakang'][min(room.argmin(), 8 - room.argmin())]})"
     high = np.sort(at[:, 2])[-int(.15 / .05 ** 2)]   # an antenna has less than .15 m2 of surface and may pass
     wide = np.ptp(at[:, 0])
     free = DOORS[door]
@@ -265,8 +278,11 @@ def cek_rig(a):
     asked |= {n for names in re.findall(r'"([a-z][a-z0-9_,]+)"', text) for n in names.split(",")}
     for script in (() if a.squad else a.scripts):
         code = re.sub(r"--.*", "", script.read_text(encoding="utf-8"))
-        # scripts shared by several units ask first whether a piece is there: GetUnitPieceMap(unitID).NAME and piece("NAME")
-        asked |= set(re.findall(r'\bpiece\(?\s*"(\w+)"(?!\s*\.\.)', code)) - set(re.findall(r"GetUnitPieceMap\(\w+\)\.(\w+)", code))
+        # scripts shared by several units ask first whether a piece is there: GetUnitPieceMap(unitID).NAME and piece("NAME"), or
+        # if GetUnitPieceMap(unitID).NAME then a, b = piece("NAME"), piece("OTHER") end
+        for line in code.splitlines():
+            if set(re.findall(r"GetUnitPieceMap\(\w+\)\.(\w+)", line)) <= have:
+                asked |= set(re.findall(r'\bpiece\(?\s*"(\w+)"(?!\s*\.\.)', line))
         # piece("lengan_" .. side): some piece starts like that
         asked |= {n for n in re.findall(r'\bpiece\(?\s*"(\w+)"\s*\.\.', code) if not any(h.startswith(n) for h in have)}
     lost = sorted(asked - have)
@@ -314,6 +330,11 @@ def cek_nama(a):
     found = [a.squad["name"]] if a.squad else re.findall(r'\bdef\.name(?:, *def\.\w+)* *= *"([^"]+)"', a.block)
     if not found:
         return None, "memakai nama lama"
+    if a.kind == "bangunan":   # the title of its production panel, 170 px up to the two buttons
+        from PIL import ImageFont
+        font = ImageFont.truetype(str(RESOURCES / "RtsUi/Fonts/BarlowCondensed-Bold.ttf"), 100)
+        wide = font.getlength(found[0]) / font.getlength("Barracks T2") * 100   # those are 100 px in Logs/RtsUiCheck/barracks-t2-menu.png
+        return wide <= 168, f"{found[0]} ({wide:.0f} dari 168 piksel)"
     return len(found[0]) <= 17, f"{found[0]} ({len(found[0])} huruf)"
 
 
@@ -351,6 +372,17 @@ def cek_potret(a):
     newest = max(t.stat().st_mtime for i in range(len(a.models)) for t in a.textures(i))
     late = newest - a.portrait.stat().st_mtime
     return late < 60, a.portrait.name if late < 60 else "lebih tua dari teksturnya, render ulang"
+
+
+def cek_lambang(a):
+    import build_badges
+    sheet = RESOURCES / "Faction2/Badges.json"
+    known = json.loads(sheet.read_text(encoding="utf-8")) if sheet.exists() else dict(units=[], prints=[])
+    again = "jalankan python -X utf8 Tools/build_badges.py"
+    if a.key not in known["units"]:
+        return False, "belum ada, " + again
+    same = known["prints"][known["units"].index(a.key)] == build_badges.fingerprint(a.key)
+    return same, "Badges.png" if same else "modelnya sudah berubah, " + again
 
 
 def cek_kredit(a):
@@ -422,7 +454,7 @@ def write(asset, state, found=None):
     found = found if found is not None else state.get("_otomatis", {})
     lines, left, section = [f"# Ceklis {asset.key}", "", "Ditulis oleh `Tools/ceklis/ceklis.py`. Penjelasannya di [ceklis-aset.md](../ceklis-aset.md).", ""], [], ""
     for row in items():
-        if row[4] and asset.kind not in row[4]:
+        if not asset.takes(row[4]):
             continue
         if row[0] != section:
             section = row[0]
@@ -450,7 +482,7 @@ def write(asset, state, found=None):
 def automatic(asset):
     found = {}
     for _, name, _, way, kinds, _ in items():
-        if way == "otomatis" and name != "cadangan" and (not kinds or asset.kind in kinds):
+        if way == "otomatis" and name != "cadangan" and asset.takes(kinds):
             good, text = globals()["cek_" + name](asset)
             found[name] = (None if good is None else bool(good), text)   # numpy has its own True and False
     return found
@@ -500,7 +532,7 @@ def main():
     if "cadangan" not in state:
         state["cadangan"] = {"bukti": keep_old(asset), "tanggal": f"{datetime.date.today()}", "jejak": {}}
     left = write(asset, state, automatic(asset))
-    total = sum(1 for r in items() if not r[4] or asset.kind in r[4])
+    total = sum(1 for r in items() if asset.takes(r[4]))
     print(f"{key} ({asset.kind}): {total - len(left)} dari {total} beres, daftar di {state_path(key).relative_to(ROOT).as_posix()}")
     for section, name, text in left:
         print(f"[ ] {section} {name}: {text}")

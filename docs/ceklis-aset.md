@@ -39,7 +39,7 @@ Cek yang tidak berlaku untuk aset itu dilewati dengan alasannya: `ceklis.py KEY 
 
 - [ ] **segitiga** Jumlah segitiganya 600 sampai 17.000. *(otomatis)*
 - [ ] **strip** Strip warna timnya terbaca dari kamera RTS. *(otomatis)*
-- [ ] **muat** Ukurannya muat lewat pintu pabriknya. *(otomatis, khusus kendaraan dan robot)*
+- [ ] **muat** Ukurannya muat lewat pintu atau poros lift pabriknya. *(otomatis, khusus kendaraan dan robot)*
 - [ ] **final** Render dan film demonya sudah dilihat semua, dan tidak ada yang mau diubah lagi. *(mata; ulang kalau model atau tekstur berubah)*
 
 ### C. Pasang
@@ -49,16 +49,18 @@ Cek yang tidak berlaku untuk aset itu dilewati dengan alasannya: `ceklis.py KEY 
 - [ ] **rig** Bagian yang disebut rig dan skripnya memang ada di model, dan `recoil = false` ditulis kalau larasnya tidak mundur. *(otomatis)*
 - [ ] **klip** Klip jalannya cukup rapat, dan klip regu memuat pohon sendinya. *(otomatis, khusus robot dan regu)*
 - [ ] **terdaftar** Unitnya terdaftar di `Faction2Match.cs`. *(otomatis)*
-- [ ] **nama** Nama unitnya paling panjang 16 huruf. *(otomatis)*
+- [ ] **nama** Nama unitnya paling panjang 16 huruf, dan nama bangunan muat di panel produksinya. *(otomatis)*
 - [ ] **senapan** Senapan regu ada di `SMALL_ARMS`, supaya lemah ke kendaraan. *(otomatis, khusus regu)*
 - [ ] **suara** Suara tembakan, mesin, dan hancurnya ada, dan setelan impornya benar. *(otomatis)*
 - [ ] **potret** Potret kartunya dibuat dari tekstur yang terakhir. *(otomatis)*
+- [ ] **lambang** Lambangnya di lapangan (`docs/ui-lapangan.md`) digambar dari model yang terakhir. *(otomatis)*
 - [ ] **kredit** Baris di halaman Credits tidak patah, dan pembuat gambar acuannya tercantum. Layarnya sudah penuh sejak 2026-12-26: tombol Back tinggal 8 piksel dari tepi bawah. Unit berikutnya mengisi baris yang masih pendek, atau kartunya dibuat bisa digulir dulu. *(otomatis)*
 
 ### D. Simulasi, tanpa Unity
 
 - [ ] **data** Dari seluruh daftar unit dan senjata, yang berubah cuma yang dimaksud. *(simulasi; ulang kalau data berubah)*
 - [ ] **keluar** Semua unit keluar dari pabriknya tanpa menyangkut. *(simulasi; ulang kalau model, data, atau skrip berubah)*
+- [ ] **lift** Pintunya cuma membuka untuk unit yang sudah jadi, unitnya diserahkan rata tanah, dan pintunya tertutup lagi: diparkiri mobil, dibantu 6 dan 20 engineer, kehabisan besi, dan dibatalkan. *(simulasi, khusus lift; ulang kalau model, data, atau skrip berubah)*
 - [ ] **tembakan** Menembak ke segala arah dan jarak, sambil diam dan sambil jalan. *(simulasi, khusus kendaraan, robot, dan regu; ulang kalau data, skrip, atau rig berubah)*
 - [ ] **duel** Kekuatannya setara unit lama di harga yang sama, ±80 duel per lawan. *(simulasi, khusus kendaraan, robot, dan regu; ulang kalau data atau skrip berubah)*
 - [ ] **ai** Laga AI lawan AI jalan tanpa error, unitnya dibuat, dan pasukan AI tetap sebesar sebelumnya. *(simulasi; ulang kalau data atau skrip berubah)*
@@ -66,7 +68,7 @@ Cek yang tidak berlaku untuk aset itu dilewati dengan alasannya: `ceklis.py KEY 
 ### E. Unity, sekali buka untuk semuanya
 
 - [ ] **tampil** Model, warna tim lawan, dan kartu unitnya benar. *(Unity; ulang kalau model, tekstur, atau potret berubah)*
-- [ ] **gerak** Gerakannya sama dengan demo Blender, dan kaki atau rodanya tidak selip. *(Unity; ulang kalau model, rig, atau klip berubah)*
+- [ ] **gerak** Gerakannya sama dengan demo Blender, dan kaki atau rodanya tidak selip. Kaki robot waktu membidik dicek di dalam laga (`WalkerAims`), bukan cuma di luar laga. *(Unity; ulang kalau model, rig, atau klip berubah)*
 - [ ] **tempur** Tembakan, kilat, benturan, dan suaranya keluar dari tempat yang benar. *(Unity, khusus kendaraan, robot, dan regu; ulang kalau rig, skrip, atau suara berubah)*
 - [ ] **mati** Waktu hancur efeknya benar, dan tidak ada model yang tertinggal. *(Unity; ulang kalau model berubah)*
 - [ ] **gerbang** Unitnya keluar dari gerbang pabrik tanpa menembus dinding. *(Unity; ulang kalau model berubah)*
@@ -82,7 +84,7 @@ Cek yang tidak berlaku untuk aset itu dilewati dengan alasannya: `ceklis.py KEY 
 | Tahap | Perintah |
 |---|---|
 | A | `sim.py dasar`, lalu `ceklis.py KEY` (cadangannya dibuat waktu pertama kali dijalankan) |
-| C | `ceklis.py KEY` setiap selesai memasang sesuatu, hasilnya keluar dalam beberapa detik |
+| C | `ceklis.py KEY` setiap selesai memasang sesuatu, hasilnya keluar dalam beberapa detik. Berkas modelnya di Unity dibuat dari kemasannya dengan `import_faction2.model(GLB, FOLDER_UNITTEXTURES)`: `.bytes` itu bukan salinan .glb, dan yang disalin begitu saja tidak bisa dibuka |
 | D | `sim.py semua KEY`, maksimal dua laga sekaligus |
 | E | `kompilasi.py` dulu (6 detik, tanpa membuka Unity), lalu `unity.py railf2 barracksf2::KEY`, semua tahap dalam sekali buka. Kalau Credits berubah, tambahkan `mainmenu` |
 
@@ -113,13 +115,13 @@ Mulai dari aset yang paling mirip, lalu ubah yang beda saja.
 
 | Jenis | Folder di `blender-assets` | Skrip unit di `Tools` | Tahap Unity |
 |---|---|---|---|
-| Robot berkaki | `heavy-robot-64` (dua lengan, tiga senjata), `skirmisher-railgun-f2`, `anti-swarm-228` | `recoil_robot_heavy_f2.lua`, `recoil_robot_skirmisher_f2.lua` | `heavyf2`, `railf2`, `swarmf2` |
+| Robot berkaki | `heavy-robot-64` (dua lengan, tiga senjata), `anti-armor-140` (mengunci dulu, delapan roket, lutut ke belakang), `skirmisher-railgun-f2`, `anti-swarm-228` | `recoil_robot_heavy_f2.lua`, `recoil_robot_anti_armor_f2.lua`, `recoil_robot_skirmisher_f2.lua` | `heavyf2`, `mechf2`, `railf2`, `swarmf2` |
 | Kendaraan beroda | `raider-28` | `recoil_raider_f2.lua` | `raiderf2` |
 | Kendaraan ber-track tanpa turret | `light-tank-01`, `light-artillery-155` | `recoil_destroyer_f2.lua`, `recoil_artileri_f2.lua` | `lightf2`, `artilleryringanf2` |
 | Regu | `regu-infanteri-f2`, `regu-bazooka-f2` | `recoil_regu.lua` | `prajuritf2`, `bazookaf2` |
 | Regu dengan satu senjata bersama | `regu-senapan-mesin-f2` | `recoil_awak.lua` | `mgf2`, `mgregu` |
 | Bangunan | `barracks-f2`, `pabrik-kendaraan-f2-baru` | `recoil_barracks_f2.lua` | `barracksf2`, `vehiclef2` |
-| Bangunan di dalam tanah, unitnya naik lift | `barracks-t2-f2` | `recoil_barracks_t2_f2.lua`, `recoil_lift_f2.lua` | `barrackst2` |
+| Bangunan di dalam tanah, unitnya naik lift | `barracks-t2-f2`, `pabrik-t2-kendaraan-f2-baru` | `recoil_pabrik_lift_f2.lua` (ukuran lubangnya di `HOLES`), `recoil_lift_f2.lua` | `barrackst2`, `vehiclet2` |
 
 ## Jebakan waktu menulis tahap Unity
 

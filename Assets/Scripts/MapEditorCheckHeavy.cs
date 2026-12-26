@@ -24,6 +24,7 @@ namespace Rts.Ui
             var w = MakeWalker(b, "HEAVY", "heavy-robot-demo.json", "robot-penyerbu-f2", 2.5f, 2.4f, 3.4f,
                 new[] { "badan", "lengan_kanan", "senjata_kanan", "laras_kanan", "moncong_kanan", "lengan_kiri", "senjata_kiri", "laras_kiri", "moncong_kiri" },
                 new[] { "senjata_kanan", "senjata_kiri" });
+            Faction2Match.TestMoveHeld = true;
             if (WantedPart("model")) yield return WalkerModel(w);
             if (WantedPart("pose")) yield return WalkerPose(w);
             if (WantedPart("kartu")) yield return WalkerCard(ui, w);
@@ -94,6 +95,7 @@ namespace Rts.Ui
                 stage.Spawn("pabrik_kendaraan", 1, enemyAt);
                 yield return Until("shotgun", 12f);
                 yield return Until("rockets", 8f);
+                WalkerAims(w, .0837f);
                 foreach (var (name, from, scale, target) in new[]
                 {
                     ("kanan", new Vector3(2.6f, .7f, .9f), 3.9f, new Vector3(.6f, 2.5f, 1.4f)), ("kiri", new Vector3(-2.6f, .7f, .9f), 3.9f, new Vector3(-.6f, 2.5f, 1.4f)),
@@ -202,6 +204,7 @@ namespace Rts.Ui
 
             if (WantedPart("lawan")) yield return WalkerEnemy(w);
             if (WantedPart("mati")) yield return WalkerEnd(w);
+            Faction2Match.TestMoveHeld = false;
         }
     }
 }

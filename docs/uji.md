@@ -802,3 +802,39 @@ GPT (Codex) berhenti di tengah pengerjaan peta Puncak Hijau karena limit. User m
 **Revisi 2026-12-08:** bangunan dihapus. Deposit dari 20 jadi 28, dengan tambahan di pita tepi kiri/kanan. Uji Recoil 36/36 lulus, 28/28 deposit bisa dibangun.
 
 **2v2 (2026-12-08):** 4 markas (tim genap di barat, ganjil di timur) dan 30 deposit. `--players 4` ada di Recoil. Di Unity ada tombol 2v2, warna tim kawan, dan target hanya ke lawan. Uji 38/38 lulus. AI 2v2: keempat tim membangun ekstraktor dan pabrik, 1.712 event tempur. Play Mode 2v2 belum dicek user.
+
+# Uji UI lapangan perang
+
+**Tanggal:** 26 Desember 2026
+
+## Cerita
+
+User meminta bar darah, lencana regu, tanda unit yang dipilih, dan UI lain yang diperlukan di lapangan perang. Aturan lengkapnya ada di [ui-lapangan.md](ui-lapangan.md).
+
+## Masalah
+
+- Belum ada bar darah di atas unit, regu tidak punya tanda, dan unit yang diserang di luar layar tidak kelihatan.
+- Memilih 160 unit sekaligus memakan 17 ms per frame hanya untuk lingkaran jarak tembaknya.
+- Titik unit, kotak kamera, dan klik di peta kecil terbalik atas-bawah terhadap gambar petanya. Ketahuan karena pelat alarm menunjuk ke kiri bawah, sedangkan di peta kecil pertempurannya ada di kiri atas.
+- Roket kecil Heavy Robot F2 terlihat seperti bola putih selebar 5–8 m di layar asli. Film uji lama direkam lewat kamera ke tekstur, jadi hal ini tidak kelihatan.
+- Tahap uji `orders` dan `hud` masih mencari unit Fraksi 1, jadi selalu gagal sejak pemain mulai sebagai Fraksi 2.
+
+## Solusi
+
+- Semua lencana dan bar digambar satu elemen UI Toolkit. Semua tanda di tanah jadi satu mesh.
+- Bagian lingkaran jarak tembak yang tertutup lingkaran lain dihitung dari sudutnya. Hasilnya sama di 167.424 titik uji.
+- Peta kecil memakai utara di atas untuk gambar, titik, dan klik. Command Core sekarang digambar di (0,125; 0,594), sama dengan titik mulainya di menu.
+- Sirip roket kecil dibuat dua sisi dengan titik yang sama, jadi arah mukanya saling menghapus. Tiap sisi sekarang punya titik sendiri. Di film yang sama, frame dengan gumpalan putih turun dari 177 jadi 0.
+- `new Film(..., screen: true)` merekam layar yang sebenarnya, lengkap dengan UI.
+
+| 160 unit di editor, thread utama per frame | Tanpa UI ini | Biasa | Semua dipilih, semua bar tampil |
+| --- | --- | --- | --- |
+| Sebelum perbaikan lingkaran | 6,9 ms | 7,3 ms | 31,6 ms |
+| Sesudah | 6,9 ms | 7,3 ms | 10,8 ms |
+
+Tahap `lapangan`, `orders` (13 dari 13), `hud`, `mainmenu`, dan `sandbox` lolos. [Film](../Logs/RtsUiCheck/lapangan-film.mp4) · [Pertempuran](../Logs/RtsUiCheck/lapangan-47.png) · [Alarm](../Logs/RtsUiCheck/lapangan-alarm.png)
+
+## Masalah yang belum terselesaikan
+
+- Lencana unit yang berdiri sangat rapat masih saling menutupi sebagian.
+- Belum dicoba user di pertandingan sungguhan, dan `.exe` belum dibangun ulang.

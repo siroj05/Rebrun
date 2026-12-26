@@ -17,10 +17,10 @@ namespace Rts.Ui
         // Both factions. Faction I's engineer is a robot; Faction II's is a tank.
         private static readonly HashSet<string> Engineers = new() { "robot_insinyur", "tank_insinyur_f2" };
         // Units that play their Blender demo walk (RobotGait.UseClip) instead of the procedural gait.
-        private static readonly HashSet<string> GaitClips = new() { "robot_artileri", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "robot_mg_t2_f1", "robot_sniper_t2_f1", "robot_riot_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2" };
-        // Machine guns that fire a round every second snapshot. Showing the unit at the newest snapshot for each round (see
+        private static readonly HashSet<string> GaitClips = new() { "robot_artileri", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "robot_mg_t2_f1", "robot_sniper_t2_f1", "robot_riot_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2", "robot_anti_armor_t2_f2" };
+        // Machine guns that fire a round every second snapshot, and the eight rockets a second of the Anti-Armour Mech F2. Showing the unit at the newest snapshot for each round (see
         // LaunchSnapshot) would make it stutter all burst long; the flash comes out of the drawn barrel instead (DrawnMuzzle).
-        private static readonly HashSet<string> RapidGuns = new() { "robot_riot_f2", "raider_f2", "robot_anti_swarm_f2", "robot_penyerbu_f2" };
+        private static readonly HashSet<string> RapidGuns = new() { "robot_riot_f2", "raider_f2", "robot_anti_swarm_f2", "robot_penyerbu_f2", "robot_anti_armor_t2_f2" };
         // Robot & tank shoulder/turret rocket pods and roof missile rails using the dedicated pod-rocket launch VFX.
         // Rocket artillery (artileri_roket_t2_f1 and _f2) is intentionally excluded.
         private static readonly HashSet<string> PodRocketUnits = new() { "robot_assault_t2_f2", "tank_mbt_t2_f2", "tank_mbt_t2_f1" };
@@ -52,7 +52,7 @@ namespace Rts.Ui
         private static string ScarOf(int blast) => blast < 10 ? "small" : "tier" + blast / 10;
         // Models whose mask carries Blender's own roughness (G) and metallic (B) instead of Recoil's reflection strength.
         private static readonly HashSet<string> PbrModels = new() { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2",
-            "artileri_ringan_f2", LightTank, "robot_riot_f2", "raider_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2", "robot_penyerbu_f2", "inti_komando_f2", "pabrik_robot_f2", "pabrik_kendaraan_f2", "pabrik_t2_robot_f2", "prajurit_f2", "bazooka_f2", "mg_f2" };
+            "artileri_ringan_f2", LightTank, "robot_riot_f2", "raider_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2", "robot_penyerbu_f2", "robot_anti_armor_t2_f2", "inti_komando_f2", "pabrik_robot_f2", "pabrik_kendaraan_f2", "pabrik_t2_robot_f2", "pabrik_t2_kendaraan_f2", "prajurit_f2", "bazooka_f2", "mg_f2" };
         private static readonly HashSet<string> MobileUnits = new()
         {
             "tank_insinyur_f2", "pengintai_f2", LightTank, "medium_tank_f2", "heavy_tank_f2",
@@ -61,7 +61,7 @@ namespace Rts.Ui
             "raider_f2",
             "robot_insinyur", "pengintai", "tank_ringan", "medium_tank", "heavy_tank",
             "medium_tank_destroyer", "riot_tank", "artileri_ringan", "medium_artileri",
-            "robot_infanteri", "robot_roket", "robot_anti_swarm", "robot_skirmisher", "robot_artileri", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_assault_t2_f1", "robot_mg_t2_f1", "robot_sniper_t2_f1", "tank_mbt_t2_f2", "tank_mbt_t2_f1", "tank_destroyer_t2_f1",
+            "robot_infanteri", "robot_roket", "robot_anti_swarm", "robot_skirmisher", "robot_artileri", "robot_raider", "robot_penyerbu", "robot_penyerbu_f2", "robot_assault_t2_f2", "robot_anti_armor_t2_f2", "robot_assault_t2_f1", "robot_mg_t2_f1", "robot_sniper_t2_f1", "tank_mbt_t2_f2", "tank_mbt_t2_f1", "tank_destroyer_t2_f1",
             "artileri_roket_t2_f1", "artileri_roket_t2_f2"
         };
 
@@ -99,6 +99,8 @@ namespace Rts.Ui
             internal TrackedVehicleMotion.Rig Rig;
             internal WalkerMotion.Rig Gait;
             internal UnitSound Sound;   // Faction2MatchSound.cs
+            internal int Symbol = -1;   // in the badge atlas (BattleOverlay)
+            internal Shape Shape;       // Faction2MatchOverlay.cs
         }
         private sealed class Unit
         {
@@ -113,7 +115,13 @@ namespace Rts.Ui
             internal Definition Definition;
             internal Transform Model;
             internal BoxCollider Hit;
-            internal LineRenderer Ring;
+            // Faction2MatchOverlay.cs: selected and since when, control group, distance from the middle that surely holds the click
+            // box, health as its bar still shows it, place of the badge, and when a slow gun can fire again.
+            internal bool Picked;
+            internal float PickedAt = -10f, Reach, ShownAt = -10f;
+            internal int Group, ReadyAt, LoadFrames = 1;
+            internal float[] Shown;
+            internal Vector2 Badge;
             // Fog of war: an enemy seen only on radar shows as a blip instead of its model.
             internal bool Visible = true;
             internal int VisibleSince;   // Recoil frame the model last came into sight
@@ -144,21 +152,48 @@ namespace Rts.Ui
             internal string Crew;        // REGUAWAK: gun and crew of a squad that serves one (Tools/recoil_awak.lua)
             internal BuildingCycle BuildingCycle;
             internal RailGunParts Rail;     // a railgun whose barrel glows while it charges (Rail Skirmisher F2)
+            internal LockParts Lock;        // a lens that has to hold its target before the rockets leave (Anti-Armour Mech F2)
             internal Hatch Hatch;           // a factory in the ground
             internal Unit Host;             // being made on the lift of this factory
             internal float Sunk;            // how far below the ground it still stands (0 or less)
             // Not done yet, down on that lift: the hatch is shut, or still open for the one before it (user 2026-12-26: "kalau
-            // udah beres baru kebuka bukan kebuka saat dibuat"). Tools/recoil_barracks_t2_f2.lua opens it at .9992.
+            // udah beres baru kebuka bukan kebuka saat dibuat"). Tools/recoil_pabrik_lift_f2.lua opens it at .9992.
             internal bool Veiled => Host != null && Build < .999f;
             internal readonly Dictionary<Transform, (PartPose Previous, PartPose Current, int Frame)> Poses = new();
         }
 
-        // The lift of a factory sunk into the ground and the leaves over it (Barracks T2 F2). Recoil moves them: barracks_t2_f2.lua.
+        // The lift of a factory sunk into the ground and the leaves over it (Barracks T2 F2, Vehicle Factory T2 F2). Recoil moves them:
+        // Tools/recoil_pabrik_lift_f2.lua.
         private sealed class Hatch
         {
             internal Transform Lift, Leaf;
-            internal readonly float[] Reach = new float[8];   // from the middle of the lift to the edge of the hole, clockwise from the front
+            internal readonly float[] Reach = new float[8];   // from the pivot of the lift to the edge of the hole, clockwise from the front
             internal bool Open;                               // the ground over it is not drawn
+            private Vector3 middle;                           // that pivot; buildings do not move
+            private Quaternion turn;                          // from the world to the building
+            private Bounds above;                             // what stands on the slab, in the building's own axes
+
+            internal void Place() => (middle, turn) = (Lift.position, Quaternion.Inverse(Lift.parent.rotation));
+
+            // Is this point over the hole, or less than so many metres beside it?
+            internal bool Covers(Vector3 at, float margin)
+            {
+                at -= middle;
+                if (at.x * at.x + at.z * at.z > 400f) return false;
+                at = turn * at;
+                for (int i = 0; i < 8; i++)
+                    if (Vector3.Dot(at, Way(i)) > Reach[i] + margin) return false;
+                return true;
+            }
+
+            // A click on what stands on the slab; the click box of the unit is only as high as the shut leaves.
+            internal bool Raycast(Ray ray, out float distance)
+            {
+                var model = Lift.parent;
+                return above.IntersectRay(new Ray(model.InverseTransformPoint(ray.origin), model.InverseTransformDirection(ray.direction)), out distance);
+            }
+
+            private static Vector3 Way(int i) => Quaternion.Euler(0f, i * 45f, 0f) * Vector3.forward;
 
             internal static Hatch Of(Dictionary<string, Transform> parts)
             {
@@ -167,9 +202,12 @@ namespace Rts.Ui
                 var plate = lift.GetComponent<MeshFilter>().sharedMesh.vertices;
                 for (int i = 0; i < 8; i++)
                 {
-                    var way = Quaternion.Euler(0f, i * 45f, 0f) * Vector3.forward;
+                    var way = Way(i);
                     hatch.Reach[i] = plate.Max(point => Vector3.Dot(point, way)) + .2f;
                 }
+                float slab = leaf.GetComponent<MeshRenderer>().bounds.max.y + .3f;   // the new model still stands at the origin
+                var tall = parts["badan"].GetComponent<MeshFilter>().sharedMesh.vertices.Where(point => point.y > slab).ToArray();
+                if (tall.Length > 0) hatch.above = GeometryUtility.CalculateBounds(tall, Matrix4x4.identity);
                 return hatch;
             }
         }
@@ -225,7 +263,6 @@ namespace Rts.Ui
         private readonly List<UnityEngine.Object> assets = new();
         private GalanganPathTest terrain;
         private RecoilMoveSession live;
-        private Material ringMaterial, rimMaterial;
         private OrderFeedback feedback;
         private RangeRings ranges;
         private UnitIcons icons;
@@ -371,14 +408,7 @@ namespace Rts.Ui
             match.SlopeTest = slopeTest;
             match.Sandbox = sandbox;
             match.Players = players;
-            // Selection ring, cursors and order feedback in the style of the Galangan path test.
-            match.ringMaterial = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
-            // HDR green: a little above 1 so the ring catches the bloom and stays bright under the haze.
-            match.ringMaterial.SetColor("_BaseColor", new Color(.62f, 1.45f, .42f));
-            match.assets.Add(match.ringMaterial);
-            match.rimMaterial = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
-            match.rimMaterial.SetColor("_BaseColor", new Color(.015f, .05f, .01f));
-            match.assets.Add(match.rimMaterial);
+            // Cursors and order feedback in the style of the Galangan path test.
             match.cursorNormal = GalanganPathTest.LoadCursor("normal");
             match.cursorMove = GalanganPathTest.LoadCursor("move");
             match.cursorFight = Resources.Load<Texture2D>("RtsUi/Cursors/fight");
@@ -386,6 +416,7 @@ namespace Rts.Ui
             if (match.cursorMove != null) match.assets.Add(match.cursorMove);
             match.feedback = OrderFeedback.Attach(world, match.SelectionCentre);
             match.ranges = RangeRings.Attach(world);
+            match.marks = GroundMarks.Attach(world);
             match.icons = UnitIcons.Attach(world.transform, world.View);
             match.construction = ConstructionEffects.Attach(world.transform, world.View);
             match.lasers = LaserBeams.Attach(world.transform, world.View);
@@ -410,9 +441,12 @@ namespace Rts.Ui
             return match;
         }
 
+        private bool halted;                 // the match itself, not only the camera
+        internal static bool TestMoveHeld;   // editor check: robots move their legs while the camera is held
+
         internal void SetPaused(bool paused)
         {
-            terrain.Suspended = paused;
+            terrain.Suspended = halted = paused;
             combat.Pause(paused);
             sound?.Pause(paused);
             live.Send(paused ? "PAUSE" : "RESUME");
@@ -935,9 +969,7 @@ namespace Rts.Ui
 
         // ---------------------------------------------------------------- order queue lines
 
-        private readonly List<(int Unit, int Cmd, Vector3 Point)> paths = new();
-        private readonly List<LineRenderer> pathLines = new();
-        private readonly Dictionary<Color, Material> pathMaterials = new();
+        private readonly List<(int Unit, int Cmd, Vector3 Point, int Target)> paths = new();   // Target: the unit it is about, 0 = none
 
         private static Color PathColor(int cmd) => cmd switch
         {
@@ -959,49 +991,8 @@ namespace Rts.Ui
             foreach (var entry in p[1].Split(';'))
             {
                 var f = entry.Split('~');
-                paths.Add((int.Parse(f[0]), int.Parse(f[1]), Ground(F(f[2]), F(f[3]))));
+                paths.Add((int.Parse(f[0]), int.Parse(f[1]), Ground(F(f[2]), F(f[3])), f.Length > 4 ? int.Parse(f[4]) : 0));
             }
-        }
-
-        // One thin line per queued order, from the unit (or the previous waypoint) to the order's point.
-        private void UpdatePaths()
-        {
-            int used = 0;
-            int lastUnit = -1;
-            Vector3 from = Vector3.zero;
-            foreach (var (unitId, cmd, point) in paths)
-            {
-                if (!selection.Contains(unitId) || !units.TryGetValue(unitId, out var unit)) continue;
-                if (unitId != lastUnit) { lastUnit = unitId; from = unit.Model.position; }
-                if (used == pathLines.Count)
-                {
-                    var line = new GameObject("Order line").AddComponent<LineRenderer>();
-                    line.transform.SetParent(transform, false);
-                    line.positionCount = 2;
-                    line.shadowCastingMode = ShadowCastingMode.Off;
-                    line.receiveShadows = false;
-                    line.numCapVertices = 2;
-                    pathLines.Add(line);
-                }
-                var segment = pathLines[used++];
-                var color = PathColor(cmd);
-                if (!pathMaterials.TryGetValue(color, out var material))
-                {
-                    material = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
-                    material.SetColor("_BaseColor", color);
-                    pathMaterials[color] = material;
-                    assets.Add(material);
-                }
-                segment.sharedMaterial = material;
-                float width = Mathf.Clamp(terrain.View.orthographic ? terrain.View.orthographicSize * .004f
-                    : Vector3.Distance(terrain.View.transform.position, point) * .0025f, .08f, 1.2f);
-                segment.widthMultiplier = width;
-                segment.SetPosition(0, from + Vector3.up * .35f);
-                segment.SetPosition(1, point + Vector3.up * .35f);
-                segment.gameObject.SetActive(true);
-                from = point;
-            }
-            for (int i = used; i < pathLines.Count; i++) pathLines[i].gameObject.SetActive(false);
         }
 
         internal int[] TestQueue(int unitId) => paths.Where(q => q.Unit == unitId).Select(q => q.Cmd).ToArray();
@@ -1028,6 +1019,7 @@ namespace Rts.Ui
         internal string TestOptions(string key) => definitions.Values.FirstOrDefault(d => d.Key == key) is { } d
             ? $"{key} [{d.Iron} iron, {d.Energy} energy]: " + string.Join(", ", (d.Options ?? Array.Empty<int>()).Where(definitions.ContainsKey).Select(i => definitions[i].Key))
             : key + " missing";
+        internal LockParts TestLock(int id) => units.TryGetValue(id, out var u) ? u.Lock : null;
         internal Transform TestModel(int id) => units.TryGetValue(id, out var u) ? u.Model : null;
         internal Vector3[] TestTroopers(int id) => units.TryGetValue(id, out var u) && u.Squad != null ? u.Squad.TestPositions() : Array.Empty<Vector3>();
         internal SquadTroopers[] TestEnemySquads() => units.Values.Where(u => u.Team == 1 && u.Squad != null).Select(u => u.Squad).ToArray();
@@ -1046,7 +1038,7 @@ namespace Rts.Ui
             RefreshSelection();
         }
         internal void TestClick(Vector3 world, bool right = false) => Click(terrain.View.WorldToScreenPoint(world), right, false);
-        internal int TestPathLines => pathLines.Count(l => l.gameObject.activeSelf);
+        internal int TestPathLines => marks != null ? marks.Lines : 0;
         internal Vector2? TestPointer;
         internal IEnumerable<Vector2> TestDeposits => deposits.Keys;
         internal Vector3? TestGhostPosition => placementGhost != null && placementGhost.activeSelf ? placementGhost.transform.position : null;
@@ -1131,6 +1123,7 @@ namespace Rts.Ui
         internal void Click(Vector2 screen, bool right, bool additive)
         {
             if (right && Cancel()) return;
+            if (!right && !Armed && overlay?.CallAt(screen) is Vector3 fightAt) { terrain.PanTo(fightAt); return; }
             if (!right && spawnDef != 0)
             {
                 if (!terrain.GroundPoint(screen, out var at)) return;
@@ -1176,6 +1169,7 @@ namespace Rts.Ui
             var selected = HitUnit(screen, own: true);
             if (!additive) selection.Clear();
             if (selected != null && !selection.Add(selected.Id) && additive) selection.Remove(selected.Id);
+            if (ClickedTwice(selected) || selected != null && Keyboard.current?.ctrlKey.isPressed == true) SelectKind(selected.Definition);
             RefreshSelection();
             if (selected != null) SoundSelect();
         }
@@ -1196,6 +1190,8 @@ namespace Rts.Ui
         private Unit HitUnit(Vector2 screen, bool own, bool allies = false)
         {
             bool Mine(Unit u) => own ? (allies ? u.Team % 2 == 0 : u.Team == 0) : u.Team % 2 == 1;
+            // A badge counts as its unit.
+            if (overlay != null && units.TryGetValue(overlay.Hit(screen), out var badged) && Mine(badged)) return badged;
             Physics.SyncTransforms();
             var ray = terrain.View.ScreenPointToRay(screen);
             Unit best = null;
@@ -1210,8 +1206,8 @@ namespace Rts.Ui
                 bool touched = unit.Squad != null && unit.Hit.enabled && unit.Squad.Raycast(ray, out at);
                 if (!touched)
                 {
-                    if (!unit.Hit.Raycast(ray, out var hit, far)) continue;
-                    at = hit.distance;
+                    if (unit.Hit.Raycast(ray, out var hit, far)) at = hit.distance;
+                    else if (unit.Hatch == null || !unit.Hatch.Raycast(ray, out at)) continue;
                     touched = unit.Squad == null;
                 }
                 if (body && !touched || body == touched && at >= distance) continue;
@@ -1227,7 +1223,7 @@ namespace Rts.Ui
         private void RefreshSelection()
         {
             live?.Send("SELECT " + string.Join(",", selection));
-            foreach (var value in units.Values) value.Ring.gameObject.SetActive(selection.Contains(value.Id));
+            MarkSelection();
             if (selection.Count == 0) feedback.Clear();
             SelectionChanged?.Invoke();
         }
@@ -1370,6 +1366,7 @@ namespace Rts.Ui
             UpdateCovered();
             CatchUpPoses();
             using (MarkRanges.Auto()) UpdateRanges();
+            using (MarkGroundMarks.Auto()) UpdateGroundMarks();
             using (MarkIcons.Auto()) UpdateIcons();
             using (MarkTracks.Auto()) UpdateTrackMarks();
         }
@@ -1377,7 +1374,7 @@ namespace Rts.Ui
         // Profiler labels read by the ai4v4 editor check.
         private static readonly Unity.Profiling.ProfilerMarker MarkRanges = new("RTS.Ranges"), MarkIcons = new("RTS.Icons"),
             MarkTracks = new("RTS.TrackMarks"), MarkFog = new("RTS.Fog"), MarkTick = new("RTS.Snapshots"),
-            MarkPresent = new("RTS.PresentUnits"), MarkCombat = new("RTS.PresentCombat"), MarkUi = new("RTS.Overlays"), MarkSound = new("RTS.Sound");
+            MarkGroundMarks = new("RTS.GroundMarks"), MarkHover = new("RTS.Hover"), MarkPresent = new("RTS.PresentUnits"), MarkCombat = new("RTS.PresentCombat"), MarkUi = new("RTS.Overlays"), MarkSound = new("RTS.Sound");
 
         // Tracked vehicles we can see leave a mark under each belt (finished units only, not in the factory).
         private void UpdateTrackMarks()
@@ -1387,6 +1384,8 @@ namespace Rts.Ui
                 var def = unit.Definition;
                 var rig = def.Rig;
                 if (!unit.Visible || unit.Build < 1f || def.Speed <= 0) continue;
+                // On a lift a vehicle leaves no marks: they would stay in the air when the lift goes down.
+                if (rig != null && lifts.Count > 0 && OverShaft(unit.Model.position)) continue;
                 if (rig != null && rig.Tracks.Count > 0)
                 {
                     var track = rig.Tracks[0];
@@ -1419,8 +1418,11 @@ namespace Rts.Ui
 
         // Check hook: number of track mark points alive.
         internal int TestTrackPoints() => trackMarks.PointCount;
+        // Check hook: those over the hole of a factory in the ground.
+        internal int TestTracksOverShafts() => trackMarks.TestCount(at => lifts.Any(host => host.Hatch.Covers(at, 0f)));
         internal string TestGaitInfo() => string.Join(", ", units.Values.Where(u => u.Team == 0 && u.Definition.Speed > 0)
             .Select(u => $"{u.Definition.Key}:{(u.RobotGait != null ? "gait " + u.RobotGait.Describe() + " | " : u.WalkerMotion != null ? "walker" : u.TrackedMotion != null ? "tracked" : "none")}"));
+        internal float TestStoop(int id) => units.TryGetValue(id, out var u) && u.RobotGait != null ? u.RobotGait.Stoop : 0f;
         // Check hook: mobile kinds and their drive rig (tracks / tires / none).
         internal string TestDriveRigs() => string.Join(", ", definitions.Values.Where(d => d.Speed > 0).OrderBy(d => d.Key)
             .Select(d => $"{d.Key}={(d.Rig == null ? "none" : $"t{d.Rig.Tracks.Count}/b{d.Rig.Tires.Count}")}{(d.Gait != null ? "+walk" : "")}"));
@@ -1429,21 +1431,6 @@ namespace Rts.Ui
         internal Color TestScarPeak() => scars.TestPeak();
         internal string TestScarInfo() => $"soot centre {scars.TestSootCentre} rect {scars.TestRect} on {Shader.GetGlobalFloat("_ScarOn")}";
         internal void TestScar(Vector3 point, string kind, int seed) => scars.Hit(point, kind, 1f, seed);
-
-        // About 4 px bright ring on a 7 px dark rim at any zoom, never thinner than 0.4 m.
-        private void UpdateRingWidths()
-        {
-            var view = terrain.View;
-            if (view == null || selection.Count == 0) return;
-            float metersPerPixel = 2f * view.orthographicSize / Mathf.Max(1, view.pixelHeight);
-            float width = Mathf.Max(.4f, 4f * metersPerPixel), rim = Mathf.Max(.7f, 7f * metersPerPixel);
-            foreach (int id in selection)
-            {
-                if (!units.TryGetValue(id, out var unit)) continue;
-                unit.Ring.widthMultiplier = width;
-                unit.Ring.transform.GetChild(0).GetComponent<LineRenderer>().widthMultiplier = rim;
-            }
-        }
 
         // Middle of the selected mobile units (start of the order arrow).
         private Vector3? SelectionCentre()
@@ -1459,16 +1446,17 @@ namespace Rts.Ui
             return count == 0 ? null : sum / count;
         }
 
-        // Normal arrow; move cursor with units selected over open ground; crosshair while attack move is armed.
+        // Normal arrow; move cursor with units selected over open ground; crosshair while attack move is armed, and over an enemy
+        // that the selected units would shoot at.
         private void UpdateCursor()
         {
             var mouse = Mouse.current;
             int want = 0;
             if (!terrain.Suspended && PointerOverWorld && mouse != null && !Spectator)
             {
-                if (fight) want = 2;
-                else if (building == 0 && selection.Count > 0 && HitUnit(mouse.position.ReadValue(), own: true) == null)
-                    want = 1;
+                if (fight || armedCommand == CmdAttack) want = 2;
+                else if (building == 0 && selection.Count > 0)
+                    want = !units.TryGetValue(hovered, out var under) ? 1 : under.Team == 0 ? 0 : under.Team % 2 == 1 && armedSelection ? 2 : 1;
             }
             if (want == cursorShown) return;
             cursorShown = want;
@@ -1496,8 +1484,8 @@ namespace Rts.Ui
         {
             FitTextureBudget();
             if (live == null) return;
+            using (MarkHover.Auto()) UpdateHover();
             UpdateCursor();
-            UpdateRingWidths();
             using (MarkFog.Auto()) fog.Update(Time.unscaledDeltaTime);
             using (MarkTick.Auto()) live.Tick();
             using (MarkGround.Auto()) terrain.StepGround(Time.unscaledDeltaTime);
@@ -1505,13 +1493,13 @@ namespace Rts.Ui
             // transform can take the shortest arc in the wrong direction.
             float blend = consecutiveSnapshot
                 ? Mathf.Clamp01((Time.unscaledTime - snapshotTime) * TrackedVehicleMotion.SampleRate) : 1f;
-            using (MarkPresent.Auto()) Present(blend, terrain.Suspended ? 0f : Time.unscaledDeltaTime);
+            using (MarkPresent.Auto()) Present(blend, terrain.Suspended && (halted || !TestMoveHeld) ? 0f : Time.unscaledDeltaTime);
             using (MarkCombat.Auto()) combat.Present(blend);
             using (MarkSound.Auto()) SoundScan();
             using var overlays = MarkUi.Auto();
             UpdatePlacement();
             UpdateRally();
-            UpdatePaths();
+            UpdateOverlay();
         }
 
         internal void Present(float blend, float deltaTime)
@@ -1556,6 +1544,12 @@ namespace Rts.Ui
                     if (draw) combat.RailGun(unit.Rail);
                     SoundCharge(unit);
                 }
+                if (unit.Lock != null && draw && unit.Poses.TryGetValue(unit.Lock.Spot, out var lockAt))
+                {
+                    float step = lockAt.Frame == frame ? unitBlend : 1f;
+                    combat.Lock(unit.Lock, Vector3.Lerp(lockAt.Previous.Position, lockAt.Current.Position, step),
+                        Quaternion.Slerp(lockAt.Previous.Rotation, lockAt.Current.Rotation, step));
+                }
                 unit.Infantry?.Present(deltaTime, (unit.Position - unit.PreviousPosition).sqrMagnitude > .00005f, unit.Build >= 1f);
                 unit.BuildingCycle?.Present(renderFrame);
             }
@@ -1583,7 +1577,7 @@ namespace Rts.Ui
         private bool OverShaft(Vector3 at)
         {
             foreach (var host in lifts)
-                if ((Planar(host.Hatch.Lift.position) - Planar(at)).magnitude < host.Hatch.Reach[0] + 1f) return true;
+                if (host.Hatch.Covers(at, 1f)) return true;
             return false;
         }
 
@@ -1746,6 +1740,7 @@ namespace Rts.Ui
                         Jammer = p.Length > 18 ? F(p[18]) / 8f : 0f,
                         Footprint = p.Length > 20 ? new Vector2(F(p[19]), F(p[20])) : Vector2.zero,
                         CrewGun = p.Length > 21 ? p[21].Replace('-', '_') : "",
+                        Symbol = BattleOverlay.SymbolOf(p[2]),
                     };
                     if (definitions[id].CrewGun.Length > 0) trooperModels.Add(definitions[id].CrewGun);
                     if (definitions[id].InfantryModel.Length > 0)
@@ -1928,6 +1923,8 @@ namespace Rts.Ui
                 case "GHOST": ReceiveGhost(p); break;
                 case "SITES": ReceiveSites(p); break;
                 case "PATHS": ReceivePaths(p); break;
+                case "PROD": ReceiveProduction(p); break;
+                case "LOAD": ReceiveLoad(p); break;
                 case "HUD": Hud = HudState.Parse(p); break;
                 case "END":
                     snapshots++;
@@ -1955,7 +1952,6 @@ namespace Rts.Ui
                         if (removed.Infantry != null && removed.Infantry.Dying && removed.Visible)
                         {
                             removed.Hit.enabled = false;
-                            removed.Ring.gameObject.SetActive(false);
                             removed.Infantry.PlayDeath();
                         }
                         else if (!Linger(unitId, removed)) Destroy(removed.Model.gameObject);
@@ -1979,7 +1975,6 @@ namespace Rts.Ui
             bool heard = felled.Remove(id, out var death), structure = unit.Definition != null && unit.Definition.Speed <= 0f;
             if (!combat.Recorded || !unit.Visible || unit.Build < 1f || !structure && !VehicleFx(unit)) return false;
             unit.Hit.enabled = false;
-            unit.Ring.gameObject.SetActive(false);
             float height = unit.Hit.size.y, slab = height;
             if (unit.Hatch != null)   // its posts and open leaves stand far above that
                 foreach (var part in unit.Model.GetComponentsInChildren<MeshRenderer>()) height = Mathf.Max(height, part.bounds.max.y - unit.Model.position.y);
@@ -2207,12 +2202,12 @@ namespace Rts.Ui
         }
 
         // The end of the drawn barrel a round leaves. The Raider Car has a gun on each side: the one nearer to the shot. The Heavy Robot
-        // F2 has a machine gun on its right arm, a shotgun on the left one, and rocket tubes on the roof.
+        // F2 has a machine gun on its right arm, a shotgun on the left one, and rocket tubes on the roof; the Anti-Armour Mech F2 has
+        // only tubes.
         private static Vector3 DrawnMuzzle(Unit shooter, Vector3 shot, string style)
         {
-            if (shooter.Parts.TryGetValue("moncong_kiri", out var left) && shooter.Parts.TryGetValue("moncong_kanan", out var right))
+            if (style.StartsWith("roket", StringComparison.Ordinal) && shooter.Parts.ContainsKey("roket_1"))
             {
-                if (!style.StartsWith("roket", StringComparison.Ordinal)) return (style == "gentel" ? left : right).position;
                 var (nearest, best) = (shot, 1f);
                 for (int i = 1; shooter.Parts.TryGetValue("roket_" + i, out var tube); i++)
                 {
@@ -2221,6 +2216,8 @@ namespace Rts.Ui
                 }
                 return nearest;
             }
+            if (shooter.Parts.TryGetValue("moncong_kiri", out var left) && shooter.Parts.TryGetValue("moncong_kanan", out var right))
+                return (style == "gentel" ? left : right).position;
             if (!shooter.Parts.TryGetValue("moncong", out var first)) return shot;
             return shooter.Parts.TryGetValue("moncong_2", out var second)
                 && (second.position - shot).sqrMagnitude < (first.position - shot).sqrMagnitude ? second.position : first.position;
@@ -2286,6 +2283,7 @@ namespace Rts.Ui
                         && PodRocketUnits.Contains(shooter.Definition.Key);
                     bool tubeRocket = p[14] == "roket_kecil" && shooter?.Definition != null && TubeRocketUnits.Contains(shooter.Definition.Key);
                     var vent = squadShot ? shooter.Squad.Vent : null;   // its fire comes out at the rear, as in the Blender demo
+                    bool mechRocket = p[14] == "roket_mech";            // out of the rear of its pod too
                     string muzzleStyle = roketT2F2 ? "roket_t2_f2" : bazooka ? vent != null ? "bazooka_f2" : "bazooka" : podRocket ? "roket_pod"
                         : tubeRocket ? "roket_tabung" : p[14];
                     float muzzleScale = podRocket
@@ -2294,9 +2292,9 @@ namespace Rts.Ui
                     int cannonTier = CannonTierOf(shooter?.Definition?.Key, muzzleStyle);
                     combat.Muzzle(int.Parse(p[13]), muzzle, Vector(p, 6), muzzleScale, muzzleStyle, seed,
                         squadShot ? .12f : rotary || rapidGun ? .25f : 1f, cannonTier, rapid: shooter?.Definition?.Key == "riot_tank", light: rapidGun ? .22f : 1f,
-                        vent: vent != null ? vent.position : null);
+                        vent: vent != null ? vent.position : mechRocket ? muzzle - Vector(p, 6).normalized * CombatEffects.MechPod : null);
                     if (shooter != null) TestMuzzle = (shooter.Id, muzzle, source);
-                    if (p[14] == "gentel" || tubeRocket) shift = muzzle - source;
+                    if (p[14] == "gentel" || tubeRocket || mechRocket) shift = muzzle - source;
                     if (shift != Vector3.zero)
                         combat.OffsetProjectile(int.Parse(p[13]), shift, Mathf.Max(8f, shooter.Definition.Range));
                     if (squadShot)
@@ -2532,35 +2530,31 @@ namespace Rts.Ui
                 bool squad = def.Squad > 0;
                 if (squad)
                 {
-                    // The model is only Recoil's aiming dummy; the click box and ring cover the whole formation.
+                    // The model is only Recoil's aiming dummy; the click box covers the whole formation.
                     var area = def.CrewGun.Length > 0 ? SquadTroopers.CrewFootprint : SquadTroopers.Footprint(def.Squad, def.SquadWidth);
                     hit.center = new Vector3(area.center.x, 1.2f, area.center.y);
                     hit.size = new Vector3(area.width + 2f, 2.4f, area.height + 2f);
                     foreach (var renderer in renderers) renderer.enabled = false;
                 }
-                // Bold selection ring: a bright ring over a darker, wider rim so it reads on bright grass.
-                // Widths follow the zoom (UpdateRingWidths).
-                float radius = Mathf.Max(1.6f, Mathf.Max(hit.size.x, hit.size.z) * .6f);
-                var ring = RingLine("Selection", model.transform, ringMaterial, radius, .3f);
-                RingLine("Selection rim", ring.transform, rimMaterial, radius, .22f);
-                ring.gameObject.SetActive(false);
+                def.Shape ??= shapes[ModelKey(def)];
                 var parts = new Dictionary<string, Transform>();
-                foreach (Transform part in model.transform)
-                    if (part != ring.transform) parts[part.name] = part;
+                foreach (Transform part in model.transform) parts[part.name] = part;
                 if (def.Speed <= 0f) buildingBoxes.Add(hit);
                 unit = units[id] = new Unit
                 {
-                    Id = id, Team = team, Model = model.transform, Hit = hit, Ring = ring, Definition = def, Parts = parts,
-                    Rail = RailGunParts.Of(parts), Hatch = Mobile(def.Key) ? null : Hatch.Of(parts)
+                    Id = id, Team = team, Model = model.transform, Hit = hit, Definition = def, Parts = parts,
+                    Rail = RailGunParts.Of(parts), Lock = LockParts.Of(parts), Hatch = Mobile(def.Key) ? null : Hatch.Of(parts)
                 };
                 if (unit.Hatch != null)
                 {
                     lifts.Add(unit);
-                    // Clicks and hits: the slab up to the shut leaves, without the shaft and the posts on it.
+                    // Clicks and hits: the slab up to the shut leaves, without the shaft. Clicks also find what stands on it: Hatch.Raycast.
                     float top = unit.Hatch.Leaf.GetComponent<MeshRenderer>().bounds.max.y;
                     (hit.center, hit.size) = (new Vector3(hit.center.x, top * .5f, hit.center.z), new Vector3(hit.size.x, top, hit.size.z));
                 }
+                unit.Reach = hit.center.magnitude + hit.size.magnitude * .5f + (squad ? 8f : 0f);   // men wander off
                 model.transform.SetPositionAndRotation(position, rotation);
+                unit.Hatch?.Place();
                 if (def.Key == LightTank && def.Rig == null)
                 {
                     var archived = RigFor(def);
@@ -2797,6 +2791,7 @@ namespace Rts.Ui
             }
             // Recoil sends model-space matrices, so each mesh uses the model as its parent.
             foreach (var part in parts) part.SetParent(prefab.transform, true);
+            shapes[key] = ShapeOf(parts);
             return prefabs[key] = prefab;
         }
 

@@ -18,9 +18,10 @@ namespace Rts.Ui
         }
 
         private const int Segments = 128, MinimumSegments = 96;
-        private static readonly Color32 RangeColor = new(122, 219, 255, 235);
-        private static readonly Color32 JammerColor = new(205, 130, 255, 235);
-        private static readonly Color32 MinimumColor = new(255, 48, 36, 242);
+        // Soft enough to lie behind the marks of the units (GroundMarks.cs).
+        private static readonly Color32 RangeColor = new(122, 219, 255, 150);
+        private static readonly Color32 JammerColor = new(205, 130, 255, 175);
+        private static readonly Color32 MinimumColor = new(255, 48, 36, 190);
 
         private GalanganPathTest terrain;
         private Mesh mesh;
@@ -29,7 +30,6 @@ namespace Rts.Ui
         private readonly List<Vector3> vertices = new();
         private readonly List<Color32> colors = new();
         private readonly List<int> triangles = new();
-        private readonly List<int> neighbours = new();
 
         internal static RangeRings Attach(GalanganPathTest terrain)
         {
@@ -57,19 +57,16 @@ namespace Rts.Ui
             if (circles.Count + jammers.Count > 0 && camera != null)
             {
                 float metersPerPixel = 2f * camera.orthographicSize / Mathf.Max(1, camera.pixelHeight);
-                float width = Mathf.Max(.35f, 3f * metersPerPixel), thin = Mathf.Max(.3f, 2.4f * metersPerPixel);
+                float line = metersPerPixel * Mathf.Max(1f, camera.pixelHeight / 1080f);
+                float width = Mathf.Max(.2f, 2f * line), thin = Mathf.Max(.18f, 1.8f * line);
                 for (int i = 0; i < circles.Count; i++)
                 {
                     var circle = circles[i];
-                    FindNeighbours(circles, i);
-                    Ring(circle.Centre, circle.Range, Segments, width, RangeColor, circles, true);
-                    if (circle.Minimum > 0f) Ring(circle.Centre, circle.Minimum, MinimumSegments, thin, MinimumColor, circles, false);
+                    Ring(circle.Centre, circle.Range, Segments, width, RangeColor, Hidden(circles, i));
+                    if (circle.Minimum > 0f) Ring(circle.Centre, circle.Minimum, MinimumSegments, thin, MinimumColor, default);
                 }
                 for (int i = 0; i < jammers.Count; i++)
-                {
-                    FindNeighbours(jammers, i);
-                    Ring(jammers[i].Centre, jammers[i].Range, Segments, thin, JammerColor, jammers, true, true);
-                }
+                    Ring(jammers[i].Centre, jammers[i].Range, Segments, thin, JammerColor, Hidden(jammers, i), true);
             }
             mesh.Clear();
             mesh.SetVertices(vertices);
@@ -79,32 +76,46 @@ namespace Rts.Ui
             view.enabled = vertices.Count > 0;
         }
 
-        private void FindNeighbours(List<Circle> circles, int i)
-        {
-            neighbours.Clear();
-            for (int j = 0; j < circles.Count; j++)
-            {
-                if (j == i) continue;
-                float reach = circles[i].Range + circles[j].Range;
-                if ((Flat(circles[j].Centre) - Flat(circles[i].Centre)).sqrMagnitude < reach * reach) neighbours.Add(j);
-            }
-        }
-
         private static Vector2 Flat(Vector3 point) => new(point.x, point.z);
 
-        private bool Covered(Vector3 point, List<Circle> circles)
+        // Which of the points around circle i lie inside another circle (half a metre in at least), a bit for each. Worked out from
+        // the angles: asking every point about every other circle took 17 ms a frame with 160 units selected.
+        private static (ulong Low, ulong High) Hidden(List<Circle> circles, int i)
         {
-            foreach (int j in neighbours)
+            const float step = 2f * Mathf.PI / Segments;
+            Vector2 centre = Flat(circles[i].Centre);
+            float radius = circles[i].Range;
+            ulong low = 0, high = 0;
+            for (int j = 0; j < circles.Count && (low & high) != ulong.MaxValue; j++)
             {
-                float inner = circles[j].Range - .5f;
-                if ((Flat(point) - Flat(circles[j].Centre)).sqrMagnitude < inner * inner) return true;
+                if (j == i) continue;
+                Vector2 to = Flat(circles[j].Centre) - centre;
+                float inner = circles[j].Range - .5f, reach = radius + inner, square = to.sqrMagnitude;
+                if (inner <= 0f || square >= reach * reach) continue;
+                float away = Mathf.Sqrt(square);
+                if (away + radius < inner) return (ulong.MaxValue, ulong.MaxValue);
+                if (away + inner <= radius) continue;       // it lies in the middle of this one and hides nothing of its edge
+                float middle = Mathf.Atan2(to.y, to.x), wide = Mathf.Acos(Mathf.Clamp((radius * radius + square - inner * inner) / (2f * radius * away), -1f, 1f));
+                int from = Mathf.CeilToInt((middle - wide) / step), count = Mathf.FloorToInt((middle + wide) / step) - from + 1;
+                if (count <= 0) continue;
+                from = (from % Segments + Segments) % Segments;
+                Cover(from, Mathf.Min(count, Segments - from));
+                if (from + count > Segments) Cover(0, from + count - Segments);
             }
-            return false;
+            return (low, high);
+
+            void Cover(int from, int count)
+            {
+                if (from < 64) low |= Bits(from, Mathf.Min(count, 64 - from));
+                if (from + count > 64) high |= Bits(Mathf.Max(0, from - 64), from + count - Mathf.Max(64, from));
+            }
+            static ulong Bits(int from, int count) => (count >= 64 ? ulong.MaxValue : (1UL << count) - 1) << from;
         }
 
-        private void Ring(Vector3 centre, float radius, int segments, float width, Color32 color, List<Circle> circles,
-            bool merge, bool dashed = false)
+        private void Ring(Vector3 centre, float radius, int segments, float width, Color32 color, (ulong Low, ulong High) hidden, bool dashed = false)
         {
+            if ((hidden.Low & hidden.High) == ulong.MaxValue) return;
+            bool Shown(int k) => ((k < 64 ? hidden.Low >> k : hidden.High >> (k - 64)) & 1) == 0;
             Vector3 Point(int k)
             {
                 float angle = k * 2f * Mathf.PI / segments;
@@ -112,14 +123,15 @@ namespace Rts.Ui
                 p.y = terrain.SurfaceHeight(p) + .4f;
                 return p;
             }
-            Vector3 a = Point(0);
-            bool aShown = !merge || !Covered(a, circles);
+            Vector3 a = default;
+            int ready = -1;                 // the point that a holds
             for (int k = 1; k <= segments; k++)
             {
+                if (!Shown(k - 1) || !Shown(k % segments) || dashed && k % 4 >= 2) continue;
+                if (ready != k - 1) a = Point(k - 1);
                 Vector3 b = Point(k);
-                bool bShown = !merge || !Covered(b, circles);
-                if (aShown && bShown && (!dashed || k % 4 < 2)) Segment(a, b, width, color);
-                (a, aShown) = (b, bShown);
+                Segment(a, b, width, color);
+                (a, ready) = (b, k);
             }
         }
 

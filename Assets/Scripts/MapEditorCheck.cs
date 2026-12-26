@@ -97,7 +97,7 @@ namespace Rts.Ui
             Application.runInBackground = true;   // the project setting is off: without this the check stands still while another window is in front
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("tanah" or "loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "raiderf2" or "swarmf2" or "railf2" or "heavyf2" or "hqf2" or "barracksf2" or "vehiclef2" or "barrackst2" or "prajuritf2" or "bazookaf2" or "mgf2" or "mgregu" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("tanah" or "loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "raiderf2" or "swarmf2" or "railf2" or "heavyf2" or "mechf2" or "lapangan" or "hqf2" or "barracksf2" or "vehiclef2" or "vehiclet2" or "barrackst2" or "prajuritf2" or "bazookaf2" or "mgf2" or "mgregu" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             yield return Guarded(Stages(ui));
             foreach (string error in errors) Note("ERROR " + error);
@@ -190,10 +190,13 @@ namespace Rts.Ui
             if (request.stage is "swarmf2" && ui != null) yield return SwarmRobotF2Run(ui);
             if (request.stage is "railf2" && ui != null) yield return RailSkirmisherF2Run(ui);
             if (request.stage is "heavyf2" && ui != null) yield return HeavyRobotF2Run(ui);
+            if (request.stage is "mechf2" && ui != null) yield return MechF2Run(ui);
+            if (request.stage is "lapangan" && ui != null) yield return OverlayRun(ui);
             if (request.stage is "hqf2" && ui != null) yield return HqF2Run(ui);
             if (request.stage is "barracksf2" && ui != null) yield return BarracksF2Run(ui);
             if (request.stage is "vehiclef2" && ui != null) yield return VehicleFactoryF2Run(ui);
-            if (request.stage is "barrackst2" && ui != null) yield return BarracksT2F2Run(ui);
+            if (request.stage is "barrackst2" && ui != null) yield return LiftFactoryRun(ui, BarracksT2F2);
+            if (request.stage is "vehiclet2" && ui != null) yield return LiftFactoryRun(ui, VehicleFactoryT2F2);
             if (request.stage is "prajuritf2" && ui != null) yield return SquadF2Run(ui, "robot_infanteri_f2", "regu-f2", "prajurit-f2-demo.json");
             if (request.stage is "bazookaf2" && ui != null) yield return SquadF2Run(ui, "robot_roket_f2", "bazooka-f2", "bazooka-f2-demo.json");
             if (request.stage is "mgf2" && ui != null) yield return CrewF2Run(ui);
@@ -4970,16 +4973,20 @@ namespace Rts.Ui
             var list = new List<(string Key, int Team, Vector3 Position, bool Visible)>();
             match.TestUnits(list);
             Note("HUD own units: " + string.Join(", ", list.Where(u => u.Team == 0).Select(u => u.Key)));
-            foreach (var (shot, key) in new[] { ("none", "-"), ("hq", "inti_komando"), ("engineer", "robot_insinyur"), ("all", null) })
+            foreach (var (shot, key) in new[] { ("none", "-"), ("hq", "inti_komando_f2"), ("engineer", "tank_insinyur_f2"), ("all", null) })
             {
                 if (key == "-") match.TestSelect("nothing"); else match.TestSelect(key);
                 yield return new WaitForSecondsRealtime(1.2f);
                 Note($"HUD {shot}: {ui.TestHudLayout()}");
                 yield return ScreenShot($"hud-{shot}.png", true);
             }
+            // The dot of the Command Core lies where the map card has the start, and a click on it means that place.
+            var (drawn, place, meant, start) = ui.TestMinimap(list.First(u => u.Team == 0 && u.Key == "inti_komando_f2").Position);
+            Note($"{(Vector2.Distance(drawn, start) < .03f && Vector2.Distance(place, meant) < .003f ? "PASS" : "ERROR")} peta kecil: "
+                + $"the Command Core is drawn at {drawn:0.000}, the map card has it at {start:0.000}; a click there means {meant:0.000}, it stands at {place:0.000}");
             string Commands() => match.Hud == null ? "-" : string.Join(" ", match.Hud.Commands.Select(c => $"{c.Id}:{c.State}"));
             // HQ queue from the grid: two Engineer Bots, then Repeat on.
-            match.TestSelect("inti_komando");
+            match.TestSelect("inti_komando_f2");
             yield return new WaitForSecondsRealtime(1f);
             int option = match.Hud?.Builds.Count > 0 ? match.Hud.Builds[0].Def : -1;
             match.BuildOption(option, false, 2);
@@ -4988,15 +4995,15 @@ namespace Rts.Ui
             Note($"HUD hq queue {string.Join(",", match.Hud.Queue.Select(q => $"{match.DefinitionKey(q.Key)}x{q.Value}"))} activity {match.Hud.ActivityDef}/{match.Hud.ActivityProgress:0.00} cmds {Commands()}");
             yield return ScreenShot("hud-hq-queue.png", true);
             // Engineer: Fire Stance and Move Stance cycle, then Move through the button and a map click.
-            match.TestSelect("robot_insinyur");
+            match.TestSelect("tank_insinyur_f2");
             yield return new WaitForSecondsRealtime(1f);
             string before = Commands();
             match.Command(Faction2Match.CmdMoveState, false);
             yield return new WaitForSecondsRealtime(1f);
-            match.TestSelect("inti_komando");
+            match.TestSelect("inti_komando_f2");
             yield return new WaitForSecondsRealtime(.5f);
             match.Command(Faction2Match.CmdRepeat, false);
-            match.TestSelect("robot_insinyur");
+            match.TestSelect("tank_insinyur_f2");
             yield return new WaitForSecondsRealtime(.5f);
             Note($"HUD engineer stance before {before} after {Commands()}");
             var mobile = new List<(int Id, Vector3 Position)>();
@@ -5012,11 +5019,11 @@ namespace Rts.Ui
             Note($"HUD move button: engineer moved {(mobile.Count > 0 ? Vector3.Distance(from, mobile[0].Position) : -1):0.0} m");
             yield return ScreenShot("hud-after.png", true);
             // Placement silhouette, queued site, factory rally flag.
-            match.TestSelect("robot_insinyur");
+            match.TestSelect("tank_insinyur_f2");
             yield return new WaitForSecondsRealtime(1f);
-            int factory = match.Hud.Builds.Select(b => b.Def).FirstOrDefault(d => match.DefinitionKey(d) == "pabrik_kendaraan");
+            int factory = match.Hud.Builds.Select(b => b.Def).FirstOrDefault(d => match.DefinitionKey(d) == "pabrik_kendaraan_f2");
             match.TestUnits(list);
-            var hq = list.First(u => u.Team == 0 && u.Key == "inti_komando").Position;
+            var hq = list.First(u => u.Team == 0 && u.Key == "inti_komando_f2").Position;
             Pose(world.View, world.SurfaceHeight, hq, 40f, 55f, 0f);
             world.Suspended = true;
             match.BuildOption(factory, false, 1);
@@ -5051,11 +5058,11 @@ namespace Rts.Ui
             while (wait.Elapsed.TotalSeconds < 120)
             {
                 match.TestUnits(list);
-                if (list.Any(u => u.Team == 0 && u.Key == "pabrik_kendaraan") && match.Hud != null) break;
+                if (list.Any(u => u.Team == 0 && u.Key == "pabrik_kendaraan_f2") && match.Hud != null) break;
                 yield return new WaitForSecondsRealtime(1f);
             }
             yield return new WaitForSecondsRealtime(30f);
-            match.TestSelect("pabrik_kendaraan");
+            match.TestSelect("pabrik_kendaraan_f2");
             yield return new WaitForSecondsRealtime(1f);
             match.Click(world.View.WorldToScreenPoint(site + new Vector3(-6f, 0f, -16f)), true, false);
             yield return new WaitForSecondsRealtime(2f);
@@ -5089,12 +5096,12 @@ namespace Rts.Ui
             void Check(string name, bool ok, string detail)
             {
                 if (ok) passed++; else failed++;
-                Note($"ORDERS {(ok ? "PASS" : "FAIL")} {name}: {detail}");
+                Note($"{(ok ? "PASS" : "ERROR")} {name}: {detail}");
             }
             string Q(int id) => string.Join(",", match.TestQueue(id));
             string States() => match.Hud == null ? "-" : string.Join(" ", match.Hud.Commands.Select(c => $"{c.Id}:{c.State}"));
-            int engineer = match.TestIds("robot_insinyur")[0], hq = match.TestIds("inti_komando")[0];
-            int tower = match.TestIds("menara_pertahanan")[0];
+            int engineer = match.TestIds("tank_insinyur_f2")[0], hq = match.TestIds("inti_komando_f2")[0];
+            int tower = match.TestIds("menara_pertahanan_f2")[0];
             var home = match.TestPosition(hq);
             var camera = home + new Vector3(0f, 0f, 0f);
 
@@ -5170,10 +5177,10 @@ namespace Rts.Ui
             match.BuildOption(extractor, false, 1);
             match.TestClick(depositAt + new Vector3(5f, 0f, 3f));
             var wait = Stopwatch.StartNew();
-            while (wait.Elapsed.TotalSeconds < 60 && (match.TestIds("ekstraktor_besi").Length == 0 || match.TestIds("robot_insinyur").Length < 2))
+            while (wait.Elapsed.TotalSeconds < 60 && (match.TestIds("ekstraktor_besi").Length == 0 || match.TestIds("tank_insinyur_f2").Length < 2))
                 yield return new WaitForSecondsRealtime(.5f);
             int site = match.TestIds("ekstraktor_besi").FirstOrDefault();
-            int helper = match.TestIds("robot_insinyur").FirstOrDefault(id => id != engineer);
+            int helper = match.TestIds("tank_insinyur_f2").FirstOrDefault(id => id != engineer);
             Check("Build extractor", site != 0, $"extractor {site} build {match.TestBuild(site):0.00} after {wait.Elapsed.TotalSeconds:0} s");
             if (site != 0 && helper != 0)
             {

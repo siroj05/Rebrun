@@ -2396,6 +2396,71 @@ end
     return defs_code.replace(tail, block + tail, 1)
 
 
+def prepare_anti_armor_t2_f2(game, defs_code):
+    """Anti-Armour Mech F2 (user 2026-12-26: "setuju lanjut masukin", blender-assets/anti-armor-140): a hunter of big units from the
+    Barracks T2, next to the Assault Walker and in nobody's place. The lens on its chest holds a target for 1.5 s, then eight homing
+    rockets leave one after another, and it reloads for 12 s. Packaged 1:1 by paket_anti_armor_f2.py. Must be called right before
+    prepare_assault_t2_f1: each step inserts after the same anchor, so this code then runs after the factory, the Assault Walkers and
+    the robot it copies exist. Returns defs.lua with the unit added."""
+    source = PROJECT / "Tools/recoil_units/robot_anti_armor_t2_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "robot_anti_armor_t2_f2-rig.lua", game / "gamedata/robot_anti_armor_t2_f2-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_robot_anti_armor_f2.lua", game / "scripts/robot_anti_armor_f2.lua")
+    file = game / "gamedata/ikon_unit.lua"
+    code = file.read_text(encoding="utf-8-sig")
+    old = '    robot_skirmisher = "robot",\n'
+    assert code.count(old) == 1, "ikon_unit.lua changed in v3"
+    file.write_text(code.replace(old, old + '    robot_anti_armor_t2_f2 = "robot",\n', 1), encoding="utf-8")
+    anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
+    assert anchor in defs_code, "defs.lua changed in v3"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Anti-Armour Mech F2 (2026-12-26). Cost, health, range, speed and reload: approved by the user, with 130 damage to
+-- heavy units "to be tested in duels". At 130 it lost to the heavy tanks it is meant to hunt (5% of 60 duels one against one, at 150
+-- 90%), so 150. What a rocket does to everything else is Claude's proposal: long pauses and little harm to infantry and fast cars, so
+-- it needs others around it.
+do
+    local elmo, fps = 8, 30
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local def = salin(units.robot_penyerbu)
+    def.name, def.description = "Anti-Armour Mech", "Tech 2 tank hunter. Locks on, then fires eight homing rockets"
+    def.objectname, def.buildpic, def.script = "robot-anti-armor-t2-f2.glb", "robot-anti-armor-t2-f2.png", "robot_anti_armor_f2.lua"
+    def.corpse, def.featuredefs = nil, nil
+    def.health, def.metalcost, def.energycost, def.buildtime = 1800, 600, 2400, 40 * fps
+    def.speed, def.maxacc, def.turnrate = 2.8 * elmo, 1.5 * elmo / (fps * fps), 60 * 65536 / (360 * fps)
+    def.sightdistance = 46 * elmo
+    def.movementclass = "robot_anti_armor_t2_f2"
+    movement[#movement + 1] = {name = "robot_anti_armor_t2_f2", footprintx = 3, footprintz = 3, speedmodclass = 1,
+        maxslope = 28, maxwaterdepth = 0}
+    -- the body with its pods, without the handles behind them: 4.5 x 2.75 m, 5 m tall
+    def.collisionvolumetype, def.collisionvolumescales, def.collisionvolumeoffsets = "Box", "36 40 22", "0 0 0"
+    def.customparams = {duduki = "1", turret_speed = "60", fraksi = "2", tier = "2"}
+    def.weapons = {{name = "rts_robot_anti_armor_t2_f2", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}}
+    units.robot_anti_armor_t2_f2 = def
+    -- The tubes are fixed to their pods: a rocket leaves in the direction of its tube, speeds up, climbs and comes down on its target.
+    -- roket_pasif: it bursts when its target dies, and none leaves before the torso faces the target (Tools/recoil_roket_pasif.lua).
+    local roket = salin(weapons.rts_robot_roket_f2)
+    roket.name, roket.range, roket.reloadtime = "Anti-Armour Rockets", 60 * elmo, 12
+    roket.burst, roket.burstrate = 8, 5 / fps
+    roket.damage = {default = 55, kendaraan = 90, berat = 150, bangunan = 90}
+    roket.startvelocity, roket.weaponVelocity, roket.weaponacceleration, roket.flighttime = 16 * elmo, 34 * elmo, 30 * elmo, 4
+    roket.fixedLauncher, roket.leadLimit, roket.turnrate, roket.trajectoryHeight = true, 0, 45000, .27
+    -- An enemy that touches the robot is nearer than the mouth of its tubes: the rocket bursts there, and two salvos killed the robot.
+    roket.noSelfDamage = true
+    roket.customparams.roket_pasif, roket.customparams.fx_unity = "1", "roket_mech"
+    weapons.rts_robot_anti_armor_t2_f2 = roket
+    table.insert(units.pabrik_t2_robot_f2.buildOptions, "robot_anti_armor_t2_f2")
+    table.insert(fraksi.armor.berat, "robot_anti_armor_t2_f2")
+end
+""", 1)
+
+
 def prepare_assault_t2_f1(game, defs_code):
     """Tech 2 Assault Robot F1, only in experimental (user 2026-12-10, Gemini model from the user's reference). Built
     in the Tech 2 Robot Factory F1. Four front cannons on one laras, fired in turn. Faction II counterpart:
@@ -2518,7 +2583,7 @@ def prepare_t2_factory(game, defs_code):
     build pad with three nano emitters, no doors (blender-assets/fraksi-1/pabrik-t2-robot-f1, Gemini). Built by the
     Faction I Engineer Bot; about 5x the Tech 1 Robot Factory like BAR. No build options yet: Tech 2 units come later.
     Leaves a wreck (pabrik-t2-robot-bangkai.glb). Returns defs.lua with the factory added."""
-    for unit in ("pabrik_t2_robot", "pabrik_t2_kendaraan", "pabrik_t2_kendaraan_f2"):      # the fourth: prepare_barracks_t2_f2
+    for unit in ("pabrik_t2_robot", "pabrik_t2_kendaraan"):      # F2's: prepare_barracks_t2_f2, prepare_vehicle_factory_t2_f2
         source = PROJECT / "Tools/recoil_units" / unit
         for folder in ("objects3d", "unittextures", "unitpics"):
             for file in (source / folder).iterdir():
@@ -2592,17 +2657,48 @@ def prepare_barracks_t2_f2(game, defs_code):
     for folder in ("objects3d", "unittextures", "unitpics"):
         for file in (source / folder).iterdir():
             shutil.copy2(file, game / folder / file.name)
-    shutil.copy2(PROJECT / "Tools/recoil_barracks_t2_f2.lua", game / "scripts/barracks_t2_f2.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_pabrik_lift_f2.lua", game / "scripts/pabrik_lift_f2.lua")
     shutil.copy2(PROJECT / "Tools/recoil_lift_f2.lua", game / "LuaRules/Gadgets/experimental_lift.lua")
     anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
     assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
     return defs_code.replace(anchor, anchor + """
 -- Experimental: Barracks T2 F2 in place of the Advanced Robot Factory F2 (2026-12-26), a lift under a hatch instead of an open pad.
 -- The way up takes 4 s after a robot is done; the work goes 10 % faster, so a robot takes as long as before.
+-- Yard map: the lane is for going out only (e). Engineers that help used to drive into it and stand on the lift: with twenty of them
+-- the hatch waited for them to leave, and they for the unit under it (sim.py lift).
 do
     local def = units.pabrik_t2_robot_f2
     def.name, def.description = "Barracks T2", "Tech 2. Builds advanced robots underground and lifts them up"
-    def.script, def.workerTime, def.customParams.lift = "barracks_t2_f2.lua", 33, "1"
+    def.script, def.workerTime, def.customParams.lift = "pabrik_lift_f2.lua", 33, "1"
+    def.yardMap = def.yardMap:gsub("c", "e")
+end
+""", 1)
+
+
+def prepare_vehicle_factory_t2_f2(game, defs_code):
+    """Tech 2 Vehicle Factory F2 (user 2026-12-26: "lanjut pabrik kendaraan masukin ke game yang fraksi 2 tech 2 udah dibuat gpt",
+    blender-assets/pabrik-t2-kendaraan-f2-baru) in place of the open-pad Advanced Vehicle Factory F2 of prepare_t2_factory: the big
+    sister of the Barracks T2, with the same lift, hatch and unit script (prepare_barracks_t2_f2). Same key and file names. Cost,
+    health, build time and footprint stay, and so does the time the vehicles take (Main Battle Tank: 54 s, was 55).
+    Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/pabrik_t2_kendaraan_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(PROJECT / "Tools/recoil_pabrik_lift_f2.lua", game / "scripts/pabrik_lift_f2.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_lift_f2.lua", game / "LuaRules/Gadgets/experimental_lift.lua")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Vehicle Factory T2 F2 in place of the Advanced Vehicle Factory F2 (2026-12-26), a lift under a hatch as in the
+-- Barracks T2. Yard map, 1 m cells, back row first: control room and tower, then the lane over hole and way out, for going out only.
+-- It is 10 m wide instead of 12: the slab beside it is 0.8 m high.
+do
+    local def = units.pabrik_t2_kendaraan_f2
+    assert(def.footprintx == 11 and def.footprintz == 13, "pabrik_t2_kendaraan_f2 changed")
+    def.name, def.description = "Vehicle Factory T2", "Tech 2. Builds advanced vehicles underground and lifts them up"
+    def.script, def.workerTime, def.customParams.lift = "pabrik_lift_f2.lua", 33, "1"
+    def.yardMap = "h" .. ("o"):rep(22 * 5) .. ("oooooo" .. ("e"):rep(10) .. "oooooo"):rep(21)
 end
 """, 1)
 
@@ -3059,6 +3155,8 @@ local bobotT2Kendaraan = {{nama = "tank_mbt_t2_f1", dasar = 1, lawanBerat = 0, l
     -- above the Siege Tank's so it comes first: iron-starved AIs needed ~25 game minutes per Siege Tank (test 2026-12-21).
     {nama = "heavy_tank", dasar = 1.2, lawanBerat = .2, lawanRingan = .1}}
 local bobotT2Robot = {{nama = "robot_assault_t2_f1", dasar = 1, lawanBerat = 0, lawanRingan = 0},
+    -- Anti-Armour Mech F2 (2026-12-26): more per visible heavy enemy, at most 4. F2 only (bisaDibuat).
+    {nama = "robot_anti_armor_t2_f2", dasar = 1, lawanBerat = .3, lawanRingan = 0, maks = 4},
     -- Gatling Walker F1 and Sniper Mech F1 (user 2026-12-20: "buat agar AI memproduksi robot ini dan yang sebelumnya"):
     -- Gatling more per visible light enemy (infantry), Sniper more per visible heavy one; at most 4 each. F1 only.
     {nama = "robot_mg_t2_f1", dasar = .5, lawanBerat = 0, lawanRingan = .25, maks = 4},
@@ -3161,12 +3259,14 @@ end
     defs_code = prepare_mbt_t2_f1(game, defs_code)
     defs_code = prepare_tank_destroyer_t2_f1(game, defs_code)
     defs_code = prepare_mbt_t2_f2(game, defs_code)
+    defs_code = prepare_anti_armor_t2_f2(game, defs_code)
     defs_code = prepare_assault_t2_f1(game, defs_code)
     defs_code = prepare_assault_t2_f2(game, defs_code)
     defs_code = prepare_heavy_robot_f2(game, defs_code)
     defs_code = prepare_assault_robot(game, defs_code)
     defs_code = prepare_t2_factory(game, defs_code)
     defs_code = prepare_barracks_t2_f2(game, defs_code)
+    defs_code = prepare_vehicle_factory_t2_f2(game, defs_code)
     defs_code = prepare_rocket_artillery_t2(game, defs_code)
     defs_code = prepare_rocket_artillery_t2_f2(game, defs_code)
     defs_code = prepare_riot_tank_f1(game, defs_code)
