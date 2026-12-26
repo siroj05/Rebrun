@@ -345,11 +345,17 @@ namespace Rts.Ui
             if (fire.Voice != null) fire.Voice.Point = point;
         }
 
-        private void Cease(long key, bool ring)
+        /// <summary>The last round of a burst: its ring-out starts with that shot, so the loop stops short of it.</summary>
+        internal void EndAutomatic(long key)
+        {
+            if (firing.ContainsKey(key)) Cease(key, true, .012f);
+        }
+
+        private void Cease(long key, bool ring, float fade = .045f)
         {
             var fire = firing[key];
             firing.Remove(key);
-            if (fire.Voice != null) fire.Voice.FadeStep = 1f / .045f;
+            if (fire.Voice != null) fire.Voice.FadeStep = 1f / fade;
             if (ring && fire.Sound.Tail != null) Play(fire.Sound.Tail, fire.Point, fire.Gain);
             fire.Voice = null;
             fire.Sound = null;

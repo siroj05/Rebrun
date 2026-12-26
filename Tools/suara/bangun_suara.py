@@ -8,7 +8,7 @@ Folder bahan berisi rekaman mentah CC0 / domain publik (lihat docs/suara.md). --
 import sys, os, re, json, time, glob, wave
 DI = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, DI)
 KELUAR = os.path.normpath(os.path.join(DI, "..", "..", "Assets", "Resources", "Audio"))
-KERJA = [("resep_senjata", ""), ("resep_rel", ""), ("resep_ledakan", "meriam_(o|r|p)"), ("resep_ledakan", "meriam_(s|b)|artileri_(r|s)[a-z]+$|artileri_(r|s)"), ("resep_ledakan", "kena_(ringan|sedang|berat)_"), ("resep_ledakan", "kena_(super|artileri|granat)_"), ("resep_ledakan", "kena_roket"),
+KERJA = [("resep_senjata", ""), ("resep_rel", ""), ("resep_regu_mg", ""), ("resep_gentel", ""), ("resep_ledakan", "meriam_(o|r|p)"), ("resep_ledakan", "meriam_(s|b)|artileri_(r|s)[a-z]+$|artileri_(r|s)"), ("resep_ledakan", "kena_(ringan|sedang|berat)_"), ("resep_ledakan", "kena_(super|artileri|granat)_"), ("resep_ledakan", "kena_roket"),
          ("resep_roket", "bazooka|granat|roket_(kecil|berat)$|laser_p|siul"), ("resep_roket", "kena"), ("resep_mati", "mati_(prajurit|ringan|sedang|berat|super|robot$)"), ("resep_mati", "mati_(robot_berat|energi|bangunan|inti)"), ("resep_gerak", "."), ("resep_kerja", "."), ("resep_suasana", ".")]
 
 def satu(a):
@@ -33,9 +33,9 @@ def bank(mulai):
     for key, (bus, vol, penuh, habis, jeda, goyang, serentak, bobot) in C.SUARA.items():
         near = urut(re.escape(key) + r"(_\d+)?"); jauh = re.sub(r"^(kena_[a-z_]+?)_(tanah|baja|bangunan)$", r"\1", key)
         tambah(key, near, urut(re.escape(jauh) + r"_jauh(_\d+)?"), bus=bus, volume=vol, full=penuh, range=habis, gap=jeda, pitch=goyang, voices=serentak, weight=bobot)
-    for key, (vol, penuh, habis, serentak, bobot, tahan) in C.OTOMATIS.items():
+    for key, (vol, penuh, habis, serentak, bobot, tahan, *goyang) in C.OTOMATIS.items():
         k = dict(bus="Weapon", volume=vol, full=penuh, range=habis, voices=serentak, weight=bobot)
-        tambah(key, urut(key), urut(key + "_jauh"), loop=True, hold=tahan, gap=0, pitch=.03, tail=key + "_ekor", starts=mulai.get(key, []), **k); tambah(key + "_ekor", urut(key + "_ekor"), urut(key + "_ekor_jauh"), gap=.05, pitch=.04, **k)
+        tambah(key, urut(key), urut(key + "_jauh"), loop=True, hold=tahan, gap=0, pitch=(goyang or [.03])[0], tail=key + "_ekor", starts=mulai.get(key, []), **k); tambah(key + "_ekor", urut(key + "_ekor"), urut(key + "_ekor_jauh"), gap=.05, pitch=(goyang or [.04])[0], **k)
     for key, (bus, vol, penuh, habis) in C.LOOP.items(): tambah(key, urut(re.escape(key) + r"(_\d+)?"), [], bus=bus, volume=vol, full=penuh, range=habis, loop=True, gap=0, pitch=0, voices=8, weight=1)
     U = ("idle", "move", "work", "death", "select", "size"); kunci = {s["key"] for s in sounds}
     data = dict(sounds=sounds, weapons=[dict(weapon="rts_" + n, fire=t, fire2=t2 or "", hit=k) for n, (t, t2, k) in C.SENJATA.items()], units=[dict(unit=n, **dict(zip(U, v))) for n, v in C.UNIT.items()], places=[dict(map=n, low=a, high=b, dry=c, dryFrom=d, dryTo=e, spots=f) for n, (a, b, c, d, e, f) in C.PETA.items()])

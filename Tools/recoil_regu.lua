@@ -81,6 +81,7 @@ end
 -- unitDefID -> {n = troopers, kind = weapon number per slot, design = HP per slot, total = sum of design HP,
 -- weapon = WeaponDef id per weapon number, number = weapon number per WeaponDef id}
 local types = {}
+local crewKinds = {}         -- type -> its customParams, for crews.kind once that file is loaded
 for id, def in pairs(UnitDefs) do
     local cp = def.customParams or {}
     local n = tonumber(cp.regu)
@@ -106,6 +107,7 @@ for id, def in pairs(UnitDefs) do
                     reload = math.floor(tonumber(wcp.regu_muat) * 30 + .5)}
             end
         end
+        crewKinds[t] = cp
         types[id] = t
     end
 end
@@ -135,6 +137,7 @@ local TROOPER_RADIUS = .5 * 8
 local TROOPER_CENTRE = 1 * 8 -- hit box centre above its piece origin (box 2 m tall)
 
 local formation = VFS.Include("LuaRules/experimental_formation.lua")
+local crews = VFS.Include("LuaRules/experimental_awak.lua")   -- squads that serve one heavy gun (Tools/recoil_awak.lua)
 local squads = {}            -- unitID -> state
 local flying = {}            -- projectileID -> {squad, trooper, target, shot}
 local tally = {}             -- squadID -> {shots, hits, damage, misses}
@@ -220,6 +223,8 @@ local function publish(unit, s)
                 scheduleRound(unit, s, w)
                 log(1, "squad %d weapon %d (%s): %s -> %d troopers, magazines of %d", unit, w,
                     WeaponDefs[s.t.weapon[w]].name, tostring(before), count, s.t.magazine[w].size)
+            elseif s.t.crew then
+                log(1, "squad %d crew: %s -> %d men", unit, tostring(before), count)
             elseif count > 0 then
                 local reload = sp.GetUnitWeaponState(unit, w, "reloadTime") or 1
                 sp.SetUnitWeaponState(unit, w, {burst = count, burstRate = reload * .9 / count})
@@ -254,6 +259,7 @@ function gadget:UnitCreated(unit, def)
     end
     squads[unit] = s
     s.native = native
+    if t.crew then crews.new(s) end
     if native then
         sp.ExperimentalSquadAdd(unit, n)
         for i = 1, n do syncHp(unit, s, i) end
@@ -315,12 +321,15 @@ function gadget:UnitTaken(unit, def, oldTeam, newTeam)
     if squads[unit] then log(1, "squad %d changes team %d -> %d", unit, oldTeam, newTeam) end
 end
 
+-- Middle of a trooper's hit box above its piece. The box of a crew man on the ground sinks with him (Tools/recoil_awak.lua).
+local function boxMiddle(s, i) return TROOPER_CENTRE + (s.sunk and s.sunk[i] or 0) * .5 end
+
 -- World centre of trooper i's hit box (nil without kena pieces).
 local function trooperCentre(unit, s, i)
     local piece = s.kena and s.kena[i]
     if not piece then return end
     local x, y, z = sp.GetUnitPiecePosDir(unit, piece)
-    if x then return x, y + TROOPER_CENTRE, z end
+    if x then return x, y + boxMiddle(s, i), z end
 end
 
 -- The middle of trooper i's hit box as the engine tests it. trooperCentre above is where Unity draws the trooper and where the
@@ -334,7 +343,7 @@ local function boxCentre(unit, s, i)
     local x, y, z = sp.GetUnitPosition(unit)
     local front, up, right = sp.GetUnitVectors(unit)
     if not (px and x and front) then return end
-    return x + front[1] * pz + up[1] * py + right[1] * px, y + front[2] * pz + up[2] * py + right[2] * px + TROOPER_CENTRE,
+    return x + front[1] * pz + up[1] * py + right[1] * px, y + front[2] * pz + up[2] * py + right[2] * px + boxMiddle(s, i),
         z + front[3] * pz + up[3] * py + right[3] * px
 end
 
@@ -673,6 +682,11 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
     end
     local w = s.t.number[weapon]
     if not w then return end
+    if s.t.crew then   -- its gun is fired by Tools/recoil_awak.lua only
+        GG.ReguSuppress[projectile] = true
+        sp.DeleteProjectile(projectile)
+        return
+    end
     local frame = sp.GetGameFrame()
     -- Living troopers of this weapon's type in index order; its shot n is fired by the ((n - 1) mod alive)-th.
     local living = livingOf(s, w)
@@ -1057,7 +1071,7 @@ local function moveAim(unit, s)
     if #living == 0 then return end
     local i = living[math.random(#living)]
     local x, y, z = sp.GetUnitPiecePosition(unit, s.kena[i])
-    if x then sp.SetUnitMidAndAimPos(unit, 0, 9, 0, x, y + TROOPER_CENTRE, z, true) end
+    if x then sp.SetUnitMidAndAimPos(unit, 0, 9, 0, x, y + boxMiddle(s, i), z, true) end
     s.aimAt = i - 1
 end
 
@@ -1265,7 +1279,11 @@ local function obstacles(unit, x, z)
     for _, id in ipairs(sp.GetUnitsInCylinder(x, z, 160)) do
         local def = UnitDefs[sp.GetUnitDefID(id)]
         if id ~= unit and def and not sp.GetUnitIsDead(id) then
-            if squads[id] then
+            if squads[id] and squads[id].t.crew then
+                for _, b in ipairs(crews.bodies(squads[id])) do
+                    boxes[#boxes+1] = {x=b[1],z=b[2],w=b[3],d=b[3],mobile=squads[id].moving}
+                end
+            elseif squads[id] then
                 boxes.neighbours[#boxes.neighbours+1] = squads[id]
             elseif not def.canFly then
                 local bx, _, bz = sp.GetUnitPosition(id)
@@ -1701,7 +1719,12 @@ local function obstaclesNative(unit, x, z, frame)
     for _, id in ipairs(sp.GetUnitsInCylinder(x, z, 160)) do
         local def = UnitDefs[sp.GetUnitDefID(id)]
         if id ~= unit and def and not sp.GetUnitIsDead(id) then
-            if squads[id] then
+            if squads[id] and squads[id].t.crew then
+                for _, b in ipairs(crews.bodies(squads[id])) do
+                    local n = #flat
+                    flat[n+1], flat[n+2], flat[n+3], flat[n+4], flat[n+5] = b[1], b[2], b[3], b[3], squads[id].moving and 1 or 0
+                end
+            elseif squads[id] then
                 neighbours[#neighbours+1] = id
             elseif not def.canFly then
                 local bx, _, bz = sp.GetUnitPosition(id)
@@ -2064,7 +2087,9 @@ function gadget:GameFrame(frame)
         end
     end
     for unit, s in pairs(squads) do
-        if not s.idle or (frame + unit) % IDLE_EVERY == 0 or awake(unit, s) then
+        if s.t.crew then
+            crews.step(unit, s, frame)
+        elseif not s.idle or (frame + unit) % IDLE_EVERY == 0 or awake(unit, s) then
             if native then moveMembersNative(unit, s, frame) else moveMembers(unit, s, frame) end
             turnTroopers(unit, s, frame)
             if s.mag then drill(unit, s, frame) end
@@ -2093,6 +2118,45 @@ function gadget:GameFrame(frame)
         if frame % 150 == 0 then status(unit, s) end
     end
 end
+
+-- What Tools/recoil_awak.lua needs from here.
+crews.link{
+    log = log, gauss = gauss, candidates = candidates,
+    squad = function(unit) return squads[unit] end,
+    pick = function(target, x, z, slot) return pickTargetPoint(target, x, z, nil, slot) end,
+    spread = function(weapon, distance)   -- metres, one standard deviation, as in ProjectileCreated
+        local wd = WeaponDefs[weapon]
+        return (SPREAD_NEAR + (SPREAD_FAR - SPREAD_NEAR) * math.min(1, distance / wd.range)) * (tonumber(wd.customParams.regu_sebar) or 1)
+    end,
+    blocked = function(unit, x, z, px, pz, frame)
+        if not native then return blocked(obstacles(unit, x, z), px, pz) end
+        obstaclesNative(unit, x, z, frame)
+        return sp.ExperimentalSquadBlocked(unit, px, pz)
+    end,
+    -- One round of weapon w from (sx, sy, sz) through (bx, by, bz), fired by a trooper of the squad.
+    shoot = function(unit, s, w, trooper, sx, sy, sz, bx, by, bz, target, slot, spread)
+        local weapon, frame = s.t.weapon[w], sp.GetGameFrame()
+        local wd = WeaponDefs[weapon]
+        local gravity = -((wd.myGravity or 0) > 0 and wd.myGravity or Game.gravity / 900)
+        local wx, wy, wz, vx, vy, vz = ballisticVel(sx, sy, sz, bx, by, bz, wd.projectilespeed, gravity, false)
+        if not wx then return end
+        local far = wd.range * 2
+        s.shot[w] = (s.shot[w] or 0) + 1
+        spawning = true
+        GG.ReguShooter = trooper - 1
+        local new = sp.SpawnProjectile(weapon, {pos = {sx, sy, sz}, ["end"] = {sx + wx * far, sy + wy * far, sz + wz * far},
+            speed = {vx, vy, vz}, owner = unit, team = sp.GetUnitTeam(unit), ttl = math.ceil(wd.range * 1.15 / wd.projectilespeed) + 2, gravity = gravity})
+        GG.ReguShooter = nil
+        spawning = false
+        if not new then return end
+        flying[new] = {squad = unit, trooper = trooper - 1, target = target, targetSlot = slot, shot = s.shot[w], frame = frame, w = w,
+            spread = spread, dist = math.sqrt((bx - sx) ^ 2 + (bz - sz) ^ 2) / 8}
+        tally[unit] = tally[unit] or {shots = 0, hits = 0, damage = 0, misses = 0}
+        local t = tally[unit]
+        t.shots, t.per = t.shots + 1, t.per or {}
+        t.per[trooper] = (t.per[trooper] or 0) + 1
+    end,
+}
 
 -- A trooper type with nobody left does not pick targets.
 function gadget:AllowWeaponTarget(attacker, target, number, weapon, priority)
@@ -2127,6 +2191,8 @@ function gadget:RecvLuaMsg(message, player)
     if hp then sp.SetUnitHealth(unit, math.max(.01, hp - lost)) end
     publish(unit, s)
 end
+
+for t, cp in pairs(crewKinds) do crews.kind(t, cp) end
 
 function gadget:Initialize()
     for id, t in pairs(types) do

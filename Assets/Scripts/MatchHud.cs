@@ -188,7 +188,19 @@ namespace Rts.Ui
         }
 
         private void Title(string s, float x, float y, float size, Color c, string align = "", float max = 0f) =>
-            Text(s, x, y, size, c, align, max, true);
+            Text(s, x, y, max > 0f && s.Length > 10 ? Mathf.Clamp(max / TitleWidth(s), size * .85f, size) : size, c, align, max, true);
+
+        // Width of a title at size 1.
+        private float TitleWidth(string s)
+        {
+            if (heading == null) return .001f;
+            if (titleWidths.TryGetValue(s, out float width)) return width;
+            const int pixels = 64;
+            heading.RequestCharactersInTexture(s, pixels);
+            foreach (char letter in s) if (heading.GetCharacterInfo(letter, out var info, pixels)) width += info.advance;
+            return titleWidths[s] = (width + 2f) / pixels;
+        }
+        private readonly Dictionary<string, float> titleWidths = new();
 
         private void Bar(float x, float y, float bw, float bh, float value, Color c)
         {
@@ -367,7 +379,7 @@ namespace Rts.Ui
             string shortage = Shortage(hud);
             string status = shortage
                 ?? (hud.ActivityDef >= 0 && !hud.ActivityOwn
-                    ? $"{match.DefinitionName(hud.ActivityDef)} {Mathf.FloorToInt(hud.ActivityProgress * 100)}%"
+                    ? $"{match.DefinitionName(hud.ActivityDef)} {(hud.ActivityProgress >= .999f ? 100 : Mathf.FloorToInt(hud.ActivityProgress * 100))}%"
                     : hud.Factory ? "Idle" : "Build");
             if (total > 0) status += " · Queue " + total;
             Text(status, x, top - 36, 10, shortage != null ? Merah : Redup, "", bw);

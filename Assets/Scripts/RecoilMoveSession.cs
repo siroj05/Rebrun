@@ -187,8 +187,8 @@ namespace Rts.Ui
             string start = File.ReadAllText(Path.Combine(release, map.start));
             string session = $"unity_port={port};unity_token={token};unity_playablez={map.playableZ};" +
                              $"unity_spectator={(spectator ? 1 : 0)};{(slopeTest ? "ujinanjak=1;" : "")}" +
-                             // Squad "[regu]" log off in the player: each Echo is flushed to infolog.txt and the
-                             // 5 s status burst stalled Recoil up to 0.7 s (user 2026-12-16 "knee slide").
+                             // Squad "[regu]" log off in the player: its 5 s status burst stalled Recoil up to 0.7 s
+                             // (user 2026-12-16 "knee slide"). The cause was the console, closed in Tick() since 2026-12-26.
                              "regu_log=0;skenario=";
             start = start.Replace("skenario=", session);
             if (sandbox) start = start.Replace("lawanuji=1;", "lawanuji=0;sandbox=1;");
@@ -272,7 +272,13 @@ namespace Rts.Ui
                     engine = Launch(engineExecutable,
                         $"--config \"{sessionFolder}/bridge.cfg\" --isolation --isolation-dir \"{isolation}\" " +
                         $"--write-dir \"{sessionFolder}\" --only-local --nocolor --hidden \"{sessionFolder}/start.txt\"",
-                        sessionFolder, captureErrors: false);
+                        sessionFolder, captureErrors: false, captureOutput: true);
+                    // Nobody reads the engine's console text, but writing it held up the simulation: it goes out letter by
+                    // letter, and for each one the engine waits for the program behind the hidden console window. While other
+                    // programs kept the processor busy that took ~15 ms a letter, so every line of the AI's minute report
+                    // stopped all units and shots for 6 to 12 s (user 2026-12-26). With our end closed a write returns at
+                    // once. infolog.txt still gets every line.
+                    engine.StandardOutput.Close();
                     // The connect timeout covers the engine only; map preparation has its own limit below.
                     connectedFor.Restart();
                 }

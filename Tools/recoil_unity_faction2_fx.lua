@@ -22,7 +22,7 @@ local blasts = {rts_robot_roket_f2_1 = 20}   -- 88 a rocket, but still a squad's
 local blastProfiles = {}
 local function blastOf(def, style)
     if blasts[def.name] then return blasts[def.name] end
-    if style == "kecil" or style == "smg_biru" or style == "smg_merah" or style == "laser" then return 0 end
+    if style == "kecil" or style == "smg_biru" or style == "smg_merah" or style == "laser" or style == "gentel" then return 0 end
     if style == "artileri" or style == "roket_t2" then return 40 end
     if style == "roket_kecil" then return 10 end
     if style == "rel" then return 20 end           -- a small slug: a hard hit, but no shell that explodes

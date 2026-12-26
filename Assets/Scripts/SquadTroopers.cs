@@ -15,8 +15,9 @@ namespace Rts.Ui
     /// user 2026-12-25: "kalau mati meledak"): its own pieces fly apart, still as one draw call.
     /// A model with a launcher (Bazooka F2: pieces peluncur, magasin, roket_1 to 4, clip "reload") shows the rockets it has
     /// left; Recoil counts them (REGUISI, Tools/recoil_regu.lua).
+    /// Squads that serve one gun together (Machine Gun Team F2) are posed in WeaponCrew.cs instead.
     /// </summary>
-    internal sealed class SquadTroopers : MonoBehaviour
+    internal sealed partial class SquadTroopers : MonoBehaviour
     {
         private const float Predict = .45f, BlendTime = .22f, CorpseTime = 9f, SinkTime = 2.5f, SettleTime = .24f;
 
@@ -677,6 +678,7 @@ namespace Rts.Ui
         /// fallen stay until they sink.</summary>
         internal void Leave()
         {
+            if (crew != null && crew.GoneAt < 0f) { crew.GoneAt = clock - CorpseTime - SinkTime - 1f; crew.Gun.Root.gameObject.SetActive(false); }
             for (int index = 0; index < troopers.Count; index++)
                 if (troopers[index].Alive) Vanish(troopers[index], index);
         }
@@ -892,6 +894,7 @@ namespace Rts.Ui
             Vent = null;
             if (clock - lastShot > .5f) salvo++;
             lastShot = clock;
+            if (crew != null) return CrewShot(source, out muzzle, out trooperIndex);
             Trooper shooter = null;
             float best = float.MaxValue;
             if (explicitSlot >= 0 && explicitSlot < troopers.Count && troopers[explicitSlot].Alive)
@@ -1044,6 +1047,7 @@ namespace Rts.Ui
                 if (clock - orphanedAt > 1.5f) Leave();
                 bool any = false;
                 foreach (var t in troopers) any |= Present(t, dt, Vector3.zero, 0f, heading);
+                if (crew != null) any |= OrphanedGun(dt);
                 if (!any) { Log("corpses gone: squad removed"); Destroy(gameObject); }
                 return;
             }
@@ -1064,7 +1068,8 @@ namespace Rts.Ui
             float target = speed > .3f ? Mathf.Atan2(squadVelocity.x, squadVelocity.z) * Mathf.Rad2Deg : anchor.eulerAngles.y;
             heading = Mathf.MoveTowardsAngle(heading, target, 240f * dt);
             Vector3 future = centre + squadVelocity * Predict;
-            if (hasOffsets) Loosen(dt);
+            if (crew != null) StepCrew(dt, shown);
+            else if (hasOffsets) Loosen(dt);
             foreach (var t in troopers) Present(t, dt, future, speed, heading);
             if (SquadLog.Enabled && statusReal >= nextStatus) { nextStatus = statusReal + 2f; Status(centre, speed); }
         }
@@ -1114,7 +1119,7 @@ namespace Rts.Ui
                 var t = troopers[i];
                 if (!t.Alive) { text.Append($" {i}:dead"); continue; }
                 alive++;
-                Vector3 expected = hasOffsets ? centre + Vector3.Lerp(t.PreviousOffset, t.Offset, Blend) + t.Apart
+                Vector3 expected = crew != null ? t.Position : hasOffsets ? centre + Vector3.Lerp(t.PreviousOffset, t.Offset, Blend) + t.Apart
                     : SlotPoint(centre, heading, t);
                 float off = Flat(t.Position - expected).magnitude;
                 worst = Mathf.Max(worst, off);
@@ -1156,6 +1161,7 @@ namespace Rts.Ui
                 t.Root.position = new Vector3(t.Position.x, surface(t.Position) - sink, t.Position.z);
                 return true;
             }
+            if (crew != null) return true;
 
             Vector3 step;
             if (orphaned)
@@ -1389,7 +1395,7 @@ namespace Rts.Ui
             covered = cover;
             skins ??= GetComponentsInChildren<Renderer>(true);
             foreach (var skin in skins) if (skin != null) skin.forceRenderingOff = cover;
-            if (!cover) foreach (var t in troopers) if (t.Unposed && Drawn(t.Position)) ApplyPose(t);
+            if (!cover && crew == null) foreach (var t in troopers) if (t.Unposed && Drawn(t.Position)) ApplyPose(t);
         }
 
         private void Pose(Trooper t)
@@ -1403,6 +1409,7 @@ namespace Rts.Ui
         {
             using var marker = MarkPose.Auto();
             t.Unposed = false;
+            if (crew != null) return;   // a crew keeps the pose it was last drawn in
             float blend = Blending(t) ? Mathf.Clamp01((clock - t.BlendStart) / t.BlendFor) : 1f;
             // Kick of a rifle fired on the move: the fire clip's own movement on top of the walk.
             float kick = t.Current == t.K.WalkFire && t.K.Fire != null && clock < t.KickUntil ? t.K.Fire.Length - (t.KickUntil - clock) : -1f;
@@ -1512,6 +1519,7 @@ namespace Rts.Ui
         internal string Describe()
         {
             var text = new System.Text.StringBuilder($"[{roster ?? "-"}] ");
+            if (crew != null) text.Append($"crew {crew.At.Front}{crew.At.Gunner}{crew.At.Third} raised {crew.At.Raised:0.00} ");
             foreach (var t in troopers)
                 text.Append(t.Alive ? $"{t.Current?.Name}@{t.Velocity.magnitude:0.0} " : t.Shards != null ? "blown " : $"dead({t.Current?.Name}) ");
             return text.ToString();

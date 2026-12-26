@@ -28,7 +28,8 @@ assets (models, textures, sounds, fonts), which are distributed separately.
 ## Build a standalone game / installer
 
 1. `python Tools/package_recoil_release.py` puts the engine, the prepared game and compiled maps into
-   `Assets/StreamingAssets/Recoil`. Run it again after changing maps or Recoil Lua.
+   `Assets/StreamingAssets/Recoil`. Run it again after changing maps or Recoil Lua. While the source of the modified engine
+   is not public, add `lokal`: a build for this PC only, which the installer refuses.
 2. Unity: `RTS > Build Windows Player` (or batch `-executeMethod Rts.Ui.EditorTools.BuildPlayer.Windows`) →
    `Build/Windows`.
 3. Check: `Build/Windows/experimental.exe -smoketest` starts a match, moves a unit and quits with code 0.

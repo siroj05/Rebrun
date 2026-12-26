@@ -261,15 +261,57 @@ namespace Rts.Ui
         internal void TakeCooked()
         {
             for (int i = cooking.Count - 1; i >= 0; i--)
+                if (cooking[i].Job.IsCompleted) Take(i);
+        }
+
+        private void Take(int i)
+        {
+            cooking[i].Job.Complete();
+            var collider = colliders[cooking[i].Index];
+            collider.sharedMesh = null;
+            collider.sharedMesh = meshes[cooking[i].Index];
+            cooking.RemoveAt(i);
+        }
+
+        // Squares (their west column and south row) that are not drawn: the hatch over a shaft is open there. They move to a second
+        // submesh, for which the renderer has no material. The colliders keep them.
+        private readonly HashSet<int> open = new();
+        private readonly List<int> shown = new(), hidden = new();
+        internal void Open(IReadOnlyList<(int Column, int Row)> squares, bool isOpen)
+        {
+            touched.Clear();
+            foreach (var (c, r) in squares)
             {
-                if (!cooking[i].Job.IsCompleted) continue;
-                cooking[i].Job.Complete();
-                var collider = colliders[cooking[i].Index];
-                collider.sharedMesh = null;
-                collider.sharedMesh = meshes[cooking[i].Index];
-                cooking.RemoveAt(i);
+                if (c < 0 || r < 0 || c >= columns - 1 || r >= rows - 1) continue;
+                if (isOpen ? !open.Add(r * columns + c) : !open.Remove(r * columns + c)) continue;
+                int index = r / Quads * chunksX + c / Quads;
+                if (!touched.Contains(index)) touched.Add(index);
+            }
+            foreach (int index in touched)
+            {
+                // Its collider is cooked from the mesh, on another thread.
+                int waiting = cooking.FindIndex(job => job.Index == index);
+                if (waiting >= 0) Take(waiting);
+                int cx = index % chunksX, cz = index / chunksX, sc = ChunkColumns(cx), sr = ChunkRows(cz);
+                shown.Clear();
+                hidden.Clear();
+                for (int r = 0; r < sr - 1; r++)
+                for (int c = 0; c < sc - 1; c++)
+                {
+                    int a = r * sc + c, b = a + sc;
+                    var list = open.Contains((cz * Quads + r) * columns + cx * Quads + c) ? hidden : shown;
+                    // The same two triangles as in Fill.
+                    list.Add(a); list.Add(b + 1); list.Add(a + 1);
+                    list.Add(a); list.Add(b); list.Add(b + 1);
+                }
+                var mesh = meshes[index];
+                mesh.subMeshCount = hidden.Count > 0 ? 2 : 1;
+                mesh.SetTriangles(shown, 0);
+                if (hidden.Count > 0) mesh.SetTriangles(hidden, 1);
+                mesh.RecalculateBounds();
             }
         }
+        internal int TestOpen => open.Count;
 
         // Before the meshes go away.
         internal void StopCooking()

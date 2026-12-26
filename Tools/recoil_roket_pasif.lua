@@ -7,6 +7,10 @@
 --     the main weapon cannot reach the attacked unit, a move to main-weapon range goes in front of the attack, with
 --     the target locked so every weapon keeps shooting at it on the way; the move is taken out once the main weapon
 --     reaches (or the target dies) and the attack carries on.
+--   * customParams.senjata_dekat of the unit (Heavy Robot F2, 2026-12-26): the number of the weapon it closes in with, its
+--     shotgun, while the others fire on the way. Against buildings weapon 1 is enough.
+--   * the move stance does not matter: lawan_skenario.lua puts every combat unit on Hold when it is finished, the player's too,
+--     so a rule for Hold would keep all of them from closing in (tried and measured 2026-12-26).
 function gadget:GetInfo()
     return {name = "Experimental passive rockets", layer = 0, enabled = true}
 end
@@ -17,8 +21,8 @@ local sp = Spring
 local CMD_ATTACK, CMD_MOVE, CMD_INSERT, CMD_REMOVE = CMD.ATTACK, CMD.MOVE, CMD.INSERT, CMD.REMOVE
 local UNIT = string.byte("u")
 local rocketWeapons = {}
-local passiveDefs = {}   -- unitDefID -> weapon 1 range
-local passiveUnits = {}  -- unitID -> weapon 1 range
+local passiveDefs = {}   -- unitDefID -> range of weapon 1; number and range of the weapon it closes in with
+local passiveUnits = {}  -- unitID -> the same
 local chasing = {}       -- projectile ID -> target unit ID
 local closing = {}       -- unitID -> {tag of the inserted move, target, x, z}
 
@@ -33,7 +37,8 @@ function gadget:Initialize()
     for id, def in pairs(UnitDefs) do
         local main, rockets = def.weapons[1], def.weapons[2]
         if main and rockets and rocketWeapons[rockets.weaponDef] then
-            passiveDefs[id] = WeaponDefs[main.weaponDef].range
+            local near = tonumber(def.customParams.senjata_dekat) or 1
+            passiveDefs[id] = {main = WeaponDefs[main.weaponDef].range, near = near, range = WeaponDefs[def.weapons[near].weaponDef].range}
         end
     end
     if not next(rocketWeapons) then gadgetHandler:RemoveGadget() return end
@@ -64,19 +69,33 @@ function gadget:UnitDestroyed(unit)
     end
 end
 
--- Point on the line from the unit to its target, at 80% of the main weapon's range from the target.
-local function approach(unit, target, main)
+-- Point on the line from the unit to its target. For the main weapon at 80% of its range from the target. A move counts as finished
+-- up to 4 m before its goal, which is too early for a weapon that reaches only 18 m: halfway for that one. The unit stops anyway
+-- as soon as the weapon reaches.
+local function approach(unit, target, range, weapon)
     local ux, _, uz = sp.GetUnitPosition(unit)
     local tx, _, tz = sp.GetUnitPosition(target)
     local dx, dz = ux - tx, uz - tz
     local d = math.max(1, math.sqrt(dx * dx + dz * dz))
-    local x, z = tx + dx / d * main * .8, tz + dz / d * main * .8
+    local away = range * (weapon == 1 and .8 or .5)
+    local x, z = tx + dx / d * away, tz + dz / d * away
     return x, sp.GetGroundHeight(x, z), z, tx, tz
+end
+
+-- May the unit stop closing in? Weapon 1: as soon as it reaches, the engine walks on by itself if the target gets away. Any other
+-- weapon: with a metre to spare, because on the very edge of its range it would lose the target again and again.
+local function near(unit, weapon, target)
+    if weapon == 1 then return sp.GetUnitWeaponTestRange(unit, 1, target) end
+    local ux, _, uz = sp.GetUnitPosition(unit)
+    local _, _, _, tx, ty, tz = sp.GetUnitPosition(target, false, true)
+    local dx, dz = tx - ux, tz - uz
+    local d = math.max(1, math.sqrt(dx * dx + dz * dz))
+    return sp.GetUnitWeaponTestRange(unit, weapon, tx + dx / d * 8, ty, tz + dz / d * 8)
 end
 
 function gadget:GameFrame(frame)
     if frame % 6 ~= 0 then return end
-    for unit, main in pairs(passiveUnits) do
+    for unit, own in pairs(passiveUnits) do
         local cmd, _, tag, p1, p2 = sp.GetUnitCurrentCommand(unit)
         local c = closing[unit]
         if c and not (cmd == CMD_MOVE and tag == c.tag) then
@@ -85,7 +104,7 @@ function gadget:GameFrame(frame)
         end
         if c then
             local done = not sp.ValidUnitID(c.target) or sp.GetUnitIsDead(c.target)
-                or sp.GetUnitWeaponTestRange(unit, 1, c.target)
+                or near(unit, c.weapon, c.target)
             if not done then
                 -- Separate call: `not done and GetUnitPosition()` would keep only its first result.
                 local tx, _, tz = sp.GetUnitPosition(c.target)
@@ -96,13 +115,16 @@ function gadget:GameFrame(frame)
                 sp.GiveOrderToUnit(unit, CMD_REMOVE, {tag}, 0)
                 closing[unit] = nil
             end
-        elseif cmd == CMD_ATTACK and p1 and not p2 and sp.ValidUnitID(p1) and not sp.GetUnitIsDead(p1)
-            and not sp.GetUnitWeaponTestRange(unit, 1, p1) then
-            local x, y, z, tx, tz = approach(unit, p1, main)
-            sp.GiveOrderToUnit(unit, CMD_INSERT, {0, CMD_MOVE, 0, x, y, z}, {"alt"})
-            local _, _, moveTag = sp.GetUnitCurrentCommand(unit)
-            closing[unit] = {tag = moveTag, target = p1, x = tx, z = tz}
-            sp.SetUnitTarget(unit, p1, false, true)
+        elseif cmd == CMD_ATTACK and p1 and not p2 and sp.ValidUnitID(p1) and not sp.GetUnitIsDead(p1) then
+            local weapon, range = own.near, own.range
+            if weapon ~= 1 and UnitDefs[sp.GetUnitDefID(p1)].isImmobile then weapon, range = 1, own.main end
+            if not sp.GetUnitWeaponTestRange(unit, weapon, p1) then
+                local x, y, z, tx, tz = approach(unit, p1, range, weapon)
+                sp.GiveOrderToUnit(unit, CMD_INSERT, {0, CMD_MOVE, 0, x, y, z}, {"alt"})
+                local _, _, moveTag = sp.GetUnitCurrentCommand(unit)
+                closing[unit] = {tag = moveTag, target = p1, x = tx, z = tz, weapon = weapon}
+                sp.SetUnitTarget(unit, p1, false, true)
+            end
         end
     end
 end

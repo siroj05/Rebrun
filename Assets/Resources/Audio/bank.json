@@ -101,6 +101,29 @@
    "weight": 1.0
   },
   {
+   "key": "gentel",
+   "near": [
+    "gentel_1",
+    "gentel_2",
+    "gentel_3",
+    "gentel_4"
+   ],
+   "far": [
+    "gentel_jauh_1",
+    "gentel_jauh_2",
+    "gentel_jauh_3",
+    "gentel_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.72,
+   "full": 36,
+   "range": 270,
+   "gap": 0.07,
+   "pitch": 0.05,
+   "voices": 4,
+   "weight": 0.9
+  },
+  {
    "key": "railgun",
    "near": [
     "railgun_1",
@@ -2294,6 +2317,49 @@
    "weight": 0.8
   },
   {
+   "key": "mg_regu",
+   "near": [
+    "mg_regu"
+   ],
+   "far": [
+    "mg_regu_jauh"
+   ],
+   "loop": true,
+   "hold": 0.18,
+   "gap": 0,
+   "pitch": 0.008,
+   "tail": "mg_regu_ekor",
+   "starts": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "bus": "Weapon",
+   "volume": 0.58,
+   "full": 32,
+   "range": 236,
+   "voices": 3,
+   "weight": 0.8
+  },
+  {
+   "key": "mg_regu_ekor",
+   "near": [
+    "mg_regu_ekor"
+   ],
+   "far": [
+    "mg_regu_ekor_jauh"
+   ],
+   "gap": 0.05,
+   "pitch": 0.008,
+   "bus": "Weapon",
+   "volume": 0.58,
+   "full": 32,
+   "range": 236,
+   "voices": 3,
+   "weight": 0.8
+  },
+  {
    "key": "mesin_kecil_diam",
    "near": [
     "mesin_kecil_diam"
@@ -2648,8 +2714,20 @@
    "hit": "peluru"
   },
   {
+   "weapon": "rts_robot_mg_f2_1",
+   "fire": "mg_regu",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
    "weapon": "rts_robot_penyerbu_f2_mg",
-   "fire": "mg_berat",
+   "fire": "mg_regu",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
+   "weapon": "rts_robot_penyerbu_f2_gentel",
+   "fire": "gentel",
    "fire2": "",
    "hit": "peluru"
   },
@@ -2820,12 +2898,6 @@
    "fire": "artileri_sedang",
    "fire2": "",
    "hit": "artileri"
-  },
-  {
-   "weapon": "rts_robot_artileri_f2",
-   "fire": "roket_kecil",
-   "fire2": "",
-   "hit": "roket_kecil"
   },
   {
    "weapon": "rts_robot_penyerbu_f2_roket",
@@ -3223,15 +3295,6 @@
    "size": 0.9
   },
   {
-   "unit": "robot_artileri_f2",
-   "idle": "mesin_kecil_diam",
-   "move": "mesin_kecil_jalan",
-   "work": "",
-   "death": "mati_robot",
-   "select": "pilih_robot",
-   "size": 0.9
-  },
-  {
    "unit": "robot_penyerbu",
    "idle": "mesin_besar_diam",
    "move": "mesin_besar_jalan",
@@ -3314,6 +3377,15 @@
   },
   {
    "unit": "robot_roket_f2",
+   "idle": "",
+   "move": "",
+   "work": "",
+   "death": "mati_prajurit",
+   "select": "pilih_regu",
+   "size": 1.0
+  },
+  {
+   "unit": "robot_mg_f2",
    "idle": "",
    "move": "",
    "work": "",

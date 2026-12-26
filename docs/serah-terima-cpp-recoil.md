@@ -55,7 +55,7 @@ Hasil di 4v4 AI (375 unit): simulasi dari x1,0 jadi x1,8. AI (`lawan_skenario.lu
 
 ## Menunggu user
 
-- **GPL (keputusan user: pilihan A).** Rilis memakai engine fork, jadi source fork harus publik. User akan membuat repo GitHub publik kosong. Setelah itu: commit fork memakai email noreply GitHub (**tanya user dulu sebelum commit dan push**), isi `FORK_SOURCE_URL` di `Tools/package_recoil_release.py`, lalu build ulang rilis. Paket rilis menolak dibuat selama URL itu masih kosong.
+- **GPL (keputusan user: pilihan A).** Rilis memakai engine fork, jadi source fork harus publik. User akan membuat repo GitHub publik kosong. Setelah itu: commit fork memakai email noreply GitHub (**tanya user dulu sebelum commit dan push**), isi `FORK_SOURCE_URL` di `Tools/package_recoil_release.py`, lalu build ulang rilis. Paket rilis menolak dibuat selama URL itu masih kosong. Untuk dimainkan sendiri di PC ini, pakai `package_recoil_release.py lokal` (sejak 2026-12-26): paketnya diberi tanda `LOCAL-BUILD-DO-NOT-SHARE.txt`, dan `Tools/installer.iss` menolak membuat installer dari situ.
 
 ## Optimasi Unity saat ramai (2026-12-22)
 
@@ -89,6 +89,16 @@ Permintaan user: "1 regu itu dihitung jumlah prajuritnya". `Tools/recoil_batas_u
 ## Belum terpecahkan: Unity beku sesaat
 
 Run `cap26` menit ke-3: satu frame 36 detik, Recoil tetap jalan, tidak ada pesan di log. Mirip kejadian di run `fps19`. Penyebab belum diketahui.
+
+## Simulasi berhenti beberapa detik: konsol tersembunyi (2026-12-26)
+
+Laporan user (.exe): unit dan peluru berhenti 6 sampai 12 detik, sedangkan kamera dan menu tetap jalan.
+
+- **Penyebab:** engine mencetak setiap baris log ke konsol tersembunyinya huruf demi huruf (`fprintf` MinGW ke stdout yang tidak ditampung), dan setiap huruf menunggu giliran program konsol Windows. Kalau prosesor penuh oleh program lain, satu huruf makan ±15 ms. Laporan AI tiap 60 detik panjangnya ±500 huruf per tim, jadi simulasinya berhenti ±7 detik per tim. Waktu itu ada dua tes duel yang jalan di belakang.
+- **Bukti:** dua simulasi yang sama berdampingan dengan prosesor penuh. Yang memakai konsol rata-rata 7,2 detik per baris (terlama 21,7), yang konsolnya ditutup 0,0 ms. Memori yang hampir habis bukan penyebabnya.
+- **Perbaikan:** `RecoilMoveSession.cs` mengarahkan stdout engine ke pipa lalu menutup ujungnya. `infolog.txt` tetap lengkap. Di Unity dengan prosesor penuh: 73 baris log, rata-rata 3,8 ms, terlama 0,03 detik.
+- **Cara membacanya di log:** `[t=…]` maju jauh lebih cepat daripada `[f=…]` dibagi 30, dan selisihnya muncul tepat sesudah baris yang panjang.
+- Macet 0,7 detik karena log regu (2026-12-16) penyebabnya sama.
 
 ## Artileri menembak lurus / tidak sesuai laras (2026-12-22)
 

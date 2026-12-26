@@ -17,6 +17,8 @@ namespace Rts.Ui
             internal string Name;
             internal SoundBank.Sound Fire, Fire2;               // faction 1, faction 2
             internal SoundBank.Sound Ground, Steel, Stone;      // hits: open ground, vehicle or trooper, building
+            internal int Salvo = 1;                             // rounds in one burst
+            internal float SalvoDelay;
         }
 
         internal sealed class UnitSound
@@ -71,7 +73,19 @@ namespace Rts.Ui
                 BattleAudio.Missing.Add("weapon " + p[2]);
                 row = Guess(p[7], F(p[6]), Mathf.Max(.01f, F(p[3])) / Mathf.Max(1f, F(p[4])));
             }
-            weaponSounds[int.Parse(p[1])] = Weapon(p[2], row);
+            var w = weaponSounds[int.Parse(p[1])] = Weapon(p[2], row);
+            (w.Salvo, w.SalvoDelay) = (int.Parse(p[4]), F(p[5]));
+        }
+
+        // A squad serving one gun fires whole bursts: its last round is known, and the loop must not run past it.
+        private readonly Dictionary<int, (int Count, float At)> bursts = new();
+
+        private bool LastOfBurst(int unit, WeaponSound w)
+        {
+            bursts.TryGetValue(unit, out var burst);
+            int count = Time.time - burst.At > w.SalvoDelay * 2.5f ? 1 : burst.Count + 1;
+            bursts[unit] = (count, Time.time);
+            return count >= w.Salvo;
         }
 
         private static WeaponSound Weapon(string name, SoundBank.WeaponRow row)
@@ -122,7 +136,13 @@ namespace Rts.Ui
             if (fire == null) { BattleAudio.Missing.Add("fire " + w.Name); return; }
             bool seen = Spectator || shooter != null && shooter.Visible || Hears(muzzle);
             if (!fire.loop) sound.Play(fire, muzzle, 1f, seen);
-            else if (seen) sound.Automatic((long)int.Parse(p[10]) << 20 | (uint)(weapon & 0xfffff), fire, muzzle);
+            else if (seen)
+            {
+                long key = (long)int.Parse(p[10]) << 20 | (uint)(weapon & 0xfffff);
+                sound.Automatic(key, fire, muzzle);
+                bool burst = shooter?.Definition != null && (shooter.Definition.CrewGun.Length > 0 || TubeRocketUnits.Contains(shooter.Definition.Key));
+                if (burst && LastOfBurst(int.Parse(p[10]), w)) sound.EndAutomatic(key);
+            }
         }
 
         private void SoundLaser(Vector3 from, Vector3 to)
@@ -267,8 +287,10 @@ namespace Rts.Ui
             foreach (var (builderId, _, targetId) in pendingBeams)
             {
                 if (!units.TryGetValue(builderId, out var worker) || !worker.Visible) continue;
+                bool known = units.TryGetValue(targetId, out var target);
+                if (known && target.Host != null && !target.Veiled) continue;     // done: it only waits for the lift
                 if (worker.Definition.Speed <= 0f) { worker.SoundWorked = frame; continue; }
-                Vector3 at = units.TryGetValue(targetId, out var target) ? target.Position : worker.Position;
+                Vector3 at = known ? target.Position : worker.Position;
                 sound.Want(BattleAudio.Loops.Beams, builderId, weldSound, at, 1f);
             }
             sound.EndLoops();

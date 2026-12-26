@@ -70,6 +70,11 @@ namespace Rts.Ui
                     if (high - low < flattest) (flattest, home) = (high - low, at);
                 }
             Note($"{tag} field ({home.x:0}, {home.z:0}), {flattest:0.00} m between its lowest and highest point");
+            yield return PutBuilding(stage, match, key, tag, home, ready);
+        }
+
+        private IEnumerator PutBuilding(Stage stage, Faction2Match match, string key, string tag, Vector3 home, Action<BuildingScene> ready)
+        {
             stage.Look(home, 40f, 55f, 0f);
             yield return new WaitForSecondsRealtime(.7f);
             stage.Spawn(key, 0, home);
@@ -87,12 +92,17 @@ namespace Rts.Ui
         private IEnumerator Photo(BuildingScene b, string name, Vector3 from, float scale, Vector3 target, bool still = true)
         {
             if (still) b.Match.SetPaused(true);
-            var direction = b.Facing * from.normalized;
-            b.View.transform.rotation = Quaternion.LookRotation(-direction, Vector3.up);
-            b.View.transform.position = b.Centre + b.Facing * target + direction * (scale / Mathf.Tan(b.View.fieldOfView * .5f * Mathf.Deg2Rad));
+            Aim(b, from, scale, target);
             yield return new WaitForSecondsRealtime(.35f);
             yield return Capture(b.View, $"{b.Tag}-{name}.png");
             if (still) b.Resume();
+        }
+
+        private static void Aim(BuildingScene b, Vector3 from, float scale, Vector3 target)
+        {
+            var direction = b.Facing * from.normalized;
+            b.View.transform.rotation = Quaternion.LookRotation(-direction, Vector3.up);
+            b.View.transform.position = b.Centre + b.Facing * target + direction * (scale / Mathf.Tan(b.View.fieldOfView * .5f * Mathf.Deg2Rad));
         }
 
         // Numbers and pictures of the model; height: what the pictures aim at.
@@ -134,7 +144,7 @@ namespace Rts.Ui
         }
 
         // Two tanks fire at the gate side and at the right wall; then the building is destroyed.
-        private IEnumerator BuildingHits(BuildingScene b, string shot = "tembak")
+        private IEnumerator BuildingHits(BuildingScene b, string shot = "tembak", float height = 5f)
         {
             var (match, stage) = (b.Match, b.Stage);
             stage.Look(b.Home, 40f, 55f, 180f);
@@ -145,7 +155,7 @@ namespace Rts.Ui
             yield return new WaitForSecondsRealtime(2.5f);
             for (int i = 0; i < 4; i++)
             {
-                yield return Photo(b, $"{shot}{i + 1}", new Vector3(9f, 6f, 10f), 15f, new Vector3(1f, 5f, 1f), false);
+                yield return Photo(b, $"{shot}{i + 1}", new Vector3(9f, 6f, 10f), 15f, new Vector3(1f, height, 1f), false);
                 yield return new WaitForSecondsRealtime(.45f);
             }
             match.SandboxClear(1);
@@ -156,7 +166,7 @@ namespace Rts.Ui
             foreach (float at in new[] { .25f, .8f, 1.6f, 3f, 6f })
             {
                 while (Time.time < start + at) yield return null;
-                yield return Photo(b, $"runtuh-{at * 1000f:0}", new Vector3(9f, 8f, 10f), 20f, new Vector3(0f, 4f, 0f), false);
+                yield return Photo(b, $"runtuh-{at * 1000f:0}", new Vector3(9f, 8f, 10f), 20f, new Vector3(0f, height * .8f, 0f), false);
             }
         }
 

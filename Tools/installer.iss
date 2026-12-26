@@ -4,6 +4,10 @@
 #define GameName "RTS Experimental"
 #define GameVersion "0.1-test"
 #define GameExe "experimental.exe"
+; A package made with "package_recoil_release.py lokal" stays on the developer's PC (GPL: engine source not public yet).
+#if FileExists(SourcePath + "..\Build\Windows\experimental_Data\StreamingAssets\Recoil\LOCAL-BUILD-DO-NOT-SHARE.txt")
+  #error This is a local build. Publish the engine source and package again without "lokal" first.
+#endif
 
 [Setup]
 AppId={{6E0B3B52-6C4B-4D3A-9A0E-7A1E3C2F9B11}

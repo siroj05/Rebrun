@@ -186,6 +186,32 @@ namespace Rts.Ui
             return ground.Level(footprint, covered, glide);
         }
         internal int TestPlants(Rect area) => kitFlora != null ? kitFlora.TestCount(area) : 0;
+
+        // The ground over a shaft is not drawn while its hatch is open (Faction2Match.Hatch). reach: from the centre to the edge of the
+        // hole in eight directions, clockwise from the front of the building. Clicks and heights still find the ground.
+        private readonly List<(int, int)> squares = new();
+        internal void OpenGround(Vector3 centre, float yaw, float[] reach, bool open)
+        {
+            if (groundChunks == null) return;
+            squares.Clear();
+            float grid = terrainData.grid, west = -terrainData.width * .5f - centre.x, south = -terrainData.depth * .5f - centre.z;
+            float far = Mathf.Max(reach) * 1.1f;
+            for (int r = Mathf.FloorToInt((-far - south) / grid); r <= Mathf.FloorToInt((far - south) / grid); r++)
+            for (int c = Mathf.FloorToInt((-far - west) / grid); c <= Mathf.FloorToInt((far - west) / grid); c++)
+            {
+                float x = west + c * grid, z = south + r * grid;
+                bool apart = false;
+                for (int i = 0; i < 8 && !apart; i++)
+                {
+                    // The corner of the square that is nearest in this direction.
+                    float angle = (yaw + i * 45f) * Mathf.Deg2Rad, right = Mathf.Sin(angle), front = Mathf.Cos(angle);
+                    apart = Mathf.Min(x * right, (x + grid) * right) + Mathf.Min(z * front, (z + grid) * front) >= reach[i];
+                }
+                if (!apart) squares.Add((c, r));
+            }
+            groundChunks.Open(squares, open);
+        }
+        internal int TestOpenSquares => groundChunks?.TestOpen ?? 0;
         internal void LeaveGround(Rect footprint) => ground?.Leave(footprint);
         /// <summary>Recoil's ground: the map without the level ground under buildings.</summary>
         internal float NaturalHeight(Vector3 position) => HeightIn(ground?.Natural ?? terrainData.heights, position.x, position.z);

@@ -119,7 +119,7 @@ namespace Rts.Ui
             // Launcher, distance to the shelled ground, half height of the picture.
             (string Key, float Range, float Scale)[] launchers =
             {
-                ("artileri_roket_t2_f1", 52f, 19f), ("artileri_roket_t2_f2", 52f, 19f), ("robot_artileri_f2", 40f, 15f),
+                ("artileri_roket_t2_f1", 52f, 19f), ("artileri_roket_t2_f2", 52f, 19f),
                 ("tank_mbt_t2_f2", 26f, 12f),
             };
             Vector3 centre = new(-356f, 0f, -140f);

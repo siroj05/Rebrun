@@ -29,7 +29,18 @@ namespace Rts.Ui
             internal Material[][] Original;
             internal float Target, Shown, Flash = -1f;
             internal Bounds Bounds;
-            internal float Cut => Mathf.Lerp(Bounds.min.y - .05f, Bounds.max.y + .05f, Shown);
+            // A slab with posts on it gets most of the time, not a fifth of it.
+            internal float Slab;
+            internal float Cut
+            {
+                get
+                {
+                    const float most = .7f;
+                    float from = Bounds.min.y - .05f, to = Bounds.max.y + .05f, top = from + Slab;
+                    if (Slab <= 0f) return Mathf.Lerp(from, to, Shown);
+                    return Shown < most ? Mathf.Lerp(from, top, Shown / most) : Mathf.Lerp(top, to, (Shown - most) / (1f - most));
+                }
+            }
         }
 
         private sealed class Beam
@@ -80,6 +91,7 @@ namespace Rts.Ui
                 }
                 Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
                 foreach (var point in points) (min, max) = (Vector3.Min(min, point), Vector3.Max(max, point));
+                min.y = Mathf.Max(min.y, -.5f);   // a shaft in the ground takes no part in this
                 (low, size) = (min, Vector3.Max(max - min, Vector3.one * .1f));
                 float cell = Mathf.Min(size.y / High, size.x / Wide, size.z / Long);
                 for (int i = 0; i < corners.Count; i += 3)
@@ -90,7 +102,7 @@ namespace Rts.Ui
                         for (int k = 0; k <= steps - j; k++)
                         {
                             var point = a + b * ((float)j / steps) + c * ((float)k / steps);
-                            filled[Cell(Row(point.y), Across(point.x), Column(point.z))] = true;
+                            if (point.y >= low.y) filled[Cell(Row(point.y), Across(point.x), Column(point.z))] = true;
                         }
                 }
                 // A height without anything takes over the one below it.
@@ -223,6 +235,7 @@ namespace Rts.Ui
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
             }
             site.Bounds = ModelBounds(site);
+            site.Slab = Slab(model, site.Bounds);
             sites[model] = site;
         }
 
@@ -254,6 +267,18 @@ namespace Rts.Ui
                 if (!any) (bounds, any) = (renderer.bounds, true);
                 else bounds.Encapsulate(renderer.bounds);
             }
+            return AboveGround(bounds, site.Model);
+        }
+
+        // How high the slab is that everything else of a building stands on (Barracks T2 F2: its click box is only that high), 0 for others.
+        private static float Slab(Transform model, Bounds bounds) =>
+            model.TryGetComponent(out BoxCollider box) && box.size.y + .1f < bounds.size.y * .5f ? box.size.y + .1f : 0f;
+
+        // Without the shaft of a building that reaches down into the ground (Barracks T2 F2).
+        private static Bounds AboveGround(Bounds bounds, Transform model)
+        {
+            float floor = model.position.y;
+            if (bounds.min.y < floor - 1f) bounds.min = new Vector3(bounds.min.x, floor, bounds.min.z);
             return bounds;
         }
 
@@ -320,7 +345,7 @@ namespace Rts.Ui
             {
                 beam = beams[(builder, target)] = new Beam { Origin = NanoPiece(builder), Target = target };
                 beam.End = ScanFace(beam, builder.position).Centre;
-                if (kind == Work.Build) beam.Shape = ShapeOf(target);
+                if (kind == Work.Build || Slab(target, WorldBounds(target)) > 0f) beam.Shape = ShapeOf(target);
                 if (builder.TryGetComponent(out beam.Arms))
                 {
                     beam.Ends = new Vector3[beam.Arms.Count];
@@ -417,6 +442,8 @@ namespace Rts.Ui
                 bounds = WorldBounds(beam.Target);
                 height = bounds.center.y;
                 beam.Height = bounds.extents.y * .5f;
+                // On the slab itself, not in the air between the posts on it.
+                if (Slab(beam.Target, bounds) is > 0f and var slab) (height, beam.Height) = (bounds.min.y + slab * .75f, slab * .15f);
             }
             Vector3 toward = new Vector3(from.x - bounds.center.x, 0f, from.z - bounds.center.z);
             toward = toward.sqrMagnitude > .01f ? toward.normalized : Vector3.forward;
@@ -441,7 +468,7 @@ namespace Rts.Ui
                 if (!any) (bounds, any) = (renderer.bounds, true);
                 else bounds.Encapsulate(renderer.bounds);
             }
-            return bounds;
+            return AboveGround(bounds, target);
         }
 
         private void DrawBeams(float deltaTime)

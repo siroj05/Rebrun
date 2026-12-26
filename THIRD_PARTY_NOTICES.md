@@ -69,3 +69,9 @@ artist, Patrick Wagesreither.
 
 The soldiers with the four-tube launcher of the Faction II Anti-Armour Squad are an original 3D model based on the
 drawing "Ballsplitter BS1" by the same artist, Patrick Wagesreither.
+
+The machine gun of the Faction II Machine Gun Team is an original 3D model based on the drawing "Spheregrinder BMG" by
+the same artist, Patrick Wagesreither.
+
+The Faction II Heavy Robot is an original 3D model based on the drawing "Block Armored Catso" by the same artist,
+Patrick Wagesreither.

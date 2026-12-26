@@ -22,6 +22,7 @@ local previousCycle = {}
 local previousRoster = {}
 local previousFacing = {}
 local previousMagazine = {}
+local previousCrew = {}
 local forgetPieces            -- defined next to pieces()
 -- Units in sight at the previous snapshot. The trooper roster (in-LOS rules param) is resent whenever a squad comes
 -- back into sight, so Unity never keeps troopers that fell in the fog (user 2026-12-20: squad "rontok semua").
@@ -177,7 +178,8 @@ local function catalog()
         send(table.concat({"DEF", id, def.name, title, def.speed, def.metalCost, def.energyCost,
             table.concat(options, ","), range, minimum, def.sightDistance or 0, def.radarDistance or 0,
             def.iconType or "default", tonumber(cp.regu) or 0, cp.regu_jenis or "", cp.regu_model or "", cp.solo_infantry or "",
-            cp.regu_lebar or "", def.radarDistanceJam or def.jammerRadius or 0, def.xsize or 0, def.zsize or 0}, "|"))
+            cp.regu_lebar or "", def.radarDistanceJam or def.jammerRadius or 0, def.xsize or 0, def.zsize or 0,
+            cp.regu_awak or ""}, "|"))   -- model of the gun that the whole squad serves (Tools/recoil_awak.lua)
         driveRig(id, def)
         send(hudData.Card(def))
         for _, option in ipairs(options) do add(option) end
@@ -655,7 +657,7 @@ local function snapshot(frame)
             c.frame = frame
             send(c[13])
             if sight == 1 then
-                if not losBefore[unit] then previousRoster[unit], previousFacing[unit], previousMagazine[unit] = nil, nil, nil end
+                if not losBefore[unit] then previousRoster[unit], previousFacing[unit], previousMagazine[unit], previousCrew[unit] = nil, nil, nil, nil end
                 losNow[unit] = true
                 pieces(unit, id, seen)
                 -- Squad troopers' health, one digit each (Tools/recoil_regu.lua): REGU|unit|digits.
@@ -676,6 +678,12 @@ local function snapshot(frame)
                     previousMagazine[unit] = magazine
                     send("REGUISI|" .. unit .. "|" .. magazine)
                 end
+                -- A squad that serves one gun (Tools/recoil_awak.lua): where it stands, how far it is set up, who does what.
+                local crew = sp.GetUnitRulesParam(unit, "regu_awak")
+                if crew and previousCrew[unit] ~= crew then
+                    previousCrew[unit] = crew
+                    send("REGUAWAK|" .. unit .. "|" .. crew)
+                end
                 local kind, target = workTarget(unit)
                 if kind then send("BEAM|" .. unit .. "|" .. kind .. "|" .. target) end
             end
@@ -691,7 +699,7 @@ local function snapshot(frame)
         end
     end
     for unit in pairs(previousPieces) do
-        if not seen[unit] then forgetPieces(unit); previousCycle[unit], previousRoster[unit] = nil, nil; previousFacing[unit], previousMagazine[unit] = nil, nil end
+        if not seen[unit] then forgetPieces(unit); previousCycle[unit], previousRoster[unit] = nil, nil; previousFacing[unit], previousMagazine[unit], previousCrew[unit] = nil, nil, nil end
     end
     for unit, c in pairs(previousUnit) do
         if c.frame ~= frame then previousUnit[unit] = nil end

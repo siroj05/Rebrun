@@ -35,11 +35,29 @@ namespace Rts.Ui
 
         static MapEditorCheck()
         {
-            EditorApplication.delayCall += () =>
+            EditorApplication.delayCall += StartIfAsked;
+            // Tools/ceklis/unity.py queues several stages for one launch: the next one starts once Play Mode has ended.
+            EditorApplication.playModeStateChanged += change =>
             {
-                if (!EditorApplication.isPlayingOrWillChangePlaymode && File.Exists(RequestPath))
-                    EditorApplication.isPlaying = true;
+                if (change == PlayModeStateChange.EnteredEditMode) EditorApplication.delayCall += StartIfAsked;
             };
+        }
+
+        private static void StartIfAsked()
+        {
+            if (!EditorApplication.isPlayingOrWillChangePlaymode && File.Exists(RequestPath))
+                EditorApplication.isPlaying = true;
+        }
+
+        // Makes the first line of the queue the next request.
+        private static bool NextRequest()
+        {
+            string queue = Path.Combine(Folder, "editor-check-queue.txt");
+            var lines = File.Exists(queue) ? File.ReadAllLines(queue).Where(line => line.Length > 0).ToArray() : Array.Empty<string>();
+            if (lines.Length == 0) return false;
+            File.WriteAllText(RequestPath, lines[0]);
+            File.WriteAllLines(queue, lines.Skip(1));
+            return true;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -79,13 +97,15 @@ namespace Rts.Ui
             Application.runInBackground = true;   // the project setting is off: without this the check stands still while another window is in front
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("tanah" or "loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekartilerif2" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "raiderf2" or "swarmf2" or "railf2" or "hqf2" or "barracksf2" or "vehiclef2" or "prajuritf2" or "bazookaf2" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("tanah" or "loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "raiderf2" or "swarmf2" or "railf2" or "heavyf2" or "hqf2" or "barracksf2" or "vehiclef2" or "barrackst2" or "prajuritf2" or "bazookaf2" or "mgf2" or "mgregu" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             yield return Guarded(Stages(ui));
             foreach (string error in errors) Note("ERROR " + error);
-            Note(errors.Count == 0 ? "DONE no errors" : $"DONE {errors.Count} errors");
+            int bad = report.Count(line => line.StartsWith("ERROR"));   // with those the stages write themselves: they were left out until 2026-12-26
+            Note(bad == 0 ? "DONE no errors" : $"DONE {bad} errors");
+            File.WriteAllLines(Path.Combine(Folder, $"laporan-{request.stage}.txt"), report);
             Destroy(gameObject);
-            if (request.quit) EditorApplication.Exit(errors.Count == 0 ? 0 : 3);
+            if (request.quit && !NextRequest()) EditorApplication.Exit(bad == 0 ? 0 : 3);
             else EditorApplication.isPlaying = false;
         }
 
@@ -122,7 +142,6 @@ namespace Rts.Ui
             if (request.stage is "efeksenapan" && ui != null) yield return RifleFxRun(ui);
             if (request.stage is "efekbazooka" && ui != null) yield return BazookaFxRun(ui);
             if (request.stage is "efekroketpod" && ui != null) yield return PodRocketFxRun(ui);
-            if (request.stage is "efekartilerif2" && ui != null) yield return ArtF2FxRun(ui);
             if (request.stage is "efekbenturan" && ui != null) yield return ImpactFxRun(ui);
             if (request.stage is "efekmeriam" && ui != null) yield return CannonFxRun(ui);
             if (request.stage is "efektingkat" && ui != null) yield return BlastTierRun(ui);
@@ -170,11 +189,15 @@ namespace Rts.Ui
             if (request.stage is "raiderf2" && ui != null) yield return RaiderF2Run(ui);
             if (request.stage is "swarmf2" && ui != null) yield return SwarmRobotF2Run(ui);
             if (request.stage is "railf2" && ui != null) yield return RailSkirmisherF2Run(ui);
+            if (request.stage is "heavyf2" && ui != null) yield return HeavyRobotF2Run(ui);
             if (request.stage is "hqf2" && ui != null) yield return HqF2Run(ui);
             if (request.stage is "barracksf2" && ui != null) yield return BarracksF2Run(ui);
             if (request.stage is "vehiclef2" && ui != null) yield return VehicleFactoryF2Run(ui);
+            if (request.stage is "barrackst2" && ui != null) yield return BarracksT2F2Run(ui);
             if (request.stage is "prajuritf2" && ui != null) yield return SquadF2Run(ui, "robot_infanteri_f2", "regu-f2", "prajurit-f2-demo.json");
             if (request.stage is "bazookaf2" && ui != null) yield return SquadF2Run(ui, "robot_roket_f2", "bazooka-f2", "bazooka-f2-demo.json");
+            if (request.stage is "mgf2" && ui != null) yield return CrewF2Run(ui);
+            if (request.stage is "mgregu" && ui != null) yield return SquadF2Run(ui, "robot_mg_f2", "mg-f2", "mg-f2-demo.json");
             if (request.stage is "tanah" && ui != null) yield return BuildingGroundRun(ui);
             if (request.stage is "tanahlaga") yield return BuildingGroundBattle();
             if (request.stage is "mediumtank" && ui != null) yield return RiotTankRun(ui, "medium_tank", "mg", "medium-f1");
@@ -552,77 +575,6 @@ namespace Rts.Ui
             stats = combat.TestPodRocketFx();
             Note($"POD_ROCKET RTS stats: total={stats.TotalShots}, blasts={stats.ActiveBlasts}, smokes={stats.ActiveSmokes}, missiles={stats.FlyingMissiles}, groundLights={stats.GroundFlashes}");
             yield return Capture(world.View, "efek-roketpod-rts.png");
-            world.Suspended = false;
-        }
-
-        // Live Play Mode check for Faction 2 Rocket Artillery Walker firing VFX (robot_artileri_f2):
-        // verifies elevated 42-deg ignition + downward backblast & ground splash + rolling dust + 3D barrage rockets + lights.
-        private IEnumerator ArtF2FxRun(RtsInterface ui)
-        {
-            ui.TestStartSandbox("puncakedit");
-            var watch = Stopwatch.StartNew();
-            Faction2Match match = null;
-            while (watch.Elapsed.TotalSeconds < 120 && (match == null || !match.Loaded))
-            {
-                match = ui.TestMatch;
-                if (match?.LoadError != null) break;
-                yield return null;
-            }
-            if (match == null || !match.Loaded)
-                throw new InvalidOperationException("Artillery F2 VFX test could not load: " + match?.LoadError);
-
-            var world = match.GetComponent<GalanganPathTest>();
-            var combat = match.GetComponent<CombatEffects>();
-            int Def(string key) => match.SandboxCatalog().First(entry => entry.Key == key).Id;
-            Vector2 ScreenOf(Vector3 point)
-            {
-                point.y = world.SurfaceHeight(point);
-                var screen = world.View.WorldToScreenPoint(point);
-                return new Vector2(screen.x, screen.y);
-            }
-            void Spawn(string key, int team, Vector3 point)
-            {
-                match.ArmSpawn(Def(key), team, 1);
-                match.Click(ScreenOf(point), false, false);
-                match.Click(ScreenOf(point), true, false);
-            }
-
-            var artA = new Vector3(-368f, 0f, -128.0f);
-            var artB = new Vector3(-368f, 0f, -135.0f);
-            var targetAt = new Vector3(-324f, 0f, -131.5f);
-            Pose(world.View, world.SurfaceHeight, new Vector3(-348f, 0f, -131.5f), 34f, 55f, 15f);
-            yield return new WaitForSecondsRealtime(.6f);
-            Spawn("robot_artileri_f2", 0, artA);
-            Spawn("robot_artileri_f2", 0, artB);
-            Spawn("pabrik_t2_kendaraan_f2", 1, targetAt);
-
-            world.Suspended = true;
-            Pose(world.View, world.SurfaceHeight, (artA + artB) * .5f + Vector3.right * 2.5f, 11.5f, 40f, 28f);
-            var deadline = Time.realtimeSinceStartup + 28f;
-            (int TotalShots, int ActiveBlasts, int ActiveSmokes, int FlyingRockets, int GroundFlashes) stats = default;
-            while (Time.realtimeSinceStartup < deadline)
-            {
-                stats = combat.TestArtF2Fx();
-                if (stats.TotalShots >= 3 && stats.ActiveBlasts >= 1 && stats.FlyingRockets >= 2 && stats.GroundFlashes >= 1) break;
-                yield return null;
-            }
-            Note($"ART_F2 CLOSE stats: total={stats.TotalShots}, blasts={stats.ActiveBlasts}, smokes={stats.ActiveSmokes}, rockets={stats.FlyingRockets}, groundLights={stats.GroundFlashes}");
-            if (stats.TotalShots == 0 || stats.GroundFlashes == 0)
-                throw new InvalidOperationException("Artillery F2 VFX or ground lights did not trigger in Play Mode");
-            yield return Capture(world.View, "efek-artilerif2-dekat.png");
-
-            // 0.45 s later: full mid-salvo ripple with 3D barrage rockets climbing & ground backblast dust billowing
-            yield return new WaitForSecondsRealtime(.45f);
-            stats = combat.TestArtF2Fx();
-            Note($"ART_F2 FLIGHT stats: total={stats.TotalShots}, blasts={stats.ActiveBlasts}, smokes={stats.ActiveSmokes}, rockets={stats.FlyingRockets}, groundLights={stats.GroundFlashes}");
-            yield return Capture(world.View, "efek-artilerif2-terbang.png");
-
-            // Wide 55-deg RTS camera framing walkers, backblast ground glow, and parallel barrage ribbons
-            Pose(world.View, world.SurfaceHeight, new Vector3(-354f, 0f, -131.5f), 28f, 55f, 15f);
-            yield return new WaitForSecondsRealtime(.20f);
-            stats = combat.TestArtF2Fx();
-            Note($"ART_F2 RTS stats: total={stats.TotalShots}, blasts={stats.ActiveBlasts}, smokes={stats.ActiveSmokes}, rockets={stats.FlyingRockets}, groundLights={stats.GroundFlashes}");
-            yield return Capture(world.View, "efek-artilerif2-rts.png");
             world.Suspended = false;
         }
 
@@ -3642,7 +3594,7 @@ namespace Rts.Ui
         // a sequence of close shots per kind while it walks.
         private IEnumerator GaitRun()
         {
-            const string kinds = "robot_infanteri,robot_infanteri_f2,robot_roket,robot_roket_f2,robot_skirmisher,robot_skirmisher_f2,robot_anti_swarm,robot_anti_swarm_f2,robot_artileri,robot_artileri_f2,robot_raider,robot_penyerbu,robot_penyerbu_f2,robot_assault_t2_f2,robot_assault_t2_f1";
+            const string kinds = "robot_infanteri,robot_infanteri_f2,robot_roket,robot_roket_f2,robot_skirmisher,robot_skirmisher_f2,robot_anti_swarm,robot_anti_swarm_f2,robot_artileri,robot_raider,robot_penyerbu,robot_penyerbu_f2,robot_assault_t2_f2,robot_assault_t2_f1";
             Environment.SetEnvironmentVariable("EXPERIMENTAL_PARADE", kinds);
             Faction2Match match;
             try { match = Faction2Match.Create(false, mapKey: "puncakedit", mapTitle: "Green Peak"); }
@@ -3665,7 +3617,7 @@ namespace Rts.Ui
                     var found = list.FirstOrDefault(u => u.Key == key && u.Team == 0);
                     if (found.Key == null) { Note($"GAIT missing {key}"); break; }
                     // The four-legged Artillery Robot is 2.2 m tall and steps slowly: wider frame, longer gap.
-                    bool big = key is "robot_artileri" or "robot_artileri_f2" or "robot_raider" or "robot_penyerbu" or "robot_penyerbu_f2" or "robot_assault_t2_f2" or "robot_assault_t2_f1";
+                    bool big = key is "robot_artileri" or "robot_raider" or "robot_penyerbu" or "robot_penyerbu_f2" or "robot_assault_t2_f2" or "robot_assault_t2_f1";
                     Pose(world.View, world.SurfaceHeight, found.Position + Vector3.up * (big ? 1f : .6f), big ? 3.6f : 1.6f, big ? 24f : 14f, 90f);
                     yield return new WaitForSecondsRealtime(big ? .6f : .13f);
                     yield return Capture(world.View, $"gait-{key}-{shot}.png");
@@ -3677,7 +3629,7 @@ namespace Rts.Ui
             yield return new WaitForSecondsRealtime(1f);
         }
 
-        // Slope test scenario (Skirmish menu SLOPE TEST): Rocket Artillery Robots F2 climb the biggest slope on Green Peak.
+        // Slope test scenario (Skirmish menu SLOPE TEST): Riot Robots F2 and Artillery Robots F1 climb the biggest slope on Green Peak.
         // Side shots at three moments of the climb, plus the camera position the match starts with.
         private IEnumerator SlopeRun()
         {
@@ -3697,7 +3649,7 @@ namespace Rts.Ui
                 yield return new WaitForSecondsRealtime(wait);
                 match.TestUnits(list);
                 Note($"SLOPE t={watch.Elapsed.TotalSeconds:0} gait {match.TestGaitInfo()}");
-                foreach (var key in new[] { "robot_artileri_f2", "robot_artileri" })
+                foreach (var key in new[] { "robot_riot_f2", "robot_artileri" })
                 {
                     var found = list.FirstOrDefault(u => u.Key == key && u.Team == 0);
                     if (found.Key == null) { Note($"SLOPE missing {key}"); continue; }
@@ -3908,7 +3860,7 @@ namespace Rts.Ui
         }
 
         // v3 HUD in a real skirmish started from the menu: screen captures (UI included) for several selections.
-        // Sandbox (Skirmish menu SANDBOX): spawn our Rocket Artillery Robots and an enemy tank with clicks, walk the
+        // Sandbox (Skirmish menu SANDBOX): spawn our Rail Skirmishers and an enemy tank with clicks, walk the
         // robots (procedural legs), remove them again. Screenshots with the sandbox panel.
         // Mixed squad (2 rockets + 3 machine guns, test unit uji_regu_campuran) in the sandbox: fight, lose both rocket
         // troopers (test hook), walk to the Command Core and check they come back as rocket troopers.
@@ -4976,7 +4928,7 @@ namespace Rts.Ui
             Note($"SANDBOX catalog {catalog.Count}: {string.Join(", ", catalog.Select(c => c.Key))}");
             int Def(string key) => catalog.FirstOrDefault(c => c.Key == key).Id;
             var centre = new Vector2(Screen.width * .5f, Screen.height * .45f);
-            match.ArmSpawn(Def("robot_artileri_f2"), 0, 2);
+            match.ArmSpawn(Def("robot_skirmisher_f2"), 0, 2);
             match.Click(centre, false, false);
             match.ArmSpawn(Def("medium_tank_f2"), 1, 1);
             match.Click(centre + new Vector2(Screen.width * .18f, 0f), false, false);
@@ -4984,20 +4936,20 @@ namespace Rts.Ui
             yield return new WaitForSecondsRealtime(5f);
             var list = new List<(string Key, int Team, Vector3 Position, bool Visible)>();
             match.TestUnits(list);
-            Note($"SANDBOX spawned: ours {list.Count(u => u.Key == "robot_artileri_f2" && u.Team == 0)} robot_artileri_f2, "
+            Note($"SANDBOX spawned: ours {list.Count(u => u.Key == "robot_skirmisher_f2" && u.Team == 0)} robot_skirmisher_f2, "
                 + $"enemy {list.Count(u => u.Key == "medium_tank_f2" && u.Team == 1)} medium_tank_f2, armed {match.SpawnDef}");
             yield return ScreenShot("sandbox-spawn.png", true);
-            match.TestSelect("robot_artileri_f2");
+            match.TestSelect("robot_skirmisher_f2");
             match.Click(centre - new Vector2(Screen.width * .2f, Screen.height * .1f), true, false);
             yield return new WaitForSecondsRealtime(3f);
             Note($"SANDBOX walking: {match.TestGaitInfo()}");
             yield return ScreenShot("sandbox-walk.png", true);
-            match.TestSelect("robot_artileri_f2");
+            match.TestSelect("robot_skirmisher_f2");
             match.SandboxRemoveSelected();
             match.SandboxClear(1);
             yield return new WaitForSecondsRealtime(3f);
             match.TestUnits(list);
-            Note($"SANDBOX after remove: ours {list.Count(u => u.Key == "robot_artileri_f2" && u.Team == 0)}, "
+            Note($"SANDBOX after remove: ours {list.Count(u => u.Key == "robot_skirmisher_f2" && u.Team == 0)}, "
                 + $"enemy {list.Count(u => u.Team == 1)} units ({string.Join(",", list.Where(u => u.Team == 1).Select(u => u.Key))})");
         }
 

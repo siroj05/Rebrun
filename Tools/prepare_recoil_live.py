@@ -392,14 +392,6 @@ def prepare_artillery_robot(game, defs_code):
         for file in (source / folder).iterdir():
             shutil.copy2(file, game / folder / file.name)
     (game / "gamedata/robot_artileri-rig.lua").write_text(ARTILLERY_ROBOT_RIG, encoding="utf-8")
-    source = PROJECT / "Tools/recoil_units/robot_artileri_f2"
-    for folder in ("objects3d", "unittextures", "unitpics"):
-        for file in (source / folder).iterdir():
-            shutil.copy2(file, game / folder / file.name)
-    # F2: the rocket pods (laras) tilt up to aim; no barrel kick, just a short shove per rocket.
-    (game / "gamedata/robot_artileri_f2-rig.lua").write_text(ARTILLERY_ROBOT_RIG.replace(
-        "jarak = 2.4, pulih = 5", "jarak = .5, pulih = 8").replace("Artillery Robot F1", "Rocket Artillery Robot F2")
-        .replace("fraksi-1/robot-artileri-f1", "fraksi-2/robot-artileri-f2"), encoding="utf-8")
     # Its own minimum range (15 m) in place of the shared 30 m: the unit script's aim and the arc gadget's target check.
     for path, old, new in (
         ("scripts/unit_fraksi1.lua", "    if distant and jarak < lontar.jarakMin then return end\n",
@@ -409,11 +401,6 @@ def prepare_artillery_robot(game, defs_code):
          "    return x ~= nil and tx ~= nil and (tx - x)^2 + (tz - z)^2 >= lontar.jarakMin^2, priority\n",
          "    local min = tonumber(WeaponDefs[weapon].customParams.jarak_min) or lontar.jarakMin\n"
          "    return x ~= nil and tx ~= nil and (tx - x)^2 + (tz - z)^2 >= min^2, priority\n"),
-        # F2 lobber whose base has no entry in rig_fraksi1 (Rocket Artillery Robot): keep its own rig's fire limits
-        # instead of the +-10 deg fallback for direct-fire tanks, or it never fires.
-        ("scripts/unit_fraksi1.lua",
-         "if dasarNama and not tembakSaatDiam then batasTembak = rigF1[dasarNama] or {min = -10, max = 10} end\n",
-         "if dasarNama and not tembakSaatDiam then batasTembak = rigF1[dasarNama] or (distant and rig) or {min = -10, max = 10} end\n"),
         ("gamedata/ikon_unit.lua", '    robot_skirmisher = "robot",\n',
          '    robot_skirmisher = "robot",\n    robot_artileri = "artileri",\n'),
     ):
@@ -456,36 +443,6 @@ do
         maxslope = 28, maxwaterdepth = 0}
     table.insert(units.pabrik_robot.buildOptions, "robot_artileri")
     table.insert(fraksi.armor.ringan, "robot_artileri")
-
-    -- Faction II version: Rocket Artillery Robot (model blender-assets/fraksi-2/robot-artileri-f2, Gemini 2026-12-09).
-    -- Mirror of the F1 mortar (same range, cost and damage per second), different rhythm: a salvo of 8 small
-    -- rockets that scatter over 2 m every 9 s. Walks at the Blender demo speed, so Unity plays the demo walk 1:1.
-    local f2 = salin(def)
-    f2.name, f2.description = "Rocket Artillery Robot", "Walking rocket battery. Salvo of 8. Minimum range: 15 m"
-    f2.objectname, f2.buildpic = "robot-artileri-f2.glb", "robot-artileri-f2.png"
-    f2.health, f2.speed = 280, 1.46 * elmo
-    f2.footprintx, f2.footprintz, f2.movementclass = 3, 3, "robot_artileri_f2"
-    f2.collisionvolumescales, f2.collisionvolumeoffsets = "22 22 22", "0 11 0"
-    f2.customparams = {duduki = "1", turret_speed = "80", lontar = "1", ganti_moncong = "tembak",
-        dasar = "robot_artileri", fraksi = "2"}
-    f2.weapons = {{name = "rts_robot_artileri_f2", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}}
-    units.robot_artileri_f2 = f2
-    local salvo = salin(weapon)
-    salvo.name, salvo.reloadtime, salvo.burst, salvo.burstrate = "Rocket Salvo", 9, 8, .15
-    salvo.damage = {default = 22, berat = 18, bangunan = 22}
-    salvo.areaofeffect = 4 * elmo
-    salvo.craterareaofeffect, salvo.cratermult = 14, 2
-    salvo.model = "fx-tracer-roket-kecil.glb"
-    salvo.customparams.fx_jejak = "roket_kecil"
-    salvo.customparams.skala_benturan = ".6"
-    salvo.customparams.volume_tembak, salvo.customparams.volume_bentur = 4, 3
-    salvo.customparams.sebaran = tostring(2 * elmo)
-    weapons.rts_robot_artileri_f2 = salvo
-    movement[#movement + 1] = {name = "robot_artileri_f2", footprintx = 3, footprintz = 3, speedmodclass = 1,
-        maxslope = 28, maxwaterdepth = 0}
-    table.insert(units.pabrik_robot_f2.buildOptions, "robot_artileri_f2")
-    padananF2.robot_artileri_f2 = "robot_artileri"
-    table.insert(fraksi.armor.ringan, "robot_artileri_f2")
 end
 """, 1)
 
@@ -619,6 +576,10 @@ AT_GRENADE = dict(base="rts_meriam_medium", name="Anti-Tank Grenade Launcher", d
                   vs=dict(berat=2.4, bangunan=1.3),
                   lua="weapon.weaponvelocity, weapon.areaofeffect, weapon.edgeeffectiveness = 28 * elmo, 5 * elmo, .35"
                         "; weapon.customparams.regu_lontar, weapon.customparams.fx_unity = '1', 'granat'")
+# Heavy machine gun of the Machine Gun Team F2, served by the whole squad (Tools/recoil_awak.lua): 10 rounds a second in bursts,
+# the next burst `reload` seconds after the start of the last one. PROPOSAL (2026-12-26): four hits fell an infantryman (125 HP).
+MG_F2 = dict(base="rts_robot_infanteri", name="Heavy Machine Gun", damage=32, reload=2.5, range=33, burst=(14, .1), spread=1.0,
+             lua="weapon.avoidfriendly = false")   # its rounds pass between friends, as those of every squad
 SQUADS = [
     # Run speed 4.5 m/s for every squad: the Blender run clips were redone with a 2.1 m stride (Gemini, user
     # 2026-12-13: "semua regu kenapa larinya pelan"), so the squad still moves 1:1 with its clip.
@@ -693,6 +654,15 @@ SQUADS = [
          speed=4.5, wide=1.15,
          members=[dict(model="bazooka-f2", count=2, hp=150, weapon=BAZOOKA_F2, rear=True),
                   dict(model="prajurit-f2", count=3, hp=125, weapon=dict(RIFLE_F2, damage=2.8, range=26))]),
+    # Machine Gun Team F2 (user 2026-12-26: "regu senapan mesin", three men, in the Barracks slot the Rocket Artillery Robot left;
+    # the Heavy Assault Robot stays). Model and motion: blender-assets/regu-senapan-mesin-f2, packed by its paket_mg_f2.py. `gun` =
+    # the model they carry: the squad walks, turns, sets up and fires as one crew (Tools/recoil_awak.lua, WeaponCrew.cs in Unity).
+    # No `dasar`: it has no counterpart in Faction I. PROPOSAL, from duels against one squad of the same price (Tools/ceklis/
+    # uji_sergap.lua): set up and attacked from the front it wins about 8 of 10, from the side 2 of 10 against rifles, from behind
+    # or while it walks almost none.
+    dict(key="robot_mg_f2", base="robot_infanteri_f2", factory="pabrik_robot_f2", name="Machine Gun Team", gun="mg-f2",
+         description="Heavy machine gun. Sets up before firing", armour="ringan", iron=240, energy=670,
+         seconds=18, speed=3, turn=75, members=[dict(model="prajurit-f2", count=3, hp=160, weapon=MG_F2)]),
 ]
 
 SQUAD_SCRIPT = """-- Squad unit script (Tools/prepare_recoil_live.py). Recoil fires from here, but Tools/recoil_regu.lua replaces
@@ -705,7 +675,7 @@ function script.QueryWeapon() return aim end
 function script.AimWeapon() return true end
 function script.Killed() return 1 end
 -- Called via Spring.UnitScript.CallAsUnit from Tools/recoil_regu.lua to position each member relative to the squad.
-function SetKenaOffset(i, dx, dz)
+function SetKenaOffset(i, dx, dz, dy)
     local p = kena[i]
     if p == nil then
         p = piece("kena_" .. i) or false
@@ -714,7 +684,18 @@ function SetKenaOffset(i, dx, dz)
     if p then
         Move(p, x_axis, dx)
         Move(p, z_axis, dz)
+        if dy then Move(p, y_axis, dy) end
     end
+end
+"""
+
+# A crew with one gun: Tools/recoil_awak.lua aims and fires, so the engine's own weapon never does. It also keeps the muzzle, from
+# which Recoil looks for targets, where the gun is.
+SQUAD_CREW_SCRIPT = SQUAD_SCRIPT.replace("function script.AimWeapon() return true end", "function script.AimWeapon() return false end") + """
+function SetMuzzle(dx, dy, dz)
+    Move(aim, x_axis, dx)
+    Move(aim, y_axis, dy)
+    Move(aim, z_axis, dz)
 end
 """
 
@@ -801,6 +782,7 @@ def prepare_squads(game, defs_code):
     assert anchor in defs_code, "defs.lua changed in v3"
     (game / "scripts/regu.lua").write_text(SQUAD_SCRIPT, encoding="utf-8")
     (game / "scripts/regu_magasin.lua").write_text(SQUAD_MAGAZINE_SCRIPT, encoding="utf-8")
+    (game / "scripts/regu_awak.lua").write_text(SQUAD_CREW_SCRIPT, encoding="utf-8")
     lua = []
     for squad in SQUADS:
         key, members = squad["key"], squad["members"]
@@ -811,13 +793,14 @@ def prepare_squads(game, defs_code):
         kinds = [w_idx for w_idx, m in ordered for _ in range(m["count"])]
         hps = [m["hp"] for _, m in ordered for _ in range(m["count"])]
         stationary = ["1" if m["weapon"].get("stationary") else "0" for m in members]
-        for m in members:
-            source = PROJECT / "Tools/recoil_units" / m["model"].replace("-", "_")
+        gun = squad.get("gun")
+        for model in [m["model"] for m in members] + ([gun] if gun else []):
+            source = PROJECT / "Tools/recoil_units" / model.replace("-", "_")
             for folder in ("objects3d", "unittextures", "unitpics"):
                 for file in (source / folder).iterdir():
                     shutil.copy2(file, game / folder / file.name)
-        # The squad's own Recoil model: the first member's model plus one hit box per trooper.
-        lead = members[0]["model"]
+        # The squad's own Recoil model: the first member's model (or the crew's gun) plus one hit box per trooper.
+        lead = gun or members[0]["model"]
         shutil.copy2(game / "objects3d" / f"{lead}.glb", game / "objects3d" / f"regu-{key}.glb")
         shutil.copy2(game / "objects3d" / f"{lead}.glb.lua", game / "objects3d" / f"regu-{key}.glb.lua")
         add_squad_hitboxes(game / "objects3d" / f"regu-{key}.glb", size, *squad.get("hitbox", (1.0, 2.0)),
@@ -825,7 +808,7 @@ def prepare_squads(game, defs_code):
         if not squad.get("replace"):
             ikon_code = ikon_code.replace(old, old + f'    {key} = "robot",\n', 1)
         # Click area grows with the formation (about 2.6 m between troopers).
-        across = max(3, round(3.6 * squad.get("wide", 1.0) * (1 + (2 * size) ** .5) * 8))
+        across = 72 if gun else max(3, round(3.6 * squad.get("wide", 1.0) * (1 + (2 * size) ** .5) * 8))
         tall = max(18, round(squad.get("hitbox", (1.0, 2.0))[1] * 8))
         weapon_lua, weapon_list = [], []
         for i, m in enumerate(members, 1):
@@ -833,7 +816,7 @@ def prepare_squads(game, defs_code):
             assert w["base"] != "rts_robot_infanteri" or "vs" in w or w["name"] in SMALL_ARMS, f'{w["name"]}: SMALL_ARMS'
             name = f"rts_{key}_{i}"
             box = w.get("magazine")
-            burst = (1, .1) if box else (m["count"], round(w["reload"] * .9 / m["count"], 4))
+            burst = (1, .1) if box else w["burst"] if gun else (m["count"], round(w["reload"] * .9 / m["count"], 4))
             weapon_list.append(f'{{name = "{name}", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360}}')
             weapon_lua.append(f"""
     local weapon = salin(weapons.{w["base"]})
@@ -864,9 +847,9 @@ def prepare_squads(game, defs_code):
 do
     local def = {start}
     def.name, def.description = "{squad["name"]}", "{squad["description"]}"
-    def.objectname, def.buildpic, def.script = "regu-{key}.glb", "{lead}.png", "{"regu_magasin.lua" if any("magazine" in m["weapon"] for m in members) else "regu.lua"}"
+    def.objectname, def.buildpic, def.script = "regu-{key}.glb", "{lead}.png", "{"regu_awak.lua" if gun else "regu_magasin.lua" if any("magazine" in m["weapon"] for m in members) else "regu.lua"}"
     def.health, def.metalcost, def.energycost, def.buildtime = {sum(hps)}, {squad["iron"]}, {squad["energy"]}, {squad["seconds"]} * fps
-    def.speed, def.maxacc, def.turnrate = {squad["speed"]} * elmo, 6 * elmo / (fps * fps), 240 * 65536 / (360 * fps)
+    def.speed, def.maxacc, def.turnrate = {squad["speed"]} * elmo, {3 if gun else 6} * elmo / (fps * fps), {squad.get("turn", 240)} * 65536 / (360 * fps)
     def.footprintx, def.footprintz, def.movementclass = 3, 3, "regu_{key}"
     def.collisionvolumescales, def.collisionvolumeoffsets = "{across} {tall} {across}", "0 {tall // 2} 0"
     -- Hits land on the troopers' own boxes (kena_* pieces; Tools/recoil_regu.lua turns the others off).
@@ -877,7 +860,11 @@ do
         regu_diam = "{",".join(stationary)}"}}
     -- A Faction 2 unit keeps its F1 counterpart and faction (gamedata/fraksi.lua, AI roles in LuaRules/ai).
     def.customparams.dasar, def.customparams.fraksi = old.dasar, old.fraksi{f'''
-    def.customparams.regu_lebar = "{squad["wide"]}"   -- formation scale (SquadTroopers.Slots, Tools/recoil_regu.lua)''' if "wide" in squad else ""}
+    def.customparams.regu_lebar = "{squad["wide"]}"   -- formation scale (SquadTroopers.Slots, Tools/recoil_regu.lua)''' if "wide" in squad else ""}{f'''
+    -- One crew with one gun (Tools/recoil_awak.lua). It holds its ground: left alone it must not pack up to chase somebody. With the
+    -- gun on their shoulders they need a step or two to stop.
+    def.customparams.regu_awak, def.customparams.dasar, def.movestate, def.turninplaceanglelimit = "{gun}", nil, 0, 30
+    def.maxdec = 5 * elmo / (fps * fps)''' if gun else ""}
     def.weapons = {{{", ".join(weapon_list)}}}
     def.corpse, def.featuredefs = nil, nil
     units.{key} = def{"".join(weapon_lua)}
@@ -929,29 +916,22 @@ return {
 }
 """
 
-ASSAULT_ROBOT_F2_RIG = """-- Rig Heavy Assault Robot F2 (experimental). Model: blender-assets/fraksi-2/robot-penyerbu-f2 (Gemini, 2026-12-10).
--- Two legs, walked by Unity's RobotGait (gait clip). Script: scripts/robot_penyerbu_f2.lua (machine gun + rocket pod).
-return {min = -10, max = 30, max_roket = 40, hentak_laras = 1.0, hentak_roket = 1.5}
-"""
-
-
 def prepare_assault_robot(game, defs_code):
     """Heavy Assault Robot F1, only in experimental (user 2026-12-10: "lanjutin camo dan bangkai dan integrasi game").
     Six-legged frontline robot between the Medium and the Heavy Tank, slow (2.5 m/s, the Blender demo speed), long
-    cannon. Faction II counterpart robot_penyerbu_f2 (biped, machine gun + rocket pod). Both leave a wreck (-bangkai.glb).
+    cannon. Its Faction II counterpart is the Heavy Robot (prepare_heavy_robot_f2). Leaves a wreck (-bangkai.glb).
     Model, textures and build picture come from Tools/recoil_units/robot_penyerbu. Returns defs.lua with the unit added."""
-    for unit in ("robot_penyerbu", "robot_penyerbu_f2"):
-        source = PROJECT / "Tools/recoil_units" / unit
-        for folder in ("objects3d", "unittextures", "unitpics"):
-            for file in (source / folder).iterdir():
-                shutil.copy2(file, game / folder / file.name)
+    source = PROJECT / "Tools/recoil_units/robot_penyerbu"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
     (game / "gamedata/robot_penyerbu-rig.lua").write_text(ASSAULT_ROBOT_RIG, encoding="utf-8")
-    (game / "gamedata/robot_penyerbu_f2-rig.lua").write_text(ASSAULT_ROBOT_F2_RIG, encoding="utf-8")
+    # The script of the first Heavy Assault Robot F2 (Gemini, 2026-12-10). The Tech 2 walkers and Main Battle Tanks still run on it.
     shutil.copy2(PROJECT / "Tools/recoil_penyerbu_f2.lua", game / "scripts/robot_penyerbu_f2.lua")
     for path, old, new in (
         ("gamedata/ikon_unit.lua", '    robot_skirmisher = "robot",\n',
          '    robot_skirmisher = "robot",\n    robot_penyerbu = "robot",\n'),
-        ("LuaRules/ai/militer.lua", '    robot_roket = "assault",', '    robot_roket = "assault", robot_penyerbu = "assault",'),
+        ("LuaRules/ai/militer.lua", '    robot_roket = "assault",', '    robot_roket = "assault", robot_penyerbu = "assault", robot_mg_f2 = "riot",'),
     ):
         file = game / path
         code = file.read_text(encoding="utf-8-sig")
@@ -990,38 +970,78 @@ do
         maxslope = 28, maxwaterdepth = 0}
     table.insert(units.pabrik_robot.buildOptions, "robot_penyerbu")
     table.insert(fraksi.armor.berat, "robot_penyerbu")
+end
+""", 1)
 
-    -- Faction II counterpart (user 2026-12-10: "buat bangkai dan integrasi ke fraksi 2"; stats approved: "setuju"). Same body stats; Claude's
-    -- proposal for the weapons: left machine gun (24 DPS, best against light) plus right rocket pod (24 DPS, a little
-    -- more against heavy), about the F1 cannon's 47 DPS. Two legs, own script for the shared torso.
-    local f2 = salin(def)
-    f2.objectname, f2.buildpic = "robot-penyerbu-f2.glb", "robot-penyerbu-f2.png"
-    f2.description = "Armoured bipedal frontline walker. Machine gun and rocket pod"
-    f2.script = "robot_penyerbu_f2.lua"
-    f2.movementclass = "robot_penyerbu_f2"
-    f2.collisionvolumescales, f2.collisionvolumeoffsets = "34 30 30", "0 15 0"
-    f2.customparams.dasar, f2.customparams.fraksi = "robot_penyerbu", "2"
-    f2.weapons = {
-        {name = "rts_robot_penyerbu_f2_mg", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
-        {name = "rts_robot_penyerbu_f2_roket", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
-    }
-    units.robot_penyerbu_f2 = f2
-    local mg = salin(weapons.rts_pengintai)
-    mg.name, mg.range, mg.reloadtime = "Shoulder Machine Gun", 32 * elmo, 2.5
-    mg.burst, mg.burstrate = 10, .1
-    mg.damage = {default = 6, berat = 3, bangunan = 3}
-    weapons.rts_robot_penyerbu_f2_mg = mg
-    local roket = salin(weapons.rts_robot_roket_f2)
-    roket.name, roket.range, roket.reloadtime = "Shoulder Rocket Pod", 40 * elmo, 5
-    roket.burst, roket.burstrate = 6, .15
-    roket.damage = {default = 20, berat = 25, bangunan = 24}
-    -- Passive homing rocket (user 2026-12-11: "roketnya pelan dan mengincar"). Proposal: 22 m/s instead of 45-56,
-    -- steady speed, 4 s of fuel; Tools/recoil_roket_pasif.lua bursts it when its target dies.
-    roket.customparams.roket_pasif = "1"
-    roket.weaponVelocity, roket.startvelocity, roket.weaponacceleration, roket.flighttime = 22 * elmo, 22 * elmo, 0, 4
-    weapons.rts_robot_penyerbu_f2_roket = roket
+
+def prepare_heavy_robot_f2(game, defs_code):
+    """Heavy Robot F2 (user 2026-12-26, blender-assets/heavy-robot-64: "bikin robot kaya di gambar itu gantiin heavy robot yang lama,
+    dia punya senjata mg dan shotgun dan pelontar roket kecil"). A walker built after a drawing, packaged 1:1 by paket_heavy_f2.py.
+    It takes the place of the Heavy Assault Robot F2 (Gemini, 2026-12-10) and keeps its key, so the AI treats it as before. Must be
+    called right before prepare_assault_robot: each step inserts after the same anchor, so this code then runs after the
+    Faction I robot it copies. Returns defs.lua with the unit added."""
+    source = PROJECT / "Tools/recoil_units/robot_penyerbu_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(source / "robot_penyerbu_f2-rig.lua", game / "gamedata/robot_penyerbu_f2-rig.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_robot_heavy_f2.lua", game / "scripts/robot_heavy_f2.lua")
+    anchor = 'table.insert(units.pabrik_robot.buildOptions, "robot_skirmisher")\n'
+    assert anchor in defs_code, "defs.lua changed in v3"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Heavy Robot F2 in place of the Heavy Assault Robot F2 (2026-12-26). Cost, build time, health, speed, sight and
+-- armour are the old one's, which are the Faction I robot's (user 2026-12-10: "setuju"). Three weapons instead of two: the damage
+-- of machine gun and rockets goes down a little and the shotgun makes up for it close by. Claude's proposal, tuned with duels.
+do
+    local elmo, fps = 8, 30
+    local function salin(t)
+        if type(t) ~= "table" then return t end
+        local hasil = {}
+        for k, v in pairs(t) do hasil[k] = salin(v) end
+        return hasil
+    end
+    local def = salin(units.robot_penyerbu)
+    def.name, def.description = "Heavy Robot", "Machine gun, shotgun and small rockets"
+    def.objectname, def.buildpic, def.script = "robot-penyerbu-f2.glb", "robot-penyerbu-f2.png", "robot_heavy_f2.lua"
+    def.corpse, def.featuredefs = nil, nil
+    def.movementclass = "robot_penyerbu_f2"
     movement[#movement + 1] = {name = "robot_penyerbu_f2", footprintx = 3, footprintz = 3, speedmodclass = 1,
         maxslope = 28, maxwaterdepth = 0}
+    -- the body with its arms, without the reach of the barrels and the launchers on the roof: 4 x 2.75 m, 4.25 m tall
+    def.collisionvolumetype, def.collisionvolumescales, def.collisionvolumeoffsets = "Box", "32 34 22", "0 0 0"
+    -- senjata_dekat: it walks on until weapon 3 reaches, and fires the other two on the way (Tools/recoil_roket_pasif.lua)
+    def.customparams.dasar, def.customparams.fraksi, def.customparams.senjata_dekat = "robot_penyerbu", "2", "3"
+    -- The shotgun shoots at the target of the machine gun, once that is near enough.
+    def.weapons = {
+        {name = "rts_robot_penyerbu_f2_mg", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
+        {name = "rts_robot_penyerbu_f2_roket", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360},
+        {name = "rts_robot_penyerbu_f2_gentel", onlytargetcategory = "DARAT", mainDir = "0 0 1", maxAngleDif = 360, slaveTo = 1},
+    }
+    units.robot_penyerbu_f2 = def
+    local mg = salin(weapons.rts_pengintai)
+    mg.name, mg.range, mg.reloadtime = "Arm Machine Gun", 32 * elmo, 2.5
+    mg.burst, mg.burstrate = 10, .1
+    mg.damage = {default = 5, berat = 2.5, bangunan = 2.5}
+    mg.customparams = mg.customparams or {}
+    mg.customparams.target_terdekat = "1"
+    weapons.rts_robot_penyerbu_f2_mg = mg
+    -- Eight pellets that spread by 4.4 degrees: all of them hit a tank at 18 m, about half of them a squad.
+    local gentel = salin(mg)
+    gentel.name, gentel.range, gentel.reloadtime = "Arm Shotgun", 18 * elmo, 2.4
+    gentel.burst, gentel.burstrate, gentel.projectiles, gentel.sprayangle, gentel.accuracy = 1, nil, 8, 800, 0
+    gentel.damage = {default = 10, berat = 5, bangunan = 5}
+    gentel.customparams.target_terdekat, gentel.customparams.fx_unity = nil, "gentel"
+    weapons.rts_robot_penyerbu_f2_gentel = gentel
+    -- Passive homing rockets like those of the old robot (user 2026-12-11: "roketnya pelan dan mengincar"): 22 m/s, 4 s of fuel. The
+    -- tubes are fixed to the torso, so a rocket leaves in the direction of its tube and turns towards the target (radius 5 m).
+    local roket = salin(weapons.rts_robot_roket_f2)
+    roket.name, roket.range, roket.reloadtime = "Small Rockets", 40 * elmo, 5
+    roket.burst, roket.burstrate = 6, 4 / fps
+    roket.damage = {default = 17, berat = 21, bangunan = 20}
+    roket.customparams.roket_pasif = "1"
+    roket.weaponVelocity, roket.startvelocity, roket.weaponacceleration, roket.flighttime = 22 * elmo, 22 * elmo, 0, 4
+    roket.fixedLauncher, roket.leadLimit, roket.turnrate = true, 0, 45000
+    weapons.rts_robot_penyerbu_f2_roket = roket
     table.insert(units.pabrik_robot_f2.buildOptions, "robot_penyerbu_f2")
     padananF2.robot_penyerbu_f2 = "robot_penyerbu"
     table.insert(fraksi.armor.berat, "robot_penyerbu_f2")
@@ -1466,7 +1486,8 @@ do
     smg.customparams.fx_unity = "smg_biru"      -- Unity: white-blue tracer (user: "warna tracer putih kebiruan")
     smg.customparams.target_terdekat = "1"
     weapons.rts_artileri_roket_t2_f1_smg = smg
-    local w = salin(weapons.rts_robot_artileri_f2)
+    local w = salin(weapons.rts_robot_artileri)
+    w.model = "fx-tracer-roket-kecil.glb"
     w.name, w.range, w.reloadtime, w.burst, w.burstrate = "Rocket Barrage", 200 * elmo, 20, 15, .2
     w.damage = {default = 60, berat = 50, bangunan = 70}
     -- 14 m across (7 m radius, 35% at the edge): bigger than the Medium Artillery's 8 m so a salvo spread over
@@ -2158,14 +2179,20 @@ end
 
 def riot_robot_ai_patches():
     """AI production of the Riot Robot F2: the weight the Riot Tank has in the vehicle list, now in the robot list. Faction II's
-    vehicle factory can no longer build its riot unit, so its list keeps only what it can build. After t2_ai_patches (bisaDibuat)."""
+    vehicle factory can no longer build its riot unit, so its list keeps only what it can build. The same goes for the Barracks,
+    because Faction II has no artillery robot any more (user 2026-12-26). After t2_ai_patches (bisaDibuat)."""
     return [
         ("""    {nama = "robot_infanteri", dasar = 2, lawanBerat = 0, lawanRingan = .3},
 """, """    {nama = "robot_riot_f2", dasar = 1, lawanBerat = 0, lawanRingan = 0, antiGerombolan = true, lawanRaider = .25},
+    -- Machine Gun Team F2 (2026-12-26, proposal): a few of them, more against visible infantry and light vehicles.
+    {nama = "robot_mg_f2", dasar = 1, lawanBerat = 0, lawanRingan = .25, maks = 4, porsi = .15},
     {nama = "robot_infanteri", dasar = 2, lawanBerat = 0, lawanRingan = .3},
 """),
         ("""    local bobotKendaraan = versiBobot(tim, bobotKendaraan)
 """, """    local bobotKendaraan = bisaDibuat(pabrik, versiBobot(tim, bobotKendaraan))
+"""),
+        ("""    local bobotRobot = versiBobot(tim, bobotRobot)
+""", """    local bobotRobot = bisaDibuat(pabrikRobot, versiBobot(tim, bobotRobot))
 """),
     ]
 
@@ -2449,7 +2476,8 @@ do
         return hasil
     end
     local elmo, fps = 8, 30
-    local def = salin(units.robot_penyerbu_f2)
+    local def = salin(units.robot_penyerbu)
+    def.script = "robot_penyerbu_f2.lua"
     def.name, def.description = "Assault Walker", "Tech 2 frontline walker. Twin autocannon and rocket pods"
     def.objectname, def.buildpic = "robot-assault-t2-f2.glb", "robot-assault-t2-f2.png"
     def.health, def.metalcost, def.energycost, def.buildtime = 3600, 700, 2800, 45 * fps
@@ -2490,7 +2518,7 @@ def prepare_t2_factory(game, defs_code):
     build pad with three nano emitters, no doors (blender-assets/fraksi-1/pabrik-t2-robot-f1, Gemini). Built by the
     Faction I Engineer Bot; about 5x the Tech 1 Robot Factory like BAR. No build options yet: Tech 2 units come later.
     Leaves a wreck (pabrik-t2-robot-bangkai.glb). Returns defs.lua with the factory added."""
-    for unit in ("pabrik_t2_robot", "pabrik_t2_kendaraan", "pabrik_t2_robot_f2", "pabrik_t2_kendaraan_f2"):
+    for unit in ("pabrik_t2_robot", "pabrik_t2_kendaraan", "pabrik_t2_kendaraan_f2"):      # the fourth: prepare_barracks_t2_f2
         source = PROJECT / "Tools/recoil_units" / unit
         for folder in ("objects3d", "unittextures", "unitpics"):
             for file in (source / folder).iterdir():
@@ -2553,6 +2581,32 @@ end
 """, 1)
 
 
+def prepare_barracks_t2_f2(game, defs_code):
+    """Tech 2 Barracks F2 (user 2026-12-26: "lanjutin buat barracks t2 fraksi 2", blender-assets/barracks-t2-f2) in place of the
+    open-pad Advanced Robot Factory F2 of prepare_t2_factory. The user's idea: a lift sunk into the ground, the hatch opens when a
+    robot is done. Same key and file names, so the AI and everything else that asks for the factory find it. Cost, health, build
+    time, footprint, yard and the time each robot takes stay. New: robots are made 8 m under the hatch, which opens only when they
+    are done (recoil_lift_f2.lua holds the last step back until the lift is up), and shells hit the slab (mins/maxs in the
+    .glb.lua). Returns defs.lua with the changes."""
+    source = PROJECT / "Tools/recoil_units/pabrik_t2_robot_f2"
+    for folder in ("objects3d", "unittextures", "unitpics"):
+        for file in (source / folder).iterdir():
+            shutil.copy2(file, game / folder / file.name)
+    shutil.copy2(PROJECT / "Tools/recoil_barracks_t2_f2.lua", game / "scripts/barracks_t2_f2.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_lift_f2.lua", game / "LuaRules/Gadgets/experimental_lift.lua")
+    anchor = 'VFS.Include("gamedata/unit/riot_tank.lua")(units, weapons, fraksi.armor, padananF2)\n'
+    assert anchor in defs_code, "defs.lua changed in v3 (riot_tank include)"
+    return defs_code.replace(anchor, anchor + """
+-- Experimental: Barracks T2 F2 in place of the Advanced Robot Factory F2 (2026-12-26), a lift under a hatch instead of an open pad.
+-- The way up takes 4 s after a robot is done; the work goes 10 % faster, so a robot takes as long as before.
+do
+    local def = units.pabrik_t2_robot_f2
+    def.name, def.description = "Barracks T2", "Tech 2. Builds advanced robots underground and lifts them up"
+    def.script, def.workerTime, def.customParams.lift = "barracks_t2_f2.lua", 33, "1"
+end
+""", 1)
+
+
 def assault_robot_ai_patches():
     """AI production of the Heavy Assault Robot (BARb "assault"): steady weight that grows with the economy, a little
     more per visible heavy enemy, at most 6. Each faction builds its own version. The `hanyaF1` flag stays available
@@ -2572,7 +2626,8 @@ def assault_robot_ai_patches():
 
 def artillery_robot_ai_patches():
     """AI production of the Artillery Robot, BARb "artillery" role: small routine weight, more per visible enemy
-    defence tower, hard limit 10, and at most 20 % of the army's iron (BARb max_percent .20). Each faction builds its own version (F2: Rocket Artillery Robot)."""
+    defence tower, hard limit 10, and at most 20 % of the army's iron (BARb max_percent .20). Faction I
+    only: Faction II's was removed (user 2026-12-26), and bisaDibuat drops what a factory cannot build."""
     return [
         ("""    {nama = "robot_infanteri", dasar = 2, lawanBerat = 0, lawanRingan = .3},
 """, """    {nama = "robot_artileri", dasar = .5, lawanBerat = 0, lawanRingan = 0, lawanMenara = .5, maks = 10,
@@ -3108,8 +3163,10 @@ end
     defs_code = prepare_mbt_t2_f2(game, defs_code)
     defs_code = prepare_assault_t2_f1(game, defs_code)
     defs_code = prepare_assault_t2_f2(game, defs_code)
+    defs_code = prepare_heavy_robot_f2(game, defs_code)
     defs_code = prepare_assault_robot(game, defs_code)
     defs_code = prepare_t2_factory(game, defs_code)
+    defs_code = prepare_barracks_t2_f2(game, defs_code)
     defs_code = prepare_rocket_artillery_t2(game, defs_code)
     defs_code = prepare_rocket_artillery_t2_f2(game, defs_code)
     defs_code = prepare_riot_tank_f1(game, defs_code)
@@ -3142,13 +3199,11 @@ end)()
 -- F2 versions follow the same factor. Crater multiplier is divided by the factor so craters keep their depth.
 for name, factor in pairs({
         rts_artileri_ringan = 125 / 70, rts_medium_artileri = 95 / 75, rts_medium_artileri_f2 = 95 / 75,
-        rts_robot_artileri = 150 / 120, rts_robot_artileri_f2 = 150 / 120}) do
+        rts_robot_artileri = 150 / 120}) do
     local weapon = source.weapondefs[name]
     for kelas, damage in pairs(weapon.damage) do weapon.damage[kelas] = damage * factor end
     if weapon.cratermult then weapon.cratermult = weapon.cratermult / factor end
 end
--- Rocket Salvo F2 scatters a little less (2 m -> 1.5 m): it did about 10 damage per rocket against moving tanks.
-source.weapondefs.rts_robot_artileri_f2.customparams.sebaran = tostring(1.5 * 8)
 -- No reclaim and no wrecks (user 2026-12-19: "hapus sistem reclaim, kalau unit hancur tanpa bangkai"): every unit
 -- blows apart and leaves nothing, no unit can reclaim, and no remaining feature can be reclaimed.
 for _, unit in pairs(source.unitdefs) do
@@ -3323,6 +3378,7 @@ return {{
     if os.environ.get("EXPERIMENTAL_MENGALAH", "1") != "0":  # 0 = off, for before/after tests
         shutil.copy2(PROJECT / "Tools/recoil_mengalah.lua", game / "LuaRules/Gadgets/experimental_mengalah.lua")
     shutil.copy2(PROJECT / "Tools/recoil_formation.lua", game / "LuaRules/experimental_formation.lua")
+    shutil.copy2(PROJECT / "Tools/recoil_awak.lua", game / "LuaRules/experimental_awak.lua")
     shutil.copy2(PROJECT / "Tools/recoil_unity_hud.lua", game / "LuaUI/experimental_hud.lua")
     shutil.copy2(PROJECT / "Tools/recoil_unity_faction2_fx.lua", game / "LuaRules/Gadgets/experimental_fx.lua")
     if os.environ.get("EXPERIMENTAL_DIAG_PROFIL") == "1":  # engine profiler timers, analysis only
@@ -3383,7 +3439,7 @@ end
     if os.environ.get("EXPERIMENTAL_PARADE"):
         prepare_parade(game, os.environ["EXPERIMENTAL_PARADE"])
     # Slope test scenario (menu: SLOPE TEST): always installed, active only with modoption ujinanjak=1.
-    prepare_slope_walk(game, "robot_artileri_f2,robot_artileri")
+    prepare_slope_walk(game, "robot_riot_f2,robot_artileri")
     if slope_test:
         start = start.replace("ekonomi=1;", "ekonomi=1;ujinanjak=1;", 1)
     # Sandbox (Skirmish menu: SANDBOX): always installed, active only with modoption sandbox=1. No opponent AI.
@@ -4106,7 +4162,7 @@ if __name__ == "__main__":
     parser.add_argument("--spectator", action="store_true")
     parser.add_argument("--players", type=int, choices=(2, 4, 8), default=2)
     parser.add_argument("--sandbox", action="store_true", help="sandbox: spawn any unit, no opponent AI")
-    parser.add_argument("--slope-test", action="store_true", help="slope test scenario (Rocket Artillery Robot F2)")
+    parser.add_argument("--slope-test", action="store_true", help="slope test scenario (Riot Robot F2, Artillery Robot F1)")
     parser.add_argument("--factions", default=None, help="one digit per team, 1 or 2, e.g. 12")
     parser.add_argument("--map", default="galangan",
                         help="galangan, or any folder in Assets/Resources/PathTest with a Map.json")

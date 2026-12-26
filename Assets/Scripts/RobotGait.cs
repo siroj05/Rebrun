@@ -235,7 +235,7 @@ namespace Rts.Ui
 
         // ----- Keyframed walk (Blender demo played 1:1) -----
         // A unit with Resources/Faction2/Gaits/<model>.json walks with the poses exported from its Blender demo
-        // (blender-assets/fraksi-2/robot-artileri-f2/ekspor_jalan_artileri_f2.py) instead of the procedural rule
+        // (e.g. blender-assets/skirmisher-railgun-f2/ekspor_jalan_rail.py) instead of the procedural rule
         // (user 2026-12-09: "cara jalan harus sama persis ketika di game"; the procedural legs looked bad on them).
         // The pose is looked up by distance walked (clip `dist` table), so every foot lands where it does in Blender.
         // Slopes (user: "mainin elevasinya kalau ada tanjakan"): the hull tilts with part of the slope, each leg is

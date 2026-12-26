@@ -2,6 +2,7 @@
 
 Run once on the development PC before building the player (no Python on the player's PC):
     python Tools/package_recoil_release.py [map keys...]      (default: every map in RtsUi/Maps.json)
+    python Tools/package_recoil_release.py lokal [map keys...]  (a build for this PC only, see LOCAL_NOTICE)
 Output: Assets/StreamingAssets/Recoil (read-only at run time). RecoilMoveSession writes start.txt and
 bridge.cfg per match into a write folder under the user's local app data. Port, token, playable depth and
 spectator go in through MODOPTIONS; the scenario (iron fields, starts) is picked by the skenario modoption.
@@ -17,6 +18,15 @@ from test_recoil_paths import ENGINE, FORK_ENGINE, PROJECT, WORK, map_dimensions
 # GPL (user decision 2026-12-21, option A): the release ships our Recoil fork, so its source must be public. Fill in
 # the public repository of the fork (branch experimental) before packaging it; the script refuses otherwise.
 FORK_SOURCE_URL = ""
+# The GPL asks for the source once the program is handed to somebody else, so a build that stays on the developer's PC
+# may be made before that. "lokal" on the command line says so and marks the package; Tools/installer.iss refuses it.
+LOCAL_MARK = "LOCAL-BUILD-DO-NOT-SHARE.txt"
+LOCAL_NOTICE = """Local test build. Do not give this folder, the game or an installer made from it to anybody else.
+
+It contains a modified build of the Recoil engine (GNU General Public License v2 or later) whose source code is not
+public yet. Publish the source first (docs/serah-terima-cpp-recoil.md), fill in FORK_SOURCE_URL in
+Tools/package_recoil_release.py and package again without "lokal".
+"""
 SOURCE_NOTICE = """This game runs on a modified build of the Recoil engine (spring-headless.exe and its files in this folder).
 Recoil is free software under the GNU General Public License v2 or later; see doc/ for the license texts and AUTHORS.
 
@@ -44,14 +54,14 @@ def map_keys():
     return [m["key"] for m in maps]
 
 
-def main(keys):
+def main(keys, local=False):
     keys = keys or map_keys()
+    fork = ENGINE.resolve() == FORK_ENGINE.resolve()
+    if fork and not FORK_SOURCE_URL and not local:
+        raise SystemExit("The fork engine is GPL: set FORK_SOURCE_URL (public repository of recoil-fork) first.")
     if OUT.exists():
         shutil.rmtree(OUT)
     OUT.mkdir(parents=True)
-    fork = ENGINE.resolve() == FORK_ENGINE.resolve()
-    if fork and not FORK_SOURCE_URL:
-        raise SystemExit("The fork engine is GPL: set FORK_SOURCE_URL (public repository of recoil-fork) first.")
     # Engine: the headless binary, its DLLs and the data folders the session copies used.
     shutil.copy2(ENGINE / "spring-headless.exe", OUT)
     shutil.copy2(ENGINE / "README-SDL.txt", OUT)
@@ -60,8 +70,10 @@ def main(keys):
     for folder in ENGINE_FOLDERS:
         shutil.copytree(ENGINE / folder, OUT / folder)
     (OUT / "maps").mkdir()
-    if fork:
+    if fork and FORK_SOURCE_URL:
         (OUT / "RECOIL-SOURCE.txt").write_text(SOURCE_NOTICE.format(url=FORK_SOURCE_URL), encoding="utf-8")
+    elif fork:
+        (OUT / LOCAL_MARK).write_text(LOCAL_NOTICE, encoding="utf-8")
 
     scenarios, catalogue = {}, {}
     for index, key in enumerate(keys):
@@ -110,4 +122,4 @@ def main(keys):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    main([a for a in sys.argv[1:] if a != "lokal"], local="lokal" in sys.argv[1:])

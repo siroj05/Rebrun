@@ -35,7 +35,7 @@ namespace Rts.Ui
         private const float GrenadeBall = .42f;   // ball diameter (m) at the default zoom
         private static readonly Vector4 BallCore = new(1f, .80f, .45f);
 
-        // Per projectile style. Shells (0 cannon, 1 small arms, 2 artillery) are one glowing streak; rockets (3 to 10) are a 3D
+        // Per projectile style. Shells (0 cannon, 1 small arms, 2 artillery) are one glowing streak; rockets (3 to 9) are a 3D
         // body with a flame behind it: length and half width in metres, brightness.
         private static readonly (float Length, float Half, float Power)[] Rounds =
         {
@@ -44,16 +44,16 @@ namespace Rts.Ui
             (2.3f, .37f, 11f),      // roket_t2 (Rocket Artillery T2 F1)
             (1.25f, .20f, 10f),     // bazooka (Anti-Armour Squad F1)
             (1.45f, .24f, 10f),     // roket_pod (robot and tank pods, roof rails)
-            (1.7f, .27f, 11f),      // artileri_roket_f2 (Rocket Artillery Walker F2)
             (2.1f, .34f, 11f),      // roket_t2_f2 (Rocket Artillery T2 F2)
             (1.25f, .20f, 10f),     // bazooka_f2 (four-tube launcher of the Anti-Armour Squad F2)
+            (1.0f, .12f, 7f),       // roket_tabung (small tubes on the roof of the Heavy Robot F2)
         };
         // Particle smoke of rockets (style 3 and up) when the recorded cards are missing.
         private static readonly (float Spacing, float Diameter, float Opacity, float Life)[] SmokeProfiles =
         {
             (.41f, .75f, .57f, 1.5f), (.27f, .42f, .33f, .9f), (.44f, .42f, .36f, 3f),
-            (.19f, .32f, .34f, 1.55f), (.19f, .33f, .35f, 1.65f), (.18f, .38f, .38f, 2.25f),
-            (.20f, .38f, .36f, 2.8f), (.19f, .32f, .34f, 1.55f)
+            (.19f, .32f, .34f, 1.55f), (.19f, .33f, .35f, 1.65f),
+            (.20f, .38f, .36f, 2.8f), (.19f, .32f, .34f, 1.55f), (.19f, .30f, .33f, .9f)
         };
 
         private sealed class AtlasBurst
@@ -257,18 +257,6 @@ namespace Rts.Ui
         private Material[] podMissileMaterials;
         private int testPodRocketShots;
 
-        // Faction 2 Rocket Artillery Walker firing VFX (efek-tembakan-artileri-roket-f2.blend, baked by
-        // Tools/bake_efek_artileri_roket_f2.py): 42-deg elevated ignition + downward -42-deg ground-slam backblast +
-        // rolling dust from 5 azimuths, 3D F2 artillery barrage rockets + continuous smoke ribbons + surface lights.
-        private const int MaxArtF2Fx = 32;
-        private const float ArtF2FlameGlow = 1.62f, ArtF2RocketLength = 1.32f;
-        private PodRocketData artF2Data;
-        private Material[] artF2ApiPages, artF2AsapPages;
-        private readonly List<PodRocketFx> artF2Effects = new();
-        private Mesh artF2RocketMesh;
-        private Material[] artF2RocketMaterials;
-        private int testArtF2Shots;
-
         // 4-tier Tank Cannon Firing VFX (efek-tembakan-meriam-bertingkat.blend, baked by Tools/bake_efek_meriam.py):
         // T1 Light (tight snappy dart), T2 Medium (horizontal T-brake), T3 Heavy/Destroyer (long spear + V-wings + dust),
         // T4 Tech 2 MBT / Siege Howitzer (massive 5.2 m fireball + wide V-wings + airy sunlit smoke + ground dust ring).
@@ -430,15 +418,14 @@ namespace Rts.Ui
             BuildF2T2RocketAsset();
             BuildBazookaRocketAsset();
             BuildPodMissileAsset();
-            BuildArtF2RocketAsset();
             BuildCasingAsset();
             RocketBody Body(Mesh mesh, Material[] materials, float length, float zoom) =>
                 new() { Mesh = mesh, Materials = materials, Length = length, Zoom = zoom, Nozzle = .94f };
             bodies[5] = Body(rocketMesh, rocketMaterials, RocketLength, .45f);
             bodies[6] = Body(bazookaRocketMesh, bazookaRocketMaterials, BazookaRocketLength, .40f);
             bodies[7] = Body(podMissileMesh, podMissileMaterials, PodMissileLength, .42f);
-            bodies[8] = Body(artF2RocketMesh, artF2RocketMaterials, ArtF2RocketLength, .44f);
-            bodies[9] = Body(f2T2RocketMesh, f2T2RocketMaterials, F2T2RocketLength, .44f);
+            bodies[8] = Body(f2T2RocketMesh, f2T2RocketMaterials, F2T2RocketLength, .44f);
+            bodies[10] = SmallRocket();
         }
 
         // The older baked effects, only for a copy of the game without the recorded cards (CombatFx/efek3*): they need twice the
@@ -538,20 +525,6 @@ namespace Rts.Ui
                 }
             }
             else Debug.LogWarning("Missing CombatFx/roket-pod (Robot & Tank pod rocket VFX).");
-            var artF2Json = Resources.Load<TextAsset>(Assets + "artileri-f2");
-            if (artF2Json != null)
-            {
-                artF2Data = JsonUtility.FromJson<PodRocketData>(artF2Json.text);
-                artF2ApiPages = new Material[artF2Data.api.Length];
-                artF2AsapPages = new Material[artF2Data.asap.Length];
-                for (int a = 0; a < artF2ApiPages.Length; a++)
-                {
-                    int az = a * artF2Data.step;
-                    artF2ApiPages[a] = AtlasMaterial($"artileri-f2-api-{az}", artF2Data.apiCols, artF2Data.apiRows);
-                    artF2AsapPages[a] = AtlasMaterial($"artileri-f2-asap-{az}", artF2Data.asapCols, artF2Data.asapRows);
-                }
-            }
-            else Debug.LogWarning("Missing CombatFx/artileri-f2 (F2 Rocket Artillery VFX).");
             var cannonJson = Resources.Load<TextAsset>(Assets + "meriam");
             if (cannonJson != null)
             {
@@ -1031,111 +1004,6 @@ namespace Rts.Ui
             };
         }
 
-        // Procedural 3D F2 artillery barrage rocket matching Mesh_ArtF2Rocket from efek-tembakan-artileri-roket-f2.blend:
-        // rugged olive-gunmetal fuselage + 4 clipped-delta fins, crimson-orange HE warhead, yellow stripe, flared nozzle.
-        // Local +Z points forward (nose tip at z = 0, nozzle at z = -ArtF2RocketLength).
-        private void BuildArtF2RocketAsset()
-        {
-            const int segs = 10;
-            const float len = ArtF2RocketLength, rBody = .094f;
-            var verts = new List<Vector3>();
-            var bodyTris = new List<int>();
-            var noseTris = new List<int>();
-            var bandTris = new List<int>();
-            var nozTris = new List<int>();
-
-            int AddRing(float z, float r)
-            {
-                int start = verts.Count;
-                for (int i = 0; i < segs; i++)
-                {
-                    float a = i * (Mathf.PI * 2f / segs);
-                    verts.Add(new Vector3(Mathf.Cos(a) * r, Mathf.Sin(a) * r, z));
-                }
-                return start;
-            }
-            void Stitch(List<int> tris, int a, int b)
-            {
-                for (int i = 0; i < segs; i++)
-                {
-                    int n = (i + 1) % segs;
-                    tris.Add(a + i); tris.Add(b + i); tris.Add(b + n);
-                    tris.Add(a + i); tris.Add(b + n); tris.Add(a + n);
-                }
-            }
-
-            int tip = verts.Count; verts.Add(Vector3.zero);
-            int rNoseMid = AddRing(-.14f * len, rBody * .70f);
-            int rNoseEnd = AddRing(-.26f * len, rBody);
-            int rBandEnd = AddRing(-.34f * len, rBody * 1.02f);
-            int rTail = AddRing(-.88f * len, rBody * .96f);
-            int rNeck = AddRing(-.94f * len, rBody * .74f);
-            int rNoz = AddRing(-len, rBody * .90f);
-            int backCap = verts.Count; verts.Add(new Vector3(0f, 0f, -len));
-
-            for (int i = 0; i < segs; i++)
-            {
-                int n = (i + 1) % segs;
-                noseTris.Add(tip); noseTris.Add(rNoseMid + i); noseTris.Add(rNoseMid + n);
-                nozTris.Add(backCap); nozTris.Add(rNoz + n); nozTris.Add(rNoz + i);
-            }
-            Stitch(noseTris, rNoseMid, rNoseEnd);
-            Stitch(bandTris, rNoseEnd, rBandEnd);
-            Stitch(bodyTris, rBandEnd, rTail);
-            Stitch(nozTris, rTail, rNeck);
-            Stitch(nozTris, rNeck, rNoz);
-
-            // 4 sturdy clipped-delta artillery stabilizing fins
-            for (int f = 0; f < 4; f++)
-            {
-                float a = (f * 90f + 45f) * Mathf.Deg2Rad;
-                Vector3 rad = new(Mathf.Cos(a), Mathf.Sin(a), 0f);
-                Vector3 tan = new(-rad.y, rad.x, 0f);
-                int b = verts.Count;
-                Vector3 p0 = rad * (rBody * .88f) + Vector3.forward * (-.66f * len);
-                Vector3 p1 = rad * .24f + Vector3.forward * (-.76f * len);
-                Vector3 p2 = rad * .24f + Vector3.forward * (-.96f * len);
-                Vector3 p3 = rad * (rBody * .88f) + Vector3.forward * (-.96f * len);
-                verts.Add(p0 + tan * .013f); verts.Add(p1 + tan * .013f); verts.Add(p2 + tan * .013f); verts.Add(p3 + tan * .013f);
-                verts.Add(p0 - tan * .013f); verts.Add(p1 - tan * .013f); verts.Add(p2 - tan * .013f); verts.Add(p3 - tan * .013f);
-                bodyTris.Add(b + 0); bodyTris.Add(b + 1); bodyTris.Add(b + 2);
-                bodyTris.Add(b + 0); bodyTris.Add(b + 2); bodyTris.Add(b + 3);
-                bodyTris.Add(b + 4); bodyTris.Add(b + 6); bodyTris.Add(b + 5);
-                bodyTris.Add(b + 4); bodyTris.Add(b + 7); bodyTris.Add(b + 6);
-                bodyTris.Add(b + 1); bodyTris.Add(b + 5); bodyTris.Add(b + 6);
-                bodyTris.Add(b + 1); bodyTris.Add(b + 6); bodyTris.Add(b + 2);
-            }
-
-            artF2RocketMesh = Own(new Mesh { name = "Artillery F2 3D rocket", subMeshCount = 4 });
-            artF2RocketMesh.SetVertices(verts);
-            artF2RocketMesh.SetTriangles(bodyTris, 0);
-            artF2RocketMesh.SetTriangles(noseTris, 1);
-            artF2RocketMesh.SetTriangles(bandTris, 2);
-            artF2RocketMesh.SetTriangles(nozTris, 3);
-            artF2RocketMesh.RecalculateNormals();
-            artF2RocketMesh.RecalculateBounds();
-
-            var litTemplate = Resources.Load<Material>("BuildShaders/Lit");
-            Shader litShader = litTemplate != null ? litTemplate.shader : Shader.Find("Universal Render Pipeline/Lit");
-            Material MakeMat(Color color, float metallic, float smoothness)
-            {
-                var m = litShader != null ? Own(new Material(litShader)) : MaterialOf(0);
-                m.enableInstancing = true;
-                m.SetColor("_BaseColor", color);
-                m.SetColor("_Color", color);
-                if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
-                if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
-                return m;
-            }
-            artF2RocketMaterials = new[]
-            {
-                MakeMat(new Color(.36f, .39f, .34f, 1f), .54f, .48f),  // rugged F2 olive-gunmetal fuselage & fins
-                MakeMat(new Color(.90f, .18f, .07f, 1f), .16f, .52f),  // vivid crimson-orange HE artillery warhead
-                MakeMat(new Color(.96f, .74f, .16f, 1f), .68f, .60f),  // yellow tactical artillery ring
-                MakeMat(new Color(.14f, .15f, .17f, 1f), .76f, .35f),  // dark steel flared nozzle
-            };
-        }
-
         // 3D metallic brass shell casing matching Mat_Senapan_Brass from efek-tembakan-senapan.blend.
         private void BuildCasingAsset()
         {
@@ -1257,7 +1125,7 @@ namespace Rts.Ui
         internal float GroundImpactScale(int id, bool small)
         {
             if (flights.TryGetValue(id, out Flight flight) && flight.Style >= 3)
-                return flight.Style is 4 or 8 ? .52f : flight.Style == 7 && flight.Scale < 1f ? .54f : .72f;
+                return flight.Style is 4 or 10 ? .52f : flight.Style == 7 && flight.Scale < 1f ? .54f : .72f;
             return small ? .16f : .55f;
         }
 
@@ -1354,16 +1222,16 @@ namespace Rts.Ui
 
         private static int Style(string type) => type switch
         {
-            "kecil" => 1, "artileri" => 2, "roket" => 3, "roket_kecil" => 4, "roket_t2" => 5, "bazooka" => 6, "roket_pod" => 7, "artileri_roket_f2" => 8, "roket_t2_f2" => 9, "bazooka_f2" => 10, "smg_biru" => 1, "smg_merah" => 1, "granat" => 0, _ => 0
+            "kecil" => 1, "artileri" => 2, "roket" => 3, "roket_kecil" => 4, "roket_t2" => 5, "bazooka" => 6, "roket_pod" => 7, "roket_t2_f2" => 8, "bazooka_f2" => 9, "smg_biru" => 1, "smg_merah" => 1, "gentel" => 1, "roket_tabung" => 10, "granat" => 0, _ => 0
         };
 
         internal void Projectile(Vector3 point, Vector3 velocity, int id = -1, string type = "", float scale = 1f)
         {
             int style = Style(type);
             float meshScale = 1f;
-            if (id >= 0 && flights.TryGetValue(id, out Flight tagged) && tagged.Style is >= 6 and <= 10)
+            if (id >= 0 && flights.TryGetValue(id, out Flight tagged) && tagged.Style >= 6)
             {
-                style = tagged.Style;   // preserve bazooka / pod-rocket / artileri-f2 / roket-t2-f2 flight tagged at Muzzle
+                style = tagged.Style;   // preserve bazooka / pod-rocket / roket-t2-f2 flight tagged at Muzzle
                 if (tagged.Style == 7 && tagged.Scale > .1f) meshScale = tagged.Scale;
             }
             var settings = Rounds[style];
@@ -1429,7 +1297,7 @@ namespace Rts.Ui
         /// body that flies: nose at the origin, pointing along +Z.</summary>
         internal void TubeRocket(Transform prefab, Func<Material, Material> team)
         {
-            if (bodies[10] != null) return;
+            if (bodies[9] != null) return;
             Transform piece = prefab.Find("roket_1"), mouth = prefab.Find("moncong_1");
             var filter = piece != null ? piece.GetComponent<MeshFilter>() : null;
             if (filter == null || filter.sharedMesh == null || mouth == null) return;
@@ -1447,7 +1315,7 @@ namespace Rts.Ui
             mesh.RecalculateTangents();
             mesh.RecalculateBounds();
             mesh.RecalculateUVDistributionMetrics();   // mipmap streaming
-            bodies[10] = new RocketBody
+            bodies[9] = new RocketBody
             {
                 Mesh = mesh, Materials = new[] { team(piece.GetComponent<MeshRenderer>().sharedMaterial) }, Length = bounds.size.z, Zoom = .40f, Nozzle = .94f,
             };
@@ -1489,7 +1357,7 @@ namespace Rts.Ui
             return count;
         }
 
-        internal int TestRockets() => Flying(5) + Flying(9);
+        internal int TestRockets() => Flying(5) + Flying(8);
 
         private int Flying(int style)
         {
@@ -1522,7 +1390,7 @@ namespace Rts.Ui
                 if (fx.AsapQuad.enabled) smokes++;
             }
             if (cards != null) blasts = smokes = cards.Drawn;
-            return (testBazookaShots, blasts, smokes, Flying(6) + Flying(10), testLastGroundFlashes);
+            return (testBazookaShots, blasts, smokes, Flying(6) + Flying(9), testLastGroundFlashes);
         }
 
         internal (int TotalShots, int ActiveBlasts, int ActiveSmokes, int FlyingMissiles, int GroundFlashes) TestPodRocketFx()
@@ -1536,19 +1404,6 @@ namespace Rts.Ui
             }
             if (cards != null) blasts = smokes = cards.Drawn;
             return (testPodRocketShots, blasts, smokes, Flying(7), testLastGroundFlashes);
-        }
-
-        internal (int TotalShots, int ActiveBlasts, int ActiveSmokes, int FlyingRockets, int GroundFlashes) TestArtF2Fx()
-        {
-            int blasts = 0, smokes = 0;
-            foreach (var fx in artF2Effects)
-            {
-                if (!fx.Active) continue;
-                if (fx.ApiQuad.enabled) blasts++;
-                if (fx.AsapQuad.enabled) smokes++;
-            }
-            if (cards != null) blasts = smokes = cards.Drawn;
-            return (testArtF2Shots, blasts, smokes, Flying(8), testLastGroundFlashes);
         }
 
         internal (int T1, int T2, int T3, int T4, int ActiveApi, int ActiveAsap, int GroundFlashes) TestCannonFx()
@@ -1686,6 +1541,8 @@ namespace Rts.Ui
                 lamp.range = 4.5f + 5.5f * size;
                 lamp.transform.position = trace.Head;
                 lamp.intensity = (12f + 13f * size) * Mathf.Lerp(.85f, 1.1f, flutter);
+                // Out of the tubes on the robot's own roof: a weaker lamp that comes up on the way, or six rockets flood the robot with light.
+                if (trace.Style == 10) lamp.intensity *= .35f * (trace.FromMuzzle ? Mathf.Clamp01((trace.Head - trace.Origin).magnitude / 5f) : 1f);
                 lamp.enabled = true;
                 LightGround(lamp, ref flashCount);
             }
@@ -1792,30 +1649,9 @@ namespace Rts.Ui
                 flights[id] = new Flight { Origin = point, Previous = point, Frame = snapshot, Born = snapshot,
                     Style = type, Scale = scale, FromMuzzle = true, Smoked = FirstPuff, Passed = clock };
             if (cards != null) { Discharge(type, style, point, direction, scale, seed, smoke, cannonTier, rapid, light, vent); return; }
-            if (type == 10) type = 6;
-            if (type is 5 or 9) return;   // the baked launch (RocketLaunch) carries the flames, backblast and smoke
-            if (type == 8 && artF2Data != null)
-            {
-                // Baked Blender F2 Rocket Artillery Walker VFX: 42-deg front tube ignition + downward -42-deg rear backblast
-                // slamming into the ground + ground fire splash & rolling earthen dust + dual surface-illuminating lights!
-                var ar = new Random(seed);
-                Vector3 launchDir = direction.sqrMagnitude > 1e-4f ? direction.normalized : (Vector3.forward + Vector3.up).normalized;
-                Vector3 flatDir = new(launchDir.x, 0f, launchDir.z);
-                flatDir = flatDir.sqrMagnitude > 1e-4f ? flatDir.normalized : Vector3.forward;
-
-                SpawnArtF2Fx(point, flatDir, 1f);
-                // Pod front amber flash lighting the twin pixel-camo pods & team bands
-                IlluminateBazooka(point + launchDir * .65f, 26f, 7.6f, .16f, new Color(1f, .58f, .14f));
-                // Strong golden-orange ground backblast bounce behind the rear feet (feeds GroundFlash.hlsl!)
-                Vector3 gndBack = point - flatDir * 2.4f;
-                gndBack.y = terrain.SurfaceHeight(gndBack) + .95f;
-                IlluminateBazooka(gndBack, 42f, 9.6f, .20f, new Color(1f, .46f, .08f));
-                // 3D glowing sparks blasting up along launch tube AND down-and-back onto the dirt!
-                Spray(sparks, ar, point + launchDir * .16f, 10, 5.5f, 14.5f, .024f, .048f, .09f, .22f, Hot, launchDir, -.10f, 2.5f, 4.8f);
-                Vector3 rearVent = point - launchDir * 2.15f;
-                Spray(sparks, ar, rearVent, 10, 4.2f, 12.0f, .022f, .046f, .09f, .22f, Hot, -launchDir, -.35f, 2.3f, 4.6f);
-                return;
-            }
+            if (type == 9) type = 6;
+            if (type == 10) type = 4;
+            if (type is 5 or 8) return;   // the baked launch (RocketLaunch) carries the flames, backblast and smoke
             if (type == 7 && podRocketData != null)
             {
                 // Baked Blender robot/tank pod & roof-rail missile launch VFX: crisp front starburst + compact rear vent
@@ -2569,88 +2405,6 @@ namespace Rts.Ui
             }
         }
 
-        private void SpawnArtF2Fx(Vector3 point, Vector3 forward, float scale)
-        {
-            testArtF2Shots++;
-            PodRocketFx fx = artF2Effects.Find(v => !v.Active);
-            if (fx == null && artF2Effects.Count < MaxArtF2Fx)
-            {
-                MeshRenderer MakeQuad(string label)
-                {
-                    var go = new GameObject(label);
-                    go.transform.SetParent(transform, false);
-                    go.AddComponent<MeshFilter>().sharedMesh = quad;
-                    var mr = go.AddComponent<MeshRenderer>();
-                    mr.shadowCastingMode = ShadowCastingMode.Off;
-                    mr.receiveShadows = false;
-                    mr.enabled = false;
-                    return mr;
-                }
-                fx = new PodRocketFx { ApiQuad = MakeQuad("ArtF2 rocket blast"), AsapQuad = MakeQuad("ArtF2 rocket dust") };
-                artF2Effects.Add(fx);
-            }
-            if (fx == null)
-            {
-                fx = artF2Effects[0];
-                foreach (var item in artF2Effects)
-                    if (item.Born < fx.Born) fx = item;
-            }
-            fx.Forward = forward;
-            fx.Right = Vector3.Cross(Vector3.up, forward);
-            fx.Origin = point;
-            fx.Born = ImpactStart;
-            fx.Scale = scale;
-            fx.Active = true;
-        }
-
-        private void UpdateArtF2Fx(Camera camera)
-        {
-            if (artF2Effects.Count == 0 || artF2Data == null) return;
-            Transform view = camera.transform;
-            Vector3 toCamera = -view.forward;
-            int apiTiles = artF2Data.apiCols * artF2Data.apiRows;
-            int asapTiles = artF2Data.asapCols * artF2Data.asapRows;
-            foreach (var fx in artF2Effects)
-            {
-                if (!fx.Active) continue;
-                float time = clock - fx.Born;
-                float azimuth = Mathf.Atan2(Vector3.Dot(toCamera, fx.Right), -Vector3.Dot(toCamera, fx.Forward))
-                    * Mathf.Rad2Deg;
-                float side = azimuth < 0f ? -1f : 1f;
-                int index = Mathf.Clamp(Mathf.RoundToInt(Mathf.Abs(azimuth) / artF2Data.step), 0, artF2ApiPages.Length - 1);
-
-                bool alive = false;
-                float apiAge = time / artF2Data.apiLife;
-                fx.ApiQuad.enabled = apiAge >= 0f && apiAge < 1f && artF2ApiPages[index].mainTexture != null;
-                if (fx.ApiQuad.enabled)
-                {
-                    alive = true;
-                    PositionRifleQuad(fx.ApiQuad, camera, fx.Origin, artF2Data.api[index], side, fx.Scale, .62f);
-                    fx.ApiQuad.sharedMaterial = artF2ApiPages[index];
-                    rifleTileValues.SetColor("_Color", Color.white);
-                    rifleTileValues.SetFloat("_Glow", ArtF2FlameGlow);
-                    rifleTileValues.SetFloat("_Tile", apiAge * (apiTiles - 1));
-                    fx.ApiQuad.SetPropertyBlock(rifleTileValues);
-                }
-
-                float asapAge = time / artF2Data.asapLife;
-                fx.AsapQuad.enabled = asapAge >= 0f && asapAge < 1f && artF2AsapPages[index].mainTexture != null;
-                if (fx.AsapQuad.enabled)
-                {
-                    alive = true;
-                    PositionRifleQuad(fx.AsapQuad, camera, fx.Origin, artF2Data.asap[index], side, fx.Scale, .44f);
-                    fx.AsapQuad.sharedMaterial = artF2AsapPages[index];
-                    rifleTileValues.SetColor("_Color", new Color(1f, 1f, 1f, .86f));
-                    rifleTileValues.SetFloat("_Glow", 1f);
-                    rifleTileValues.SetFloat("_Tile", asapAge * (asapTiles - 1));
-                    fx.AsapQuad.SetPropertyBlock(rifleTileValues);
-                }
-
-                fx.Active = alive;
-                if (!alive) { fx.ApiQuad.enabled = false; fx.AsapQuad.enabled = false; }
-            }
-        }
-
         private void SpawnCannonFx(int tierIdx, Vector3 point, Vector3 forward, float scale, float smoke)
         {
             testCannonShots[tierIdx]++;
@@ -2745,7 +2499,7 @@ namespace Rts.Ui
             }
         }
 
-        // Moving golden-orange motor light under flying 3D bazooka, pod, and F2 artillery rockets (units + terrain!).
+        // Moving golden-orange motor light under flying 3D bazooka and pod rockets (units + terrain!).
         internal bool SurfaceImpact(int projectileId, Vector3 point, Vector3 normal, Vector3 incomingHint,
             float scaleHint, bool isBuilding, int seed, ImpactClass fallback, Dictionary<string, Transform> scout = null, int blast = 0, bool trooper = false)
         {
@@ -2760,7 +2514,7 @@ namespace Rts.Ui
                 {
                     1 => ImpactClass.Senapan,
                     2 => ImpactClass.Artileri,
-                    3 or 4 or 5 or 6 or 7 or 8 or 9 => ImpactClass.Roket,
+                    >= 3 => ImpactClass.Roket,
                     _ => ImpactClass.Meriam,
                 };
             }
@@ -2785,10 +2539,9 @@ namespace Rts.Ui
                     ? flight.Style switch
                     {
                         5 => 1.18f,
-                        9 => 1.22f,
-                        8 => .96f,
+                        8 => 1.22f,
                         7 => flight.Scale > 1f ? 1.08f : .92f,
-                        6 => .94f,
+                        6 or 9 => .94f,
                         4 => .88f,
                         _ => 1.02f,
                     }
@@ -3024,7 +2777,7 @@ namespace Rts.Ui
         internal bool RocketImpact(int id, Vector3 point, int seed)
         {
             if (id < 0 || !flights.TryGetValue(id, out Flight flight) || flight.Style < 3) return false;
-            bool small = flight.Style is 4 or 8 || (flight.Style == 7 && flight.Scale < 1f);
+            bool small = flight.Style is 4 or 10 || (flight.Style == 7 && flight.Scale < 1f);
             if (!Blast(rocketBlast, point, small ? SmallRocketBlastScale : RocketBlastScale)) return false;
             var r = new Random(seed);
             Spray(sparks, r, point, small ? 18 : 36, 2f, small ? 6f : 9f, .035f, .08f, .2f, .6f, Hot, Vector3.up, .2f, .4f, 3f);
@@ -3198,7 +2951,6 @@ namespace Rts.Ui
             UpdateRifleFx(camera);
             UpdateBazookaFx(camera);
             UpdatePodRocketFx(camera);
-            UpdateArtF2Fx(camera);
             UpdateCannonFx(camera);
             UpdateImpactFx(camera);
             beams.Draw(camera);

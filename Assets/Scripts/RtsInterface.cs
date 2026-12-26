@@ -167,8 +167,9 @@ namespace Rts.Ui
             Text(card, "CREDITS", "heading pause-title");
             Credit(card, "GAME", "siroj05");
             // The 155 is used with the artist's permission (2026-12-23) on condition of this credit and a free game.
-            // Special Block 01, the Magnum Bockgrunt, the Cubelander Railman, the Block Grunts and the Ballsplitter are drawings by the same artist.
-            Credit(card, "UNIT DESIGN", "Faction II Light Artillery, Light Tank, Anti-Swarm Robot, Rail Skirmisher,\nInfantry Squad and Anti-Armour Squad, based on \"155\",\n\"Special Block 01\", \"Magnum Bockgrunt\", \"Cubelander Railman\",\n\"Block Grunts\" and \"Ballsplitter BS1\" by Patrick Wagesreither");
+            // Special Block 01, the Magnum Bockgrunt, the Cubelander Railman, the Block Grunts, the Ballsplitter and the Spheregrinder are
+            // drawings by the same artist.
+            Credit(card, "UNIT DESIGN", "Faction II Light Artillery, Light Tank, Anti-Swarm Robot, Rail Skirmisher,\nHeavy Robot, Infantry Squad, Anti-Armour Squad and\nMachine Gun Team, based on \"155\", \"Special Block 01\",\n\"Magnum Bockgrunt\", \"Cubelander Railman\", \"Block Armored Catso\",\n\"Block Grunts\", \"Ballsplitter BS1\" and \"Spheregrinder BMG\"\nby Patrick Wagesreither");
             Credit(card, "SIMULATION ENGINE", "Recoil Engine (GPL-2.0-or-later)\ngithub.com/beyond-all-reason/RecoilEngine");
             Credit(card, "MADE WITH", "Unity 6 · Universal Render Pipeline");
             Credit(card, "SOUND EFFECTS", "USC Sound Effects Library · Free Firearm Library by Still North Media\nFSD50K and Freesound (CC0 clips) · National Park Service\nOffice of Naval Research");
@@ -379,7 +380,7 @@ namespace Rts.Ui
                 if (CurrentMap.starts.Length >= 4)
                     Button(actions, "WATCH AI 2 VS 2   →", () => ShowFactionMatch(false, spectator: true, players: 4), "heading galangan-mode");
                 Button(actions, "WATCH AI 1 VS 1   →", () => ShowFactionMatch(false, spectator: true), "heading galangan-mode");
-                // Slope test (user 2026-12-09): a 1 vs 1 skirmish plus two Rocket Artillery Robots F2 walking up and
+                // Slope test (user 2026-12-09): a 1 vs 1 skirmish plus two Riot Robots F2 and two Artillery Robots F1 walking up and
                 // down the biggest climb on the map; the camera starts on them.
                 Button(actions, "SLOPE TEST   →", () => ShowFactionMatch(false, slopeTest: true), "heading galangan-mode");
                 // Sandbox (user 2026-12-09): spawn any unit or building for either side, free resources, no AI.
@@ -587,7 +588,7 @@ namespace Rts.Ui
             bool forceGalangan = productionTest || fireTest || CurrentMap.key == "galangan";
             string mapKey = forceGalangan ? "galangan" : CurrentMap.key;
             string mapTitle = forceGalangan ? "Galangan Runtuh" : CurrentMap.title;
-            string mode = sandbox ? "SANDBOX" : slopeTest ? "SLOPE TEST · ROCKET ARTILLERY ROBOT" : spectator ? "AI VS AI · SPECTATOR" : fireTest ? "LIGHT TANK FIRE TEST"
+            string mode = sandbox ? "SANDBOX" : slopeTest ? "SLOPE TEST · RIOT ROBOT" : spectator ? "AI VS AI · SPECTATOR" : fireTest ? "LIGHT TANK FIRE TEST"
                 : productionTest ? "PRODUCTION TEST" : "RECOIL DEATHMATCH";
             ShowLoading(mapKey, mapTitle, mode);
             int ticket = ++matchTicket;
