@@ -39,7 +39,7 @@ namespace Rts.Ui
                 "medium_tank" or "medium_tank_f2"
                     or "tank_ringan_f2"   // a short howitzer: the light flash is narrower than its 45 cm muzzle
                     or "robot_penyerbu" or "robot_assault_t2_f1" => 2,
-                "heavy_tank" or "heavy_tank_f2"
+                "heavy_tank"
                     or "medium_tank_destroyer" or "medium_tank_destroyer_f2"
                     or "artileri_ringan" or "artileri_ringan_f2" or "robot_artileri" => 3,
                 "tank_mbt_t2_f2" or "tank_destroyer_t2_f1" or "medium_artileri" or "medium_artileri_f2" => 4,
@@ -52,12 +52,12 @@ namespace Rts.Ui
         private static string ScarOf(int blast) => blast < 10 ? "small" : "tier" + blast / 10;
         // Models whose mask carries Blender's own roughness (G) and metallic (B) instead of Recoil's reflection strength.
         private static readonly HashSet<string> PbrModels = new() { "medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2",
-            "artileri_ringan_f2", LightTank, "robot_riot_f2", "raider_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2", "robot_penyerbu_f2", "robot_anti_armor_t2_f2", "inti_komando_f2", "pabrik_robot_f2", "pabrik_kendaraan_f2", "pabrik_t2_robot_f2", "pabrik_t2_kendaraan_f2", "prajurit_f2", "bazooka_f2", "mg_f2" };
+            "artileri_ringan_f2", LightTank, "robot_riot_f2", "raider_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2", "robot_penyerbu_f2", "robot_anti_armor_t2_f2", "heavy_tank_f2", "artileri_roket_t2_f2", "inti_komando_f2", "pabrik_robot_f2", "pabrik_kendaraan_f2", "pabrik_t2_robot_f2", "pabrik_t2_kendaraan_f2", "prajurit_f2", "bazooka_f2", "mg_f2", "elit_f2" };
         private static readonly HashSet<string> MobileUnits = new()
         {
             "tank_insinyur_f2", "pengintai_f2", LightTank, "medium_tank_f2", "heavy_tank_f2",
             "medium_tank_destroyer_f2", "artileri_ringan_f2", "medium_artileri_f2", "robot_riot_f2",
-            "robot_infanteri_f2", "robot_roket_f2", "robot_mg_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2",
+            "robot_infanteri_f2", "robot_roket_f2", "robot_mg_f2", "robot_elit_t2_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2",
             "raider_f2",
             "robot_insinyur", "pengintai", "tank_ringan", "medium_tank", "heavy_tank",
             "medium_tank_destroyer", "riot_tank", "artileri_ringan", "medium_artileri",
@@ -246,6 +246,8 @@ namespace Rts.Ui
         // its dust. The death event comes in the snapshot that lacks the unit, or up to a few frames after it.
         private sealed class Leaving
         {
+            internal int Id;
+            internal bool Dead;   // its death was heard: it goes with its explosion
             internal Transform Model;
             internal Vector3 Place, Axis;
             internal Quaternion Turn;
@@ -253,11 +255,11 @@ namespace Rts.Ui
             internal float Slab;   // a factory in the ground: the slab around its hatch is only this high
             internal bool Building;
         }
-        private readonly Dictionary<int, Leaving> leaving = new();
+        // One entry per model, not per unit: on the edge of the fog a unit can go, come back and go again before its first model is due.
+        private readonly List<Leaving> leaving = new();
         // Squads that left the match, and when: the event that tells a death from a walk into the fog often comes a few frames later.
         private readonly Dictionary<int, (int Frame, SquadTroopers Squad)> departedSquads = new();
         private readonly Dictionary<int, (float Clock, float Size)> felled = new();   // deaths heard before the unit was gone
-        private readonly List<int> left = new();
         private readonly List<string> snapshot = new();
         private readonly HashSet<int> selection = new();
         private readonly List<UnityEngine.Object> assets = new();
@@ -423,8 +425,9 @@ namespace Rts.Ui
             match.trackMarks = TrackMarks.Attach(world);
             world.GroundMoved += match.trackMarks.Reseat;
             match.scars = ScarMap.Attach(world);
-            CloudShadows.Attach(match.gameObject, wideSky: mapKey == MapKit.SunderingPassKey);
-            match.fog = new FogOfWar(-world.HalfWidth, -world.HalfDepth);
+            if (world.Battlefield != null) world.Battlefield.Stamp(match.scars);
+            CloudShadows.Attach(match.gameObject, wideSky: MapKit.LargeMap(mapKey));
+            match.fog = new FogOfWar(-world.HalfWidth, -world.HalfDepth, world.Battlefield == null ? null : world.Battlefield.Houses);
             match.blipMaterial = new Material(Shader.Find("Universal Render Pipeline/Unlit")) { name = "Radar blip" };
             match.blipMaterial.SetColor("_BaseColor", new Color(1.3f, .22f, .16f));
             match.assets.Add(match.blipMaterial);
@@ -1384,8 +1387,8 @@ namespace Rts.Ui
                 var def = unit.Definition;
                 var rig = def.Rig;
                 if (!unit.Visible || unit.Build < 1f || def.Speed <= 0) continue;
-                // On a lift a vehicle leaves no marks: they would stay in the air when the lift goes down.
-                if (rig != null && lifts.Count > 0 && OverShaft(unit.Model.position)) continue;
+                // On a lift a vehicle or a squad leaves no marks: they would stay in the air when the lift goes down.
+                if ((rig != null || unit.Squad != null) && lifts.Count > 0 && OverShaft(unit.Model.position)) continue;
                 if (rig != null && rig.Tracks.Count > 0)
                 {
                     var track = rig.Tracks[0];
@@ -1428,6 +1431,26 @@ namespace Rts.Ui
             .Select(d => $"{d.Key}={(d.Rig == null ? "none" : $"t{d.Rig.Tracks.Count}/b{d.Rig.Tires.Count}")}{(d.Gait != null ? "+walk" : "")}"));
         internal int TestScarCount() => scars.Count;
         internal int TestLeaving() => leaving.Count;
+        // Check hook: the game hears nothing more about these units, as about an enemy that walks into the fog.
+        internal HashSet<int> TestHide;
+        private bool TestHidden(string line) => line.StartsWith("UNIT|", StringComparison.Ordinal) && TestHide.Contains(int.Parse(line.Split('|')[1]));
+        internal int[] TestNear(int team, Vector3 at, float radius) => units.Values
+            .Where(u => u.Team == team && Vector2.Distance(new Vector2(u.Position.x, u.Position.z), new Vector2(at.x, at.z)) < radius).Select(u => u.Id).ToArray();
+        // Check hook: models and squads that stand on the map although the match has no such unit (any more), or has it a second time.
+        internal string TestStray()
+        {
+            var owned = new HashSet<Transform>(units.Values.Select(u => u.Model));
+            owned.UnionWith(leaving.Select(m => m.Model));
+            foreach (var u in units.Values) if (u.Squad != null) owned.Add(u.Squad.transform);
+            foreach (var past in departedSquads.Values) if (past.Squad != null) owned.Add(past.Squad.transform);
+            return string.Join(", ", transform.Cast<Transform>().Where(t => !owned.Contains(t) && t.gameObject.activeInHierarchy
+                && (t.TryGetComponent(out SquadTroopers squad) ? squad.TestStanding > 0
+                    : t.TryGetComponent(out BoxCollider _) && !(t.TryGetComponent(out SoloInfantryMotion solo) && solo.Dying))).Select(t => t.name));
+        }
+        internal int TestCopies(int id) => transform.Cast<Transform>().Count(t => t.gameObject.activeInHierarchy
+            && (t.TryGetComponent(out SquadTroopers squad) ? squad.UnitId == id && squad.TestStanding > 0
+                : t.TryGetComponent(out BoxCollider _) && t.name.EndsWith(" " + id, StringComparison.Ordinal)
+                    && !(units.TryGetValue(id, out var u) && u.Squad != null)));
         internal Color TestScarPeak() => scars.TestPeak();
         internal string TestScarInfo() => $"soot centre {scars.TestSootCentre} rect {scars.TestRect} on {Shader.GetGlobalFloat("_ScarOn")}";
         internal void TestScar(Vector3 point, string kind, int seed) => scars.Hit(point, kind, 1f, seed);
@@ -1717,6 +1740,7 @@ namespace Rts.Ui
 
         private void Apply(string line)
         {
+            if (TestHide != null && TestHidden(line)) return;
             if (RepeatedUnit(line)) return;
             var p = line.Split('|');
             switch (p[0])
@@ -1766,7 +1790,8 @@ namespace Rts.Ui
                         {
                             var entry = wheel.Split(',');
                             return (entry[0], F(entry[1]) / 8f);
-                        }).ToArray()
+                        }).ToArray(),
+                        Grounded = p.Length > 6 && p[6] == "1"
                     });
                     break;
                 case "TIRERIG":
@@ -1978,18 +2003,32 @@ namespace Rts.Ui
             float height = unit.Hit.size.y, slab = height;
             if (unit.Hatch != null)   // its posts and open leaves stand far above that
                 foreach (var part in unit.Model.GetComponentsInChildren<MeshRenderer>()) height = Mathf.Max(height, part.bounds.max.y - unit.Model.position.y);
-            var model = leaving[id] = new Leaving
+            var model = new Leaving
             {
-                Model = unit.Model, Place = unit.Model.position, Turn = unit.Model.rotation, Height = height, Slab = slab,
+                Id = id, Model = unit.Model, Place = unit.Model.position, Turn = unit.Model.rotation, Height = height, Slab = slab,
                 Building = structure, Gone = combat.Clock + .25f,
             };
+            leaving.Add(model);
             if (heard) Fell(model, death.Clock, death.Size);
             return true;
+        }
+
+        // A unit that comes back out of the fog at once: what still stands where it was last seen goes now, or it would be there twice.
+        private void ComeBack(int id)
+        {
+            for (int i = leaving.Count - 1; i >= 0; i--)
+            {
+                if (leaving[i].Id != id || leaving[i].Dead) continue;
+                if (leaving[i].Model != null) Destroy(leaving[i].Model.gameObject);
+                leaving.RemoveAt(i);
+            }
+            if (departedSquads.Remove(id, out var gone) && gone.Squad != null) gone.Squad.Leave();
         }
 
         // size: footprint of a building (m), or the bulk of a vehicle (CombatEffects.DeathOf).
         private static void Fell(Leaving model, float clock, float size)
         {
+            model.Dead = true;
             if (!model.Building)
             {
                 model.Gone = clock + CombatEffects.DeathOf(size, 1f).Class switch { 0 => .07f, 1 => .10f, _ => .13f };
@@ -2002,14 +2041,13 @@ namespace Rts.Ui
 
         private void UpdateLeaving()
         {
-            if (leaving.Count == 0) return;
-            left.Clear();
-            foreach (var (id, model) in leaving)
+            for (int i = leaving.Count - 1; i >= 0; i--)
             {
+                var model = leaving[i];
                 if (model.Model == null || combat.Clock >= model.Gone)
                 {
                     if (model.Model != null) Destroy(model.Model.gameObject);
-                    left.Add(id);
+                    leaving.RemoveAt(i);
                 }
                 else if (model.Blast >= 0f)
                 {
@@ -2021,7 +2059,6 @@ namespace Rts.Ui
                         Quaternion.AngleAxis(7f * Mathf.InverseLerp(2f, 17f, at), model.Axis) * model.Turn);
                 }
             }
-            foreach (int id in left) leaving.Remove(id);
         }
 
         private static TrackedVehicleMotion.Rig RigFor(Definition def) => def.Rig ??= new TrackedVehicleMotion.Rig
@@ -2155,6 +2192,7 @@ namespace Rts.Ui
             if (unit.Host != null) unit.Sunk = Mathf.Min(0f, unit.Host.Hatch.Lift.position.y - .05f - p.y);
             else if (unit.Sunk < 0f) unit.Sunk = Mathf.MoveTowards(unit.Sunk, 0f, 4f * deltaTime);
             p.y += unit.Sunk;
+            if (unit.Squad != null) unit.Squad.Sunk = unit.Sunk;
             if (unit.Definition.Gait != null || unit.RobotGait != null)
             {
                 t.position = p;
@@ -2271,7 +2309,7 @@ namespace Rts.Ui
                     bool roketT2F2 = p[14] == "roket_t2" && shooter?.Definition?.Key == "artileri_roket_t2_f2";
                     if (p[14] == "roket_t2" && shooter != null)
                     {
-                        // One baked launch per salvo (F1: 15 rockets, F2: 10 rockets, 0.2 s apart); next salvo 20 s later.
+                        // One baked launch per salvo (F1: 15 rockets, F2: 12 rockets, 0.2 s apart); next salvo 20 s later.
                         int salvoFrame = int.Parse(p[11]);
                         if (salvoFrame - shooter.LastSalvoFrame > 45 && shooter.Visible)
                             combat.RocketLaunch(shooter.Model, roketT2F2);
@@ -2284,15 +2322,18 @@ namespace Rts.Ui
                     bool tubeRocket = p[14] == "roket_kecil" && shooter?.Definition != null && TubeRocketUnits.Contains(shooter.Definition.Key);
                     var vent = squadShot ? shooter.Squad.Vent : null;   // its fire comes out at the rear, as in the Blender demo
                     bool mechRocket = p[14] == "roket_mech";            // out of the rear of its pod too
+                    Transform rocketBox = null;                         // and of the box of the Rocket Artillery F2, along its tubes
+                    if (roketT2F2 && shooter.Parts.TryGetValue("pod", out rocketBox) && shooter.PosesStale) PoseNow(shooter);
                     string muzzleStyle = roketT2F2 ? "roket_t2_f2" : bazooka ? vent != null ? "bazooka_f2" : "bazooka" : podRocket ? "roket_pod"
                         : tubeRocket ? "roket_tabung" : p[14];
                     float muzzleScale = podRocket
                         ? (shooter.Definition.Key == "tank_mbt_t2_f1" ? 1.12f : .88f)
                         : F(p[9]);
                     int cannonTier = CannonTierOf(shooter?.Definition?.Key, muzzleStyle);
-                    combat.Muzzle(int.Parse(p[13]), muzzle, Vector(p, 6), muzzleScale, muzzleStyle, seed,
+                    combat.Muzzle(int.Parse(p[13]), muzzle, rocketBox != null ? rocketBox.forward : Vector(p, 6), muzzleScale, muzzleStyle, seed,
                         squadShot ? .12f : rotary || rapidGun ? .25f : 1f, cannonTier, rapid: shooter?.Definition?.Key == "riot_tank", light: rapidGun ? .22f : 1f,
-                        vent: vent != null ? vent.position : mechRocket ? muzzle - Vector(p, 6).normalized * CombatEffects.MechPod : null);
+                        vent: vent != null ? vent.position : mechRocket ? muzzle - Vector(p, 6).normalized * CombatEffects.MechPod
+                            : rocketBox != null ? muzzle - rocketBox.forward * CombatEffects.RocketBox : null);
                     if (shooter != null) TestMuzzle = (shooter.Id, muzzle, source);
                     if (p[14] == "gentel" || tubeRocket || mechRocket) shift = muzzle - source;
                     if (shift != Vector3.zero)
@@ -2324,19 +2365,22 @@ namespace Rts.Ui
                     }
                     break;
                 case "rel":
-                    // Railgun (recoil_unity_faction2_fx.lua): owner, weapon, muzzle, end, frame, what it met (0 nothing, 1 a unit or
-                    // building, 2 open ground), size of the hit. It arrives at once: no projectile, one event per shot.
+                    // Railgun (recoil_unity_faction2_fx.lua, recoil_tembus.lua): owner, weapon, muzzle, end, frame, what it met (0
+                    // nothing, 1 a unit or building, 2 open ground, 3 a house of the map), size of the hit, look. It arrives at once:
+                    // no projectile, one event per shot.
                     {
                         int met = int.Parse(p[12]);
+                        bool heavySlug = p.Length > 14 && p[14] == "berat";
                         Vector3 railFrom = World(p, 5), railTo = met == 0 ? World(p, 8) : Struck(p, 8);
                         RailGunParts railGun = null;
                         if (units.TryGetValue(int.Parse(p[3]), out var railShooter) && railShooter.Visible && railShooter.Rail != null)
                         {
                             if (railShooter.PosesStale) PoseNow(railShooter);
                             railGun = railShooter.Rail;
-                            railFrom = railGun.Muzzle.position;
+                            // The long gun of the Heavy Tank reaches over a target right in front of it: then the line starts at the gun.
+                            if (!heavySlug || (railGun.Muzzle.position - railFrom).sqrMagnitude < 2.25f) railFrom = railGun.Muzzle.position;
                         }
-                        combat.RailShot(railGun, railFrom, railTo, met == 0, seed);
+                        combat.RailShot(railGun, railFrom, railTo, met == 0, seed, heavySlug);
                         int railBlast = BlastOf(p, 13, 20);
                         bool railStone = false;
                         if (met == 2)
@@ -2350,9 +2394,30 @@ namespace Rts.Ui
                             if (!combat.SurfaceImpact(-1, railTo, railNormal, railTo - railFrom, 1f, railStone, seed,
                                 CombatEffects.ImpactClass.Meriam, struck, railBlast, railTrooper))
                                 combat.FallbackImpact(railTo, false, false, seed);
-                            combat.RailSplinters(railTo, railTo - railFrom, seed);
+                            combat.RailSplinters(railTo, railTo - railFrom, seed, heavySlug ? 34 : 22);
                         }
-                        SoundRail(int.Parse(p[4]), railShooter, railFrom, railTo, met, railStone);
+                        else if (met == 3)
+                        {
+                            railStone = true;
+                            combat.WallHit(-1, railTo, railTo - railFrom, 1f, seed, CombatEffects.ImpactClass.Meriam, railBlast);
+                        }
+                        SoundRail(int.Parse(p[4]), railShooter, railFrom, railTo, met == 3 ? 1 : met, railStone);
+                    }
+                    break;
+                case "tembus":
+                    // A slug went through a body and flew on (recoil_tembus.lua): owner, weapon, where it went in, its direction, the
+                    // way through (elmos), unit, trooper or -1, frame, size of the hit. One event per body, before the "rel" of the shot.
+                    {
+                        Vector3 wayIn = Struck(p, 5), along = Vector(p, 8).normalized;
+                        bool man = int.Parse(p[13]) >= 0;
+                        var hole = ClassifyImpactTarget(wayIn, out Vector3 holeNormal, out _, out _);
+                        int holeSeed = seed + int.Parse(p[12]) * 7 + int.Parse(p[13]);
+                        // A shell would burst here; a slug that leaves a soldier behind only strikes sparks off him.
+                        if (!combat.SurfaceImpact(-1, wayIn, holeNormal, along, man ? .45f : 1f, false, holeSeed,
+                            man ? CombatEffects.ImpactClass.Senapan : CombatEffects.ImpactClass.Meriam, hole, man ? 0 : BlastOf(p, 15, 30), man))
+                            combat.FallbackImpact(wayIn, man, false, holeSeed);
+                        combat.RailSplinters(wayIn + along * (F(p[11]) / 8f), -along, holeSeed, man ? 12 : 30);
+                        SoundPierce(int.Parse(p[4]), wayIn, man);
                     }
                     break;
                 case "rts_benturan":
@@ -2360,6 +2425,13 @@ namespace Rts.Ui
                     Vector3 surfaceHit = Struck(p, 4);
                     float surfaceScale = F(p[9]);
                     combat.FinishProjectile(surfaceProj, surfaceHit);
+                    if (p.Length > 12 && p[12] == "wall")
+                    {
+                        SoundHit(surfaceProj, surfaceHit, false, true, surfaceScale < .6f);
+                        combat.WallHit(surfaceProj, surfaceHit, new Vector3(F(p[10]), 0, F(p[11])), surfaceScale, seed, p[3] == "artileri"
+                            ? CombatEffects.ImpactClass.Artileri : surfaceScale < .6f ? CombatEffects.ImpactClass.Senapan : CombatEffects.ImpactClass.Meriam, BlastOf(p, 13, 0));
+                        break;
+                    }
                     bool openGround = p[3] != "baja" && p.Length > 12 && p[12] == "true";
                     if (openGround)
                     {
@@ -2387,6 +2459,13 @@ namespace Rts.Ui
                     Vector3 hit = Struck(p, 3);
                     bool small = p[7] == "true", ground = p[8] == "true";
                     combat.FinishProjectile(projectile, hit);
+                    if (p.Length > 10 && p[10] == "wall")
+                    {
+                        SoundHit(projectile, hit, false, true, small);
+                        combat.WallHit(projectile, hit, Vector3.zero, small ? .45f : 1f, seed,
+                            small ? CombatEffects.ImpactClass.Senapan : CombatEffects.ImpactClass.Meriam, BlastOf(p, 11, 0));
+                        break;
+                    }
                     bool openTerrain = ground && p.Length > 10 && p[10] == "true";
                     if (openTerrain)
                     {
@@ -2412,6 +2491,12 @@ namespace Rts.Ui
                     int artProj = int.Parse(p[12]);
                     Vector3 artHit = Struck(p, 3);
                     combat.FinishProjectile(artProj, artHit);
+                    if (p.Length > 14 && p[14] == "wall")
+                    {
+                        SoundHit(artProj, artHit, false, true, false);
+                        combat.WallHit(artProj, artHit, Vector(p, 9), 1f, seed, CombatEffects.ImpactClass.Artileri, BlastOf(p, 13, 40));
+                        break;
+                    }
                     var artScout = ClassifyImpactTarget(artHit, out _, out bool artBldg, out bool artTrooper);
                     SoundHit(artProj, artHit, false, artBldg, false);
                     if (!combat.SurfaceImpact(artProj, artHit, Vector(p, 6), Vector(p, 9), 1f, artBldg, seed,
@@ -2431,7 +2516,7 @@ namespace Rts.Ui
                     }
                     if (known && dying.Infantry != null) { dying.Infantry.Dying = true; SoundTrooperDeath(World(p, 3)); break; }
                     SoundDeath(known ? dying : null, World(p, 3), F(p[6]), building);
-                    if (leaving.TryGetValue(deadId, out var stays)) Fell(stays, combat.Clock, F(p[building ? 10 : 6]));
+                    if (leaving.Find(m => m.Id == deadId && !m.Dead) is { } stays) Fell(stays, combat.Clock, F(p[building ? 10 : 6]));
                     else if (known) felled[deadId] = (combat.Clock, F(p[building ? 10 : 6]));
                     if (!building)
                     {
@@ -2514,6 +2599,7 @@ namespace Rts.Ui
             Quaternion rotation = Quaternion.Euler(0f, F(p[7]) * (360f / 65536f), 0f);
             if (!units.TryGetValue(id, out var unit))
             {
+                ComeBack(id);
                 var model = Instantiate(LoadModel(ModelKey(def)), transform);
                 model.name = def.Name + " " + id;
                 model.SetActive(true);
@@ -2543,7 +2629,7 @@ namespace Rts.Ui
                 unit = units[id] = new Unit
                 {
                     Id = id, Team = team, Model = model.transform, Hit = hit, Definition = def, Parts = parts,
-                    Rail = RailGunParts.Of(parts), Lock = LockParts.Of(parts), Hatch = Mobile(def.Key) ? null : Hatch.Of(parts)
+                    Rail = RailGunParts.Of(parts, def.Key), Lock = LockParts.Of(parts), Hatch = Mobile(def.Key) ? null : Hatch.Of(parts)
                 };
                 if (unit.Hatch != null)
                 {
@@ -2664,7 +2750,8 @@ namespace Rts.Ui
             unit.Build = F(p[10]);
             if (unit.Squad != null)
             {
-                unit.Squad.Hidden = unit.Build < 1f;
+                // On a lift the troopers show while it brings them up; the last thousandth of the work is done at the top.
+                unit.Squad.Hidden = unit.Host != null ? unit.Veiled : unit.Build < 1f;
                 if (p.Length > 12 && p[12].Length > 0)
                     unit.Squad.Offsets(p[12]);
                 // UNIT precedes REGU. Construction HP is progress, never a casualty count.

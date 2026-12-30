@@ -7,7 +7,7 @@ namespace Rts.Ui
     /// <summary>
     /// Standalone build check: "experimental.exe -smoketest" starts a Green Peak match from the menu, waits for
     /// Recoil to load, orders the engineer to move, writes SMOKE lines to Player.log and quits. Exit code 0 = ok.
-    /// Does nothing without the flag.
+    /// Add -smoke3v3 to check the allied starts on Cinder Reach. Does nothing without -smoketest.
     /// </summary>
     internal sealed class BuildSmokeTest : MonoBehaviour
     {
@@ -31,7 +31,11 @@ namespace Rts.Ui
             }
             if (ui == null) { Finish(false, "no RtsInterface"); yield break; }
             yield return new WaitForSecondsRealtime(1f);
-            ui.TestStartMatch("puncakedit");
+            bool threeVsThree = Array.IndexOf(Environment.GetCommandLineArgs(), "-smoke3v3") >= 0;
+            string key = threeVsThree ? MapKit.CinderReachKey : "puncakedit";
+            int players = threeVsThree ? 6 : 2;
+            Log($"map={key} players={players}");
+            ui.TestStartMatch(key, players);
             float started = Time.realtimeSinceStartup;
             string last = null;
             Faction2Match match = null;
@@ -50,6 +54,14 @@ namespace Rts.Ui
             }
             if (match == null || !match.Loaded) { Finish(false, "match did not load in 180 s"); yield break; }
             Log($"loaded after {Time.realtimeSinceStartup - started:0.0} s");
+            if (threeVsThree)
+            {
+                int[] counts = match.TestUnitsPerTeam(players);
+                Log($"visible units by team [{string.Join(",", counts)}]");
+                // In player mode Recoil withholds enemy units outside line of sight.
+                for (int team = 0; team < players; team += 2)
+                    if (counts[team] == 0) { Finish(false, $"empty allied team {team}"); yield break; }
+            }
             var mobile = new System.Collections.Generic.List<(int Id, Vector3 Position)>();
             match.TestMobile(mobile);
             if (mobile.Count == 0) { Finish(false, "no own mobile units"); yield break; }

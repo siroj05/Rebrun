@@ -65,7 +65,7 @@ namespace Rts.Ui
 
         // Loading screen: what the session is doing now and a rough 0..1 progress.
         private volatile string preparationStage = "copy";
-        private volatile bool compilingSunderingPass;
+        private volatile bool compilingLargeMap;
         private readonly Stopwatch stageClock = Stopwatch.StartNew();
         private string engineMessage = "";
         private long infologRead;
@@ -118,8 +118,8 @@ namespace Rts.Ui
                         preparationStage = line.Data.Substring(6).Trim();
                         // The 2048-square SMF for Sundering Pass can take several minutes on a cold cache.
                         // Keep the extra time through packaging because connectedFor covers the whole preparation.
-                        if (mapKey == MapKit.SunderingPassKey && preparationStage == "compile")
-                            compilingSunderingPass = true;
+                        if (MapKit.LargeMap(mapKey) && preparationStage == "compile")
+                            compilingLargeMap = true;
                         stageClock.Restart();
                     }
                 };
@@ -282,7 +282,7 @@ namespace Rts.Ui
                     // The connect timeout covers the engine only; map preparation has its own limit below.
                     connectedFor.Restart();
                 }
-                int preparationTimeoutSeconds = compilingSunderingPass ? 900 : 120;
+                int preparationTimeoutSeconds = compilingLargeMap ? 900 : 120;
                 if (preparation != null && connectedFor.Elapsed.TotalSeconds > preparationTimeoutSeconds)
                     throw new IOException($"Recoil preparation took longer than {preparationTimeoutSeconds} s.");
                 if (engine != null && engine.HasExited)
@@ -359,7 +359,7 @@ namespace Rts.Ui
                     float t = (float)stageClock.Elapsed.TotalSeconds;
                     return preparationStage switch
                     {
-                        "compile" when compilingSunderingPass => ($"Compiling Sundering Pass for Recoil (only after terrain changes) · {t:0} s",
+                        "compile" when compilingLargeMap => ($"Compiling large map for Recoil (only after terrain changes) · {t:0} s",
                             .08f + .22f * Mathf01(t / 360f)),
                         "compile" => ($"Compiling the map for Recoil (only after terrain changes, about 1.5 min) · {t:0} s",
                             .08f + .22f * Mathf01(t / 90f)),

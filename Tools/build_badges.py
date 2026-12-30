@@ -30,11 +30,11 @@ BIG = 640            # pixels of the longer side while drawing
 SQUADS = {
     "robot_infanteri": "infanteri-rifle-f1", "robot_roket": "infanteri-bazooka-f1", "robot_skirmisher": "infanteri-sniper-f1",
     "robot_anti_swarm": "infanteri-anti-swarm-f1", "elite_raider_f1": "elite-smg-f1", "elite_anti_tank_f1": "elite-gl-f1",
-    "robot_infanteri_f2": "prajurit-f2", "robot_roket_f2": "bazooka-f2", "robot_mg_f2": "mg-f2",
+    "robot_infanteri_f2": "prajurit-f2", "robot_roket_f2": "bazooka-f2", "robot_mg_f2": "mg-f2", "robot_elit_t2_f2": "elit-f2",
 }
 GUNS = {   # pieces of the weapon
     "infanteri-rifle-f1": ["laras"], "infanteri-bazooka-f1": ["laras"], "infanteri-sniper-f1": ["laras"], "infanteri-anti-swarm-f1": ["laras"],
-    "elite-gl-f1": ["senjata_badan", "drum", "laras"], "elite-smg-f1": ["senjata_badan", "laras"], "prajurit-f2": ["laras"],
+    "elite-gl-f1": ["senjata_badan", "drum", "laras"], "elite-smg-f1": ["senjata_badan", "laras"], "prajurit-f2": ["laras"], "elit-f2": ["laras"],
     "bazooka-f2": ["peluncur", "magasin", "roket_1", "roket_2", "roket_3", "roket_4"],
     "mg-f2": ["mg_badan", "mg_dudukan", "mg_gagang_kanan", "mg_gagang_kiri", "mg_gantungan", "mg_kaki_kanan", "mg_kaki_kiri", "mg_laras", "mg_tutup"],
 }

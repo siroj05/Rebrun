@@ -173,7 +173,10 @@ Shader "RTS/Map Terrain"
                 if (_FogOfWarOn > 0.5)
                 {
                     float2 fogUV = (inputData.positionWS.xz - _FogOfWarRect.xy) * _FogOfWarRect.zw;
-                    color *= SAMPLE_TEXTURE2D_LOD(_FogOfWar, sampler_FogOfWar, fogUV, 0).r;
+                    half veil = SAMPLE_TEXTURE2D_LOD(_FogOfWar, sampler_FogOfWar, fogUV, 0).r;
+                    // Out of sight: darker, and a third of the colour is gone (the same in Battlefield.hlsl).
+                    half grey = dot(color, half3(.30, .59, .11));
+                    color = lerp(color, grey * half3(.93, .98, 1.07), saturate((1 - veil) * 3) * .32) * veil;
                 }
                 return half4(color, 1);
             }

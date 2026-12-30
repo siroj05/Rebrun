@@ -46,17 +46,30 @@ local function middle()
     return x + front[1] * AHEAD, z + front[3] * AHEAD, front[1], front[3]
 end
 
--- Does anyone but the unit being made stand over the hole?
+-- Does anyone but the unit being made stand over the hole? Of a squad every living man counts, not its middle: the Elite Squad
+-- (2026-12-29) leaves in a loose file, and its last man still stood on the hatch when its middle was off it.
 local function busy(made)
     local x, z, fx, fz = middle()
-    for _, id in ipairs(sp.GetUnitsInCylinder(x, z, LONG + CORNER + 72)) do
+    local function over(ux, uz, half)
+        local along = math.max(0, math.abs((ux - x) * fx + (uz - z) * fz) - LONG)
+        local aside = math.max(0, math.abs((ux - x) * fz - (uz - z) * fx) - WIDE)
+        return along * along + aside * aside < (CORNER + 4 + half) ^ 2
+    end
+    for _, id in ipairs(sp.GetUnitsInCylinder(x, z, LONG + CORNER + 120)) do
         if id ~= unitID and id ~= made and not sp.GetUnitIsBeingBuilt(id) then
-            local ux, _, uz = sp.GetUnitPosition(id)
-            local model = UnitDefs[sp.GetUnitDefID(id)].model
-            local half = math.max(8, model and math.min(model.maxz, -model.minz) or 8)   -- of its body, without a long barrel
-            local along = math.max(0, math.abs((ux - x) * fx + (uz - z) * fz) - LONG)
-            local aside = math.max(0, math.abs((ux - x) * fz - (uz - z) * fx) - WIDE)
-            if along * along + aside * aside < (CORNER + 4 + half) ^ 2 then return true end
+            local men, health = sp.GetUnitRulesParam(id, "regu_pos"), sp.GetUnitRulesParam(id, "regu") or ""
+            if men then
+                local n = 0
+                for ux, uz in men:gmatch("([%-%d%.]+),([%-%d%.]+)") do
+                    n = n + 1
+                    if health:sub(n, n) ~= "0" and over(tonumber(ux), tonumber(uz), 8) then return true end
+                end
+            else
+                local ux, _, uz = sp.GetUnitPosition(id)
+                local model = UnitDefs[sp.GetUnitDefID(id)].model
+                local half = math.max(8, model and math.min(model.maxz, -model.minz) or 8)   -- of its body, without a long barrel
+                if over(ux, uz, half) then return true end
+            end
         end
     end
     return false

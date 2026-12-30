@@ -46,7 +46,13 @@ namespace Rts.Ui
         private static void StartIfAsked()
         {
             if (!EditorApplication.isPlayingOrWillChangePlaymode && File.Exists(RequestPath))
+            {
+                // Headless launches can start in an empty scene without the game's sun.
+                if (Application.isBatchMode && JsonUtility.FromJson<Request>(File.ReadAllText(RequestPath)).stage is "ai3v3" or "district")
+                    UnityEditor.SceneManagement.EditorSceneManager.playModeStartScene =
+                        AssetDatabase.LoadAssetAtPath<SceneAsset>("Assets/Scenes/SampleScene.unity");
                 EditorApplication.isPlaying = true;
+            }
         }
 
         // Makes the first line of the queue the next request.
@@ -97,9 +103,13 @@ namespace Rts.Ui
             Application.runInBackground = true;   // the project setting is off: without this the check stands still while another window is in front
             yield return null;
             var ui = FindAnyObjectByType<RtsInterface>();
-            if (ui != null && request.stage is not ("tanah" or "loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "raiderf2" or "swarmf2" or "railf2" or "heavyf2" or "mechf2" or "lapangan" or "hqf2" or "barracksf2" or "vehiclef2" or "vehiclet2" or "barrackst2" or "prajuritf2" or "bazookaf2" or "mgf2" or "mgregu" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
+            if (ui != null && request.stage is not ("tanah" or "loading" or "mainmenu" or "menusizes" or "hud" or "orders" or "sandbox" or "regu" or "antiswarm" or "reguslot" or "regucampur" or "regu4" or "regubanyak" or "regumundur" or "airegu" or "regubelok" or "regujalan" or "regupalung" or "sniper" or "t2shells" or "artileriroket" or "arc" or "kamuflase" or "rombongan" or "efeksenapan" or "efekbazooka" or "efekroketpod" or "efekbenturan" or "efekmeriam" or "efektingkat" or "efektempur" or "efeksinematik" or "riotf2" or "raiderf2" or "swarmf2" or "railf2" or "heavyf2" or "mechf2" or "tankberatf2" or "roketf2" or "rumah" or "kabut" or "lapangan" or "hqf2" or "barracksf2" or "vehiclef2" or "vehiclet2" or "barrackst2" or "prajuritf2" or "bazookaf2" or "elitf2" or "mgf2" or "mgregu" or "poseinfanteri" or "suara" or "suara1" or "suara2")) ui.gameObject.SetActive(false);
             Note($"START stage={request.stage} unity={Application.unityVersion} gpu={SystemInfo.graphicsDeviceName} screen={Screen.width}x{Screen.height}");
             yield return Guarded(Stages(ui));
+            // No model may stand on the map without its unit (2026-12-30: enemies stayed behind on the edge of the fog).
+            var last = ui != null ? ui.TestMatch : null;
+            string stray = last != null && last.Loaded ? last.TestStray() : "";
+            if (stray.Length > 0) Note("ERROR models without a unit: " + stray);
             foreach (string error in errors) Note("ERROR " + error);
             int bad = report.Count(line => line.StartsWith("ERROR"));   // with those the stages write themselves: they were left out until 2026-12-26
             Note(bad == 0 ? "DONE no errors" : $"DONE {bad} errors");
@@ -133,7 +143,8 @@ namespace Rts.Ui
             if (request.stage is "diag") yield return Diagnose();
             if (request.stage is "look" or "visual") yield return Looks();
             if (request.stage is "all" or "game" or "visual") yield return GameViews();
-            if (request.stage is "all" or "editor") yield return EditorRun();
+            if (request.stage is "editor" && request.unit == MapKit.CinderReachKey) yield return BattlefieldEditor();
+            else if (request.stage is "all" or "editor") yield return EditorRun();
             if (request.stage is "match") yield return MatchRun();
             if (request.stage is "shots") yield return ShotsRun();
             if (request.stage is "t2shells" && ui != null) yield return HeavyShellsRun(ui);
@@ -191,6 +202,8 @@ namespace Rts.Ui
             if (request.stage is "railf2" && ui != null) yield return RailSkirmisherF2Run(ui);
             if (request.stage is "heavyf2" && ui != null) yield return HeavyRobotF2Run(ui);
             if (request.stage is "mechf2" && ui != null) yield return MechF2Run(ui);
+            if (request.stage is "tankberatf2" && ui != null) yield return HeavyTankF2Run(ui);
+            if (request.stage is "roketf2" && ui != null) yield return RocketTruckF2Run(ui);
             if (request.stage is "lapangan" && ui != null) yield return OverlayRun(ui);
             if (request.stage is "hqf2" && ui != null) yield return HqF2Run(ui);
             if (request.stage is "barracksf2" && ui != null) yield return BarracksF2Run(ui);
@@ -199,6 +212,7 @@ namespace Rts.Ui
             if (request.stage is "vehiclet2" && ui != null) yield return LiftFactoryRun(ui, VehicleFactoryT2F2);
             if (request.stage is "prajuritf2" && ui != null) yield return SquadF2Run(ui, "robot_infanteri_f2", "regu-f2", "prajurit-f2-demo.json");
             if (request.stage is "bazookaf2" && ui != null) yield return SquadF2Run(ui, "robot_roket_f2", "bazooka-f2", "bazooka-f2-demo.json");
+            if (request.stage is "elitf2" && ui != null) yield return SquadF2Run(ui, "robot_elit_t2_f2", "elit-f2", "elit-f2-demo.json", 1.45f);
             if (request.stage is "mgf2" && ui != null) yield return CrewF2Run(ui);
             if (request.stage is "mgregu" && ui != null) yield return SquadF2Run(ui, "robot_mg_f2", "mg-f2", "mg-f2-demo.json");
             if (request.stage is "tanah" && ui != null) yield return BuildingGroundRun(ui);
@@ -231,6 +245,9 @@ namespace Rts.Ui
             if (request.stage is "regumundur" && ui != null) yield return RetreatRun(ui);
             if (request.stage is "airegu" && ui != null) yield return AiSquadsRun(ui);
             if (request.stage is "ait2" && ui != null) yield return AiTech2Run(ui);
+            if (request.stage is "ai3v3" or "district") yield return RiverMapRun(request.stage == "ai3v3");
+            if (request.stage is "rumah" && ui != null) yield return HouseRun(ui);
+            if (request.stage is "kabut" && ui != null) yield return FogEdgeRun(ui);
             if (request.stage is "ai4v4" && ui != null) yield return AiFourVsFourRun();
             if (request.stage is "mainmenu" && ui != null)
                 foreach (var page in new[] { "main", "settings", "credits", "skirmish" })
@@ -1046,8 +1063,8 @@ namespace Rts.Ui
                 throw new InvalidOperationException("Riot tank test could not load: " + match.LoadError);
             var world = match.GetComponent<GalanganPathTest>();
             var tankAt = new Vector3(-362f, 0f, -129.5f);
-            // Heavy tank: enemy off the drive line, so the turret has to turn (and its aim can be watched).
-            var enemyAt = tankAt + Vector3.right * 34f + (key == "heavy_tank" ? Vector3.forward * 16f
+            // Heavy tank: enemy off the drive line, so the turret has to turn (and its aim can be watched). A tank sees 35 m.
+            var enemyAt = tankAt + Vector3.right * 28f + (key == "heavy_tank" ? Vector3.forward * 16f
                 : key == "tank_mbt_t2_f1" ? Vector3.forward * 8f : Vector3.zero);
             if (second == "belakang") enemyAt = tankAt + Vector3.left * 16f + Vector3.forward * 7f;
             int Definition(string key) => match.SandboxCatalog().First(entry => entry.Key == key).Id;
@@ -2321,8 +2338,8 @@ namespace Rts.Ui
                 renderer.SetPropertyBlock(block);
             }
             match.SetPaused(false);
-            // Enemy straight "north" of the tank (+Z) while the tank faces east: 90 degrees off the casemate gun.
-            var enemyAt = at + Vector3.forward * 40f;
+            // Enemy straight "north" of the tank (+Z) while the tank faces east: 90 degrees off the casemate gun. A tank sees 35 m.
+            var enemyAt = at + Vector3.forward * 32f;
             Spawn("tank_mbt_t2_f2", 1, enemyAt);
             var barrel = Part("laras");
             var smg = Part("smg");
@@ -3021,7 +3038,7 @@ namespace Rts.Ui
             Pose(world.View, world.SurfaceHeight, targetAt, 40f, 60f, 0f);
             yield return new WaitForSecondsRealtime(.7f);
             Spawn("inti_komando_f2", 1, targetAt);
-            // The battery sees only 45 m: a scout 30 m short of the target spots for it. ROCKET_SPOT=radar puts a
+            // The battery sees only 35 m: a scout 30 m short of the target spots for it. ROCKET_SPOT=radar puts a
             // friendly radar beside the battery instead, so the target is a radar contact only.
             if (Environment.GetEnvironmentVariable("ROCKET_SPOT") == "radar")
             {
@@ -4157,6 +4174,34 @@ namespace Rts.Ui
         // four real minutes; the Recoil infolog [regu] lines are read afterwards (held rounds, wiped squads).
         // AI Tech 2 robots (user 2026-12-20: AI builds the Gatling Walker and Sniper Mech): spectate AI vs AI fast and
         // count the Tech 2 robots of every kind each real minute.
+        private IEnumerator RiverMapRun(bool connect)
+        {
+            var match = Faction2Match.Create(false, connect: connect, spectator: true, mapKey: MapKit.CinderReachKey,
+                mapTitle: "Cinder Reach", players: 6, factions: "112212");
+            var world = match.GetComponent<GalanganPathTest>();
+            if (connect)
+            {
+                var watch = Stopwatch.StartNew();
+                while (watch.Elapsed.TotalSeconds < 940 && !match.Loaded && match.LoadError == null) yield return null;
+                if (!match.Loaded) { Note($"ERROR 3v3 load failed {match.LoadError}"); yield break; }
+                Note($"3v3 connected after {watch.Elapsed.TotalSeconds:0.0} s");
+            }
+            Note($"Sun count {FindObjectsByType<Light>().Count(l => l.type == LightType.Directional)}");
+            match.Overview();
+            world.TestScale(690f);
+            yield return new WaitForSecondsRealtime(1f);
+            yield return Capture(world.View, "cinder-overview.png", 1920, 1080);
+            yield return BattlefieldShots(world, request.unit == "live");
+            if (connect)
+            {
+                var teams = match.TestUnitsPerTeam(6);
+                Note($"3v3 units per team [{string.Join(",", teams)}]");
+                if (teams.Any(n => n == 0)) Note("ERROR 3v3 empty team");
+                world.Suspended = false;
+                yield return BattlefieldWar(match, world);
+            }
+        }
+
         // Sundering Pass 4v4 (user 2026-12-21: new 3000 m map "masukin ke game"): eight Expert AIs, both factions,
         // spectator speed 8. Logs load time, Unity fps, sim progress and units per team each minute.
         private IEnumerator AiFourVsFourRun()
@@ -5686,21 +5731,21 @@ namespace Rts.Ui
         }
 
         // Through the camera's normal frame, so instanced flora and post-processing are included.
-        private IEnumerator Capture(Camera camera, string name)
+        private IEnumerator Capture(Camera camera, string name, int width = ShotWidth, int height = ShotHeight)
         {
             var previous = camera.targetTexture;
             float aspect = camera.aspect;
-            var target = new RenderTexture(ShotWidth, ShotHeight, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
+            var target = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
             target.Create();
             camera.targetTexture = target;
-            camera.aspect = ShotWidth / (float)ShotHeight;
+            camera.aspect = width / (float)height;
             yield return null;
             // Batch mode never resumes WaitForEndOfFrame. The camera already rendered to target.
             if (!Application.isBatchMode) yield return new WaitForEndOfFrame();
             var active = RenderTexture.active;
             RenderTexture.active = target;
-            var image = new Texture2D(ShotWidth, ShotHeight, TextureFormat.RGB24, false);
-            image.ReadPixels(new Rect(0, 0, ShotWidth, ShotHeight), 0, 0);
+            var image = new Texture2D(width, height, TextureFormat.RGB24, false);
+            image.ReadPixels(new Rect(0, 0, width, height), 0, 0);
             RenderTexture.active = active;
             File.WriteAllBytes(Path.Combine(Folder, name), image.EncodeToPNG());
             Note($"SHOT {name}");

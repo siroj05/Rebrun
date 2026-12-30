@@ -7,6 +7,7 @@ python -X utf8 Tools/ceklis/sim.py duel,ai KEY           only these
 python -X utf8 Tools/ceklis/sim.py semua KEY boleh=a,b   other names that were changed on purpose
 python -X utf8 Tools/ceklis/sim.py file.lua KEY 90       an own test with the same runner, for so many seconds (@UNIT@ = KEY)
 python -X utf8 Tools/ceklis/sim.py file.lua KEY 600 ai   the same with three AI teams of the unit's faction, as in the ai test
+peta=KEY plays on another map than Green Peak; EXPERIMENTAL_RECOIL_ENGINE=folder in the environment takes another engine.
 
 At most two matches at once, 9 s between starts: one takes up to 7.8 GB while it loads. A match uses every processor core, so
 none runs while the user has the game or Unity open: it stops, waits until that is closed, and starts again (their game stood still
@@ -20,6 +21,7 @@ import sys
 import tarfile
 import threading
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -28,10 +30,10 @@ sys.path.insert(0, str(HERE))
 import ceklis
 from ceklis import ROOT, TOOLS, WORK
 
-ENGINE = ROOT.parent / "recoil-fork/engine"
-MAP, PORT = "puncakedit", 9310
+ENGINE = Path(os.environ.get("EXPERIMENTAL_RECOIL_ENGINE") or ROOT.parent / "recoil-fork/engine")
+MAP, PORT = next((x[5:] for x in sys.argv if x.startswith("peta=")), "puncakedit"), 9310
 # test: match arguments, longest time in seconds, AI plays
-TESTS = {"data": ("12", 150, False), "keluar": ("22", 240, False), "lift": ("12", 300, False), "tembakan": ("12", 180, False), "duel": ("12", 600, False), "ai": ("2222", 420, True)}
+TESTS = {"data": ("12", 150, False), "keluar": ("22", 240, False), "lift": ("12", 300, False), "tembakan": ("12", 180, False), "rumah": ("12", 180, False), "duel": ("12", 600, False), "ai": ("2222", 420, True)}
 slots, gate, last_start = threading.Semaphore(2), threading.Lock(), [0.0]
 
 
@@ -84,19 +86,19 @@ def old_builder(folder):
     return folder / "Tools/prepare_recoil_live.py"
 
 
-def match(script, key, factions, limit, ai, old=False):
+def match(script, key, factions, limit, ai, old=False, land=MAP):
     """One headless match with `script` as an extra gadget. Returns its UJI lines and the errors of the game."""
     while True:
         if user_plays():
             print(f"{script.stem}: game atau Unity sedang dibuka, tes menunggu", flush=True)
             while user_plays():
                 time.sleep(15)
-        result = one_match(script, key, factions, limit, ai, old)
+        result = one_match(script, key, factions, limit, ai, old, land)
         if result:
             return result
 
 
-def one_match(script, key, factions, limit, ai, old):
+def one_match(script, key, factions, limit, ai, old, land):
     """None when it was stopped because the user opened the game."""
     with slots:
         with gate:
@@ -110,7 +112,7 @@ def one_match(script, key, factions, limit, ai, old):
         try:
             if old:
                 builder = old_builder(WORK / f"lama-{port}")
-            made = subprocess.run([sys.executable, str(builder), str(port), "0123456789abcdef" * 2, "--faction2", "--map", MAP, "--players", str(len(factions)), "--factions", factions],
+            made = subprocess.run([sys.executable, str(builder), str(port), "0123456789abcdef" * 2, "--faction2", "--map", land, "--players", str(len(factions)), "--factions", factions],
                                   cwd=builder.parent, capture_output=True, text=True, encoding="utf-8", errors="replace")
             if made.returncode:
                 return [], ["prepare_recoil_live.py gagal: " + made.stderr.strip()[-600:]]
@@ -227,7 +229,9 @@ def out_of_time(found, errors):
 
 
 def now_and_before(script, key, setup, path, wanted=True):
-    """The same match with the present game and with the one of the last commit, side by side. The old result is kept in `path`."""
+    """The same match with the present game and with the one of the last commit, side by side. The old result is kept in `path`, for this
+    script only: after a change of the script (e.g. other opponents) the old game plays again."""
+    path = path.with_name(f"{path.stem}-{zlib.crc32(Path(script).read_bytes()):08x}.txt")
     with ThreadPoolExecutor(2) as pool:
         now = pool.submit(match, script, key, *setup)
         before = pool.submit(match, script, key, *setup, old=True) if wanted and not path.exists() else None
@@ -263,7 +267,7 @@ def check_duel(key):
 def check_ai(key):
     """Three AI teams (team 0 is the idle player), now and at the last commit: do they build KEY, and is the army as large as before."""
     factions = "2222" if key.endswith("_f2") else "1111"
-    late = "_t2" in key   # as in uji_ai.lua
+    late = "_t2" in key or key.startswith("heavy_tank")   # Tech 2, as in uji_ai.lua
     lines, errors, before = now_and_before(HERE / "uji_ai.lua", key, (factions, TESTS["ai"][1] * (3 if late else 1), True),
                                            WORK / f"ai-{factions}{'-t2' if late else ''}-{ceklis.commit()}.txt")
 
@@ -292,7 +296,12 @@ def check(test, key, allowed):
         return check_duel(key)
     if test == "ai":
         return check_ai(key)
-    lines, errors = match(HERE / f"uji_{test}.lua", key, *TESTS[test])
+    if test == "rumah":   # Green Peak has no houses
+        lines, errors = match(HERE / "uji_penghalang.lua", "medium_tank:" + key, *TESTS[test], land="cinderreach")
+        if "F artileri" in lines and not errors and any(x.startswith("HASIL OK") for x in lines):   # its target there is too close for it
+            lines, errors = match(HERE / "uji_lewat_atap.lua", key, *TESTS[test], land="cinderreach")
+    else:
+        lines, errors = match(HERE / f"uji_{test}.lua", key, *TESTS[test])
     result = next((x[6:] for x in lines if x.startswith("HASIL ")), "")
     bad = errors + [x for x in lines if x.startswith("GAGAL")] + ([] if result.startswith("OK") else [result or "tidak ada hasil"])
     return bad, result.removeprefix("OK "), [x[2:] for x in lines if x.startswith("F ")]

@@ -33,7 +33,8 @@ namespace Rts.Ui
         private const float FirstPuff = 1.2f;    // metres a rocket flies before it leaves the first piece of its smoke
         private const float RapidFlash = 1.9f;   // autocannon: a large machine-gun flash per round
         private static readonly Vector4 FlameHalo = new(1f, .30f, .055f), RedHalo = new(1f, .10f, .04f), TealHalo = new(.10f, 1.25f, 1.55f),
-            RedFlame = new(1f, .2f, .1f, 1f);
+            RedFlame = new(1f, .2f, .1f, 1f),
+            WhiteFlame = new(.80f, .93f, 1f, .75f), WhiteHalo = new(.22f, .40f, .52f);   // Elite Squad F2: a pale flash, not an orange one
         private static readonly Color TealLight = new(.25f, .92f, 1f);
         // Cannon by class (T1 light .. T4 Tech 2): size, 1 = the recorded gun (3 m of flame, 2.2 m above the ground), and its light.
         private static readonly (float Size, float Peak, float Range, float Life, Color Colour)[] Cannons =
@@ -44,7 +45,7 @@ namespace Rts.Ui
         // Rockets by projectile style, from 3 on: size of the launch, of the smoke tail, and the launch light.
         private static readonly (float Launch, float Tail, float Peak)[] Rockets =
         {
-            (.50f, .80f, 36f), (.35f, .50f, 24f), (.92f, 1.10f, 60f), (.40f, .70f, 44f), (.50f, .75f, 32f), (.90f, 1.05f, 60f),
+            (.50f, .80f, 36f), (.35f, .50f, 24f), (.92f, 1.10f, 60f), (.40f, .70f, 44f), (.50f, .75f, 32f), (1.15f, 1.05f, 34f),
             (.72f, .70f, 44f), (.21f, .34f, 3f), (.62f, .66f, 22f),
         };
         // Hits by explosion size (1 to 5).
@@ -56,13 +57,16 @@ namespace Rts.Ui
         private readonly List<BlastLight> blastLights = new();
         private readonly Launcher[] launchers = new Launcher[8];
         private readonly float[] hazes = new float[8];      // when each drifting haze is gone
-        private int lastVariation, blastSerial, testShotgunShots, testTubeShots, testMechShots;
+        private int lastVariation, blastSerial, testShotgunShots, testTubeShots, testMechShots, testBlockShots;
 
         /// <summary>Editor check: shotgun shots and rockets of the Heavy Robot F2, and how many of those rockets are in the air.</summary>
         internal (int Shotgun, int Tubes, int Flying) TestHeavyRobot => (testShotgunShots, testTubeShots, Flying(10));
 
         /// <summary>Editor check: rockets of the Anti-Armour Mech F2 that left their tubes, and how many are in the air.</summary>
         internal (int Launched, int Flying) TestMech => (testMechShots, Flying(11));
+
+        /// <summary>Editor check: the same for the Rocket Artillery F2.</summary>
+        internal (int Launched, int Flying) TestBlock => (testBlockShots, Flying(8));
 
         /// <summary>Editor check: every ground hit, with the blast code Recoil sent (tier * 10 + variation).</summary>
         internal Action<Vector3, int> TestGroundHit;
@@ -120,18 +124,19 @@ namespace Rts.Ui
             flat = flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;
             float height = AboveGround(point);
             if (type == 10) { LaunchTube(point, aim, height, r); return; }
-            if (type >= 3) { LaunchRocket(type, point, type == 11 ? aim : flat, height, scale, r, vent); return; }
+            if (type >= 3) { LaunchRocket(type, point, type is 8 or 11 ? aim : flat, height, scale, r, vent); return; }
             if (style == "gentel") { Shotgun(point, aim, height, r); return; }
             int tier = cannonTier is >= 1 and <= 4 ? cannonTier - 1 : type == 2 ? 2 : scale < .78f ? 0 : scale > 1.25f ? 2 : 1;
             if (type == 1 || rapid)
             {
-                bool red = style == "smg_merah";
-                float rifle = red || style == "smg_biru" ? .95f : Mathf.Clamp(Mathf.Max(.42f, scale) / .42f * 1.15f, 1.05f, 1.65f);
+                bool red = style == "smg_merah", white = style == "smg_putih";
+                float rifle = white ? 1.2f : red || style == "smg_biru" ? .95f : Mathf.Clamp(Mathf.Max(.42f, scale) / .42f * 1.15f, 1.05f, 1.65f);
                 float flash = rapid ? RapidFlash : .92f * rifle;
                 var manner = new SmokeCards.Manner(.7f) { Smoke = Mathf.Clamp(.35f + .5f * smoke, .35f, .85f), Pull = .5f, Far = true };
                 if (red) (manner.Tint, manner.Glow) = (RedFlame, RedHalo);
+                else if (white) (manner.Tint, manner.Glow) = (WhiteFlame, WhiteHalo);
                 cards.Fire(rifleClips[r.Next(3)], point, aim, height, flash * Range(r, .9f, 1.12f), 1f, ImpactStart, manner, terrain.View);
-                IlluminateRifle(point + aim * (.25f * flash), flash, red ? RifleRedLight : new Color(1f, .60f, .16f), light);
+                IlluminateRifle(point + aim * (.25f * flash), flash, red ? RifleRedLight : white ? RifleWhiteLight : new Color(1f, .60f, .16f), light);
                 if (rapid) { testCannonShots[tier]++; return; }
                 SpawnCasing(point, aim, rifle, r);
                 testRifleShots++;
@@ -149,30 +154,41 @@ namespace Rts.Ui
         // vent: a launcher with a nozzle at its rear (Bazooka F2). The fire comes out there and only a small flash at the muzzle
         // (blender-assets/regu-bazooka-f2/semburan.py); the other launchers blow out both ends from the muzzle. The Anti-Armour Mech F2 (11)
         // does the same out of the pods beside its own body, eight times in a second: weaker flashes, a third of the glow, and a lamp that
-        // reaches the rear of its pods, or it stands in an orange cloud (in its Blender demo only the fire itself is bright).
-        private void LaunchRocket(int type, Vector3 point, Vector3 flat, float height, float scale, Random r, Vector3? vent)
+        // reaches the rear of its pods, or it stands in an orange cloud (in its Blender demo only the fire itself is bright). So does the
+        // Rocket Artillery F2 (8), twelve times in two seconds out of the rear of its box; its muzzle smokes behind the rocket, two frames
+        // after it, or the flash runs ahead of the rocket's nose.
+        private void LaunchRocket(int type, Vector3 point, Vector3 way, float height, float scale, Random r, Vector3? vent)
         {
             var (size, _, peak) = Rockets[type - 3];
-            bool mech = type == 11;
+            if (type == 7) size *= Mathf.Clamp(scale, .75f, 1.25f);
+            // At the muzzle: size of the flash, its glow, its light, how far that reaches, how long after the rocket it comes.
+            // At the rear: glow of the first rocket and from the fourth on (or a fast salvo adds up to one orange disc; the truck's fire
+            // burns on through its whole salvo, as in its demo: without it the smoke shows its dark core), reach of the light.
+            var (flash, shine, lamp, near, late, fresh, after, far) = type switch
+            {
+                8 => (.36f, .45f, 5f, 4.5f, .066f, .5f, .42f, 10f),
+                11 => (.34f, .5f, 7f, 3f, 0f, .42f, .16f, 4.5f),
+                _ => (.30f, .8f, 16f, 4.5f, 0f, 1.2f, .45f, 5f + 9f * size),
+            };
             if (vent != null)
             {
-                cards.Fire(highCannonClip, point, flat, height, mech ? .34f : .30f, 1f, ImpactStart,
-                    new SmokeCards.Manner(mech ? .5f : .8f) { Smoke = .7f, Pull = .4f }, terrain.View);
-                IlluminateBazooka(point + flat * .35f, mech ? 7f : 16f, mech ? 3f : 4.5f, .12f, new Color(1f, .58f, .14f));
+                cards.Fire(highCannonClip, point, way, height, flash, 1f, ImpactStart + late,
+                    new SmokeCards.Manner(shine) { Smoke = .7f, Pull = .4f }, terrain.View);
+                IlluminateBazooka(point + way * .35f, lamp, near, .12f, new Color(1f, .58f, .14f));
                 (point, height) = (vent.Value, AboveGround(vent.Value));
             }
-            if (type == 7) size *= Mathf.Clamp(scale, .75f, 1.25f);
             int before = RocketsBefore(point);
             float smoke = Mathf.Lerp(1f, .5f, before / 8f) * (before % 2 == 0 ? 1f : .75f);
-            float glow = Mathf.Lerp(1.2f, .45f, before / 3f) * (mech ? .35f : 1f);     // or the glows of a fast salvo add up to one orange disc
-            cards.Fire(rocketClip, point, flat, height, size * Range(r, .95f, 1.05f), Range(r, .95f, 1.06f), ImpactStart,
+            float glow = Mathf.Lerp(fresh, after, before / 3f);
+            cards.Fire(rocketClip, point, way, height, size * Range(r, .95f, 1.05f), Range(r, .95f, 1.06f), ImpactStart,
                 new SmokeCards.Manner(glow) { Smoke = smoke, Pull = vent != null ? 0f : 1f }, terrain.View);
-            Vector3 back = point - flat * ((vent != null ? 1f : 2.6f) * size);
+            Vector3 back = point - way * ((vent != null ? 1f : 2.6f) * size);
             back.y = Mathf.Max(terrain.SurfaceHeight(back) + .8f, point.y - 1.2f * size);
-            IlluminateBazooka(back, peak, mech ? 4.5f : 5f + 9f * size, .22f, new Color(1f, .50f, .10f));
+            IlluminateBazooka(back, peak, far, .22f, new Color(1f, .50f, .10f));
             if (type is 6 or 9) testBazookaShots++;
             else if (type == 7) testPodRocketShots++;
             else if (type == 11) testMechShots++;
+            else if (type == 8) testBlockShots++;
         }
 
         // Rockets of one salvo leave through the smoke of those before them, so the later ones add less: how many were there?

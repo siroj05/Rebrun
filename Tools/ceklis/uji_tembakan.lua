@@ -22,7 +22,8 @@ local LANES = {
     {"regu, jauh", 0, far, "robot_infanteri"}, {"regu, tengah", 0, math.max(far * .5, near + 2), "robot_infanteri"},
     {"jalan, musuh depan", 0, far + 10, walk = 25}, {"jalan, musuh kiri", -40, far * .9, walk = 20}, {"musuh lewat", 0, math.max(far * .6, near + 4), pass = 30},
 }
-if near == 0 then LANES[#LANES + 1] = {"menempel", 0, 4} end
+-- touching: a big vehicle and a small tank stand further apart than two robots
+if near == 0 then LANES[#LANES + 1] = {"menempel", 0, math.max(4, (def.zsize + UnitDefNames.tank_ringan.zsize) / 2)} end
 local lanes, mine, target = {}, {}, {}
 local function rough(x, z)
     local lo, hi = 1e9, -1e9

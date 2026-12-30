@@ -1,6 +1,6 @@
 # Serah terima C++ Recoil (fork engine)
 
-Status per 2026-12-23 (Claude). Perubahan di proyek ini **sudah di-commit** (2026-12-23). Source fork engine (WSL `~/recoil`, branch `experimental`) **belum**.
+Status per 2026-12-30 (Claude). Source fork engine (WSL `~/recoil`, branch `experimental`) **belum di-commit**.
 
 ## Inti
 
@@ -12,6 +12,7 @@ Simulasi headless sekarang memakai **engine Recoil fork** di `../recoil-fork/eng
 | Gerak prajurit regu | seluruh loop anggota, rintangan, A*, trail, forecast, hitbox `kena_N` | `Spring.ExperimentalSquad*` |
 | Arah hadap prajurit | loop `turnTroopers` | `ExperimentalSquadTurn` |
 | Animasi track/ban/kaki F1 | badan thread `gerak` di `unit_fraksi1.lua` | `ExperimentalDriveAdd/Step/Reset` |
+| Rumah menahan peluru dan pandangan | baru, tidak ada versi Lua-nya | `ExperimentalSolids`, `ExperimentalSolidTop/Ray/Stopped`, `ExperimentalFog` |
 
 Hasil di 4v4 AI (375 unit): simulasi dari x1,0 jadi x1,8. AI (`lawan_skenario.lua`) dan aturan main **tetap Lua**.
 
@@ -19,9 +20,24 @@ Hasil di 4v4 AI (375 unit): simulasi dari x1,0 jadi x1,8. AI (`lawan_skenario.lu
 
 - Default dipilih otomatis oleh `Tools/test_recoil_paths.py` dan `Assets/Scripts/RecoilMoveSession.cs`, dengan urutan: env `EXPERIMENTAL_RECOIL_ENGINE`, lalu `../recoil-fork/engine/` kalau ada, lalu engine resmi v3.
 - Di engine resmi semuanya otomatis balik ke Lua, karena tiap fungsi dicek dulu keberadaannya.
-- `../recoil-fork/engine-exp1` … `engine-exp10` adalah build per langkah, untuk perbandingan. Jangan dihapus dulu. `engine` = `engine-exp10` sejak 2026-12-22 (sore). Cadangan sebelum aturan jalan: `engine-exp9`.
-- C++ regu hanya dipakai kalau `Spring.ExperimentalSquadVersion() == 2` (di `recoil_regu.lua`). Engine yang lebih lama otomatis memakai Lua. Naikkan angkanya di kedua sisi setiap kali aturan gerak berubah.
-- Sumber fork: WSL `~/recoil`, branch `experimental`. Salinan file C++ ada di `../recoil-fork/patch/` (`LuaExperimentalSquad.cpp`, `ExperimentalTraffic.inl`, `install_squad.py`, `install_traffic.py`, `strip.sh`).
+- `../recoil-fork/engine-exp1` … `engine-exp12` adalah build per langkah, untuk perbandingan. Jangan dihapus dulu. `engine` = `engine-exp12` sejak 2026-12-30 malam. Cadangan sebelum artileri menembak lewat atap: `engine-exp11`; sebelum rumah menahan peluru: `engine-exp10`; sebelum aturan jalan: `engine-exp9`.
+- C++ regu hanya dipakai kalau `Spring.ExperimentalSquadVersion() == 3` (di `recoil_regu.lua`). Engine yang lebih lama otomatis memakai Lua. Naikkan angkanya di kedua sisi setiap kali aturan gerak berubah.
+- Sumber fork: WSL `~/recoil`, branch `experimental`. Salinan file C++ ada di `../recoil-fork/patch/` (`LuaExperimentalSquad.cpp`, `ExperimentalSolids.*`, `LuaExperimentalSolids.*`, `ExperimentalTraffic.inl`, `install_squad.py`, `install_solids.py`, `install_traffic.py`, `strip.sh`).
+
+## Rumah menahan peluru dan pandangan (2026-12-30)
+
+Permintaan user: "Peluru masih menembus rumah. fix ini dan apalagi ya biar musuh gatau ada target kalau visualnya terhalang".
+Rumah digambar Unity, jadi engine dulu tidak tahu ada rumah.
+
+1. `Tools/map_solids.py` mengukur model rumah, reruntuhan, bangkai, dan hutan di peta, lalu menulis `mapdata/solids.bin` ke arsip peta (disimpan di `Logs/Pathfinding/solids`, dibuat ulang kalau petanya berubah). Rilis ikut memuatnya.
+2. `Tools/recoil_penghalang.lua` menyerahkannya ke engine sebelum unit pertama ada. Di log: `PENGHALANG|on|jumlah byte`.
+3. `ExperimentalSolids.cpp` di engine: peluru berhenti di tembok, senjata tidak menembak kalau garisnya terhalang, dan yang ada di balik rumah atau hutan lebat tidak kelihatan. Radar terhalang rumah, tidak terhalang pohon.
+4. Unit yang disuruh menyerang terus berjalan sampai garis tembaknya bebas. Kalau dia sudah 4 detik siap menembak di dekat rumah tapi tidak menembak juga, dia maju lagi 2 detik.
+5. Artileri menembak melewati atap. Lengkung pelurunya dibuat Lua (`lintasan_meriam.lua`), jauh lebih tinggi dari hitungan engine (13 m, bukan 3 m, di jarak 100 m). Sudutnya diberikan ke engine lewat customparam `solids_lob` (`artillery_arc_fixes` di `prepare_recoil_live.py`). Tanpa itu 33 dari 42 artileri maju sampai 80 m mendekati musuhnya. Kalau `lontar.sudut` diubah, `solids_lob` harus ikut. Ujinya: `Tools/ceklis/uji_lewat_atap.lua`.
+6. Yang memakai aturan ini di Lua: `recoil_regu.lua` (tiap prajurit), `recoil_roket_pasif.lua`, `recoil_tembus.lua`, `recoil_unity_faction2.lua` (kabut per 4 m), `recoil_unity_faction2_fx.lua` (kena tembok).
+
+Pasang dan build: `wsl -e bash -lc 'cd ~/recoil && python3 "/mnt/d/code/GAME DEV/recoil-fork/patch/install_solids.py"'`, lalu build seperti di `README-experimental.md`. Docker Desktop harus menyala.
+`EXPERIMENTAL_PENGHALANG=0` menjalankan pertandingan tanpa rumah, untuk membandingkan. Ujinya: `Tools/ceklis/uji_penghalang.lua` dan tahap Unity `rumah` (`docs/uji.md`).
 
 ## Env untuk A/B
 

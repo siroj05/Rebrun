@@ -12,6 +12,7 @@ namespace Rts.Ui
     /// Infantry Squad F2 of 2026-12-25 (blender-assets/regu-infanteri-f2), stage "prajuritf2": the drawn troopers against their Blender rig
     /// in every clip, sparks where rounds strike them, the explosion of a trooper, the way back to life at the Command Core, and two films.
     /// Stage "bazookaf2": the same for the Anti-Armour Squad F2 (blender-assets/regu-bazooka-f2), and its four-tube launcher.
+    /// Stage "elitf2": the same for the Elite Squad F2 (blender-assets/regu-elit-f2), whose troopers are 2.6 m tall (grown: cameras further off).
     /// map: parts by name, comma separated: model, pose, tembak, roket (launcher), kena, mati, kabut, pulih, film; barak (out of the Barracks) and beban (frame cost) only when named.
     /// </summary>
     internal sealed partial class MapEditorCheck
@@ -20,7 +21,7 @@ namespace Rts.Ui
         [Serializable] private sealed class RigClip { public string name; public int frames; public float fps; public float[] box; }
         [Serializable] private sealed class RigBoxes { public string[] pieces; public RigClip[] clips; }
 
-        private IEnumerator SquadF2Run(RtsInterface ui, string key, string tag, string rigFile)
+        private IEnumerator SquadF2Run(RtsInterface ui, string key, string tag, string rigFile, float grown = 1f)
         {
             const string rifles = "robot_infanteri";
             BuildingScene scene = null;
@@ -41,8 +42,8 @@ namespace Rts.Ui
             // Camera on a point, up metres above the ground under it.
             void Aim(Vector3 at, float scale, float pitch, float yaw, float up = 1.1f)
             {
-                Pose(view, stage.World.SurfaceHeight, at, scale, pitch, yaw);
-                view.transform.position += Vector3.up * up;
+                Pose(view, stage.World.SurfaceHeight, at, scale * grown, pitch, yaw);
+                view.transform.position += Vector3.up * (up * grown);
             }
             IEnumerator Shot(string name, Vector3 at, float scale, float pitch, float yaw, float up = 1.1f, bool still = true)
             {
@@ -160,7 +161,8 @@ namespace Rts.Ui
                         bool loops = t.Clip is not ("aim" or "reload") && !(launcher && t.Clip == "fire");
                         float length = (clip.frames - 1) / clip.fps, frame = (loops ? Mathf.Repeat(t.Time, length) : Mathf.Min(t.Time, length)) * clip.fps;
                         // A turning piece's box does not grow in a straight line between two frames (up to 12 mm off halfway): only next to a frame.
-                        if (t.Alive && !t.Mixed && Mathf.Abs(frame - Mathf.Round(frame)) < .07f)
+                        // At 0 a shot has just started the clip again, after this picture's pose was set.
+                        if (t.Alive && !t.Mixed && t.Time > 0f && Mathf.Abs(frame - Mathf.Round(frame)) < .07f)
                         {
                             int a = Mathf.Clamp((int)frame, 0, clip.frames - 1), b = Mathf.Min(a + 1, clip.frames - 1);
                             worst.TryGetValue(t.Clip, out var so);

@@ -13,6 +13,8 @@ namespace Rts.Ui
     internal static class MapKit
     {
         internal const string Folder = "MapKit/";
+        internal const string CinderReachKey = "cinderreach";
+        internal static bool LargeMap(string key) => key == SunderingPassKey || key == CinderReachKey;
         internal const string SunderingPassKey = "sunderingpass";
         internal const int LayerCount = 8;
         internal const int CliffLayer = 6, RoadLayer = 3;
@@ -65,6 +67,7 @@ namespace Rts.Ui
 
         internal static Material TerrainMaterial(Texture splat1, Texture splat2, string mapKey)
         {
+            if (Battlefield.Has(mapKey) && Battlefield.Ground(splat1, splat2, mapKey) is { } ground) return ground;
             var shader = Resources.Load<Shader>(Folder + "MapTerrain");
             if (shader == null || !shader.isSupported || Layers.Length != LayerCount) return null;
             var material = new Material(shader) { name = "Map terrain" };

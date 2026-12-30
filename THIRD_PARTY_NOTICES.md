@@ -75,3 +75,15 @@ the same artist, Patrick Wagesreither.
 
 The Faction II Heavy Robot is an original 3D model based on the drawing "Block Armored Catso" by the same artist,
 Patrick Wagesreither.
+
+The ground, buildings, props and plants of the map Cinder Reach are original models. Their pictures are made from photo
+textures and scanned plants by Poly Haven, CC0 1.0 (https://polyhaven.com):
+
+- Textures: aerial_grass_rock, aerial_mud_1, bark_brown_02, brown_mud_02, brown_mud_03, burned_ground_01,
+  clay_roof_tiles_03, cobblestone_01, concrete_debris, concrete_wall_008, dark_planks, defense_wall, dirt_aerial_02,
+  excavated_soil_wall, factory_brick, farm_soil, forest_leaves_02, forrest_ground_01, green_metal_rust, hessian_230,
+  leafy_grass, medieval_blocks_02, medieval_red_brick, old_stone_wall, plastered_wall_03, reed_roof_04, rocks_ground_01,
+  roof_slates_02, rough_plaster_broken, rough_wood, rusty_metal_02, sandstone_blocks_05, snow_02, weathered_brown_planks,
+  withered_grass, worn_corrugated_iron
+- Plants: dry_branches_medium_01, fern_02, fir_sapling_medium, grass_medium_01, grass_medium_02, nettle_plant,
+  searsia_lucida, shrub_02, shrub_03, wild_rooibos_bush

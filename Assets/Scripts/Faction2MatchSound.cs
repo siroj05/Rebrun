@@ -40,7 +40,7 @@ namespace Rts.Ui
         private readonly Dictionary<string, WeaponSound> styleSounds = new(); // captures without WEAPON lines
         private readonly Dictionary<int, Round> rounds = new();               // projectile -> the weapon that fired it
         private SoundBank.Sound siteSound, buildingSound, unitSound, weldSound, whistleSound, rocketFallSound,
-            trooperSound, trooperBlastSound, laserSound, chargeSound;
+            trooperSound, trooperBlastSound, laserSound, chargeSound, heavyChargeSound;
         private WeaponSound laserWeapon;
         private float soundScanned, nextSoundScan, nextAlarm;
         private int saidWinner = -1;
@@ -57,7 +57,7 @@ namespace Rts.Ui
             trooperSound = SoundBank.Find("mati_prajurit");
             trooperBlastSound = SoundBank.Find("kena_granat_tanah");   // a trooper that explodes: one small, dry blast
             laserSound = SoundBank.Find("laser_penembak");
-            chargeSound = SoundBank.Find("railgun_isi");
+            (chargeSound, heavyChargeSound) = (SoundBank.Find("railgun_isi"), SoundBank.Find("railgun_berat_isi"));
             laserWeapon = Weapon("laser", new SoundBank.WeaponRow { fire = "laser_penembak", hit = "laser" });
         }
 
@@ -165,12 +165,19 @@ namespace Rts.Ui
             if (met > 0) sound.Play(met == 2 ? w.Ground : stone ? w.Stone : w.Steel, to, 1f, Hears(to));
         }
 
+        // A slug that goes through a body and flies on.
+        private void SoundPierce(int weapon, Vector3 point, bool soldier)
+        {
+            if (weaponSounds.TryGetValue(weapon, out var w)) sound?.Play(w.Steel, point, soldier ? .5f : 1f, Hears(point));
+        }
+
         // The hum of its capacitors, from the moment the unit script starts to charge them.
         private void SoundCharge(Unit unit)
         {
             if (!unit.Poses.TryGetValue(unit.Rail.Charge, out var charge) || !unit.Poses.TryGetValue(unit.Rail.Gun, out var gun)) return;
             float load = RailGunParts.ChargeOf(charge.Current.Rotation, gun.Current.Rotation);
-            if (load > .015f && unit.Rail.Heard <= .015f && unit.Visible) sound?.Play(chargeSound, unit.Rail.Breech.position);
+            if (load > .015f && unit.Rail.Heard <= .015f && unit.Visible)
+                sound?.Play(unit.Rail.Heavy ? heavyChargeSound : chargeSound, unit.Rail.Breech.position);
             unit.Rail.Heard = load;
         }
 

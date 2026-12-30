@@ -591,8 +591,8 @@ function formation.update(unit, s, slots, frame, x, z, fx, fz, blocked)
         if s.hp[i] > 0 and not s.loose[i] then
             s.loose[i] = {x=0,z=0,tx=0,tz=0,vx=0,vz=0,next=0}
             pick(s,rank,frame,true)
-            local q = s.loose[i]
-            q.x,q.z = q.tx,q.tz
+            local q, stood = s.loose[i], s.lift and s.origins[i]
+            if stood then q.x,q.z = stood.x/8,stood.z/8 else q.x,q.z = q.tx,q.tz end   -- off a lift: on from where they stand
         end
     end
     if oldLayout and oldLayout ~= s.layout and not s.finalYaw then   -- closer together or apart again, at a walk

@@ -72,8 +72,9 @@ local sp = Spring
 -- Forked engine (D:/code/GAME DEV/recoil-fork): trooper movement (moveMembers and what it calls, formation.offset and
 -- formation.adjust) runs in C++ (rts/Lua/LuaExperimentalSquad.cpp), operation for operation the same as the Lua below.
 -- Modoption regu_native=0 keeps the Lua version (A/B tests). The official engine has no ExperimentalSquadStep.
--- Version 2 (2026-12-22): spots with their own walking speed (recoil_formation.lua); an older fork runs the Lua version.
-local native = sp.ExperimentalSquadVersion ~= nil and sp.ExperimentalSquadVersion() == 2
+-- Version 2 (2026-12-22): spots with their own walking speed (recoil_formation.lua); version 3 (2026-12-29): nobody aims at an
+-- enemy behind a house. An older fork runs the Lua version.
+local native = sp.ExperimentalSquadVersion ~= nil and sp.ExperimentalSquadVersion() == 3
     and (sp.GetModOptions() or {}).regu_native ~= "0"
 local function syncHp(unit, s, i)
     if native then sp.ExperimentalSquadHp(unit, i, s.hp[i]) end
@@ -240,7 +241,7 @@ local function publish(unit, s)
     if alive == 0 then log(1, "squad %d wiped out", unit) end
 end
 
-function gadget:UnitCreated(unit, def)
+function gadget:UnitCreated(unit, def, _, builder)
     local t = types[def]
     if not t then return end
     local n = t.n
@@ -259,6 +260,8 @@ function gadget:UnitCreated(unit, def)
     end
     squads[unit] = s
     s.native = native
+    -- Brought up on a lift (Barracks T2 F2): see liftBoxes. resting: they set off one after another, as from any standstill.
+    if builder and UnitDefs[sp.GetUnitDefID(builder)].customParams.lift then s.lift, s.resting = builder, true end
     if t.crew then crews.new(s) end
     if native then
         sp.ExperimentalSquadAdd(unit, n)
@@ -347,6 +350,42 @@ local function boxCentre(unit, s, i)
         z + front[3] * pz + up[3] * py + right[3] * px
 end
 
+-- Shots that go through several troopers (Tools/recoil_tembus.lua): the living ones on a line, tested against the same boxes as the
+-- engine's: {slot, way to him, way through him}. nil for a unit that is no squad.
+GG.ReguSepanjang = function(unit, x, y, z, dx, dy, dz, length)
+    local s = squads[unit]
+    if not (s and s.kena and s.kena[1]) then return end
+    local list = {}
+    local front, up, right = sp.GetUnitVectors(unit)
+    for i, hp in ipairs(s.hp) do
+        local cx, cy, cz
+        if hp > 0 then cx, cy, cz = boxCentre(unit, s, i) end
+        if cx then
+            local size = {sp.GetUnitPieceCollisionVolumeData(unit, s.kena[i])}
+            local enter, leave = 0, length
+            for k, axis in ipairs({right, up, front}) do
+                local from = (x - cx) * axis[1] + (y - cy) * axis[2] + (z - cz) * axis[3]
+                local along, half = dx * axis[1] + dy * axis[2] + dz * axis[3], (size[k] or 0) / 2
+                if math.abs(along) > 1e-6 then
+                    local a, b = (-half - from) / along, (half - from) / along
+                    enter, leave = math.max(enter, math.min(a, b)), math.min(leave, math.max(a, b))
+                elseif math.abs(from) > half then
+                    leave = -1
+                end
+            end
+            if leave > enter then list[#list + 1] = {i, enter, leave - enter} end
+        end
+    end
+    return list
+end
+
+-- Middle of the hit box of living trooper i, and how many troopers the squad started with (for a gun that picks its man itself).
+GG.ReguTitik = function(unit, i)
+    local s = squads[unit]
+    if s and (s.hp[i] or 0) > 0 then return boxCentre(unit, s, i) end
+end
+GG.ReguIsi = function(unit) return squads[unit] and #squads[unit].hp end
+
 local function switchBox(unit, s, i, on)
     local piece = s.kena and s.kena[i]
     if not piece then return end
@@ -366,6 +405,8 @@ function gadget:UnitPreDamaged(unit, def, team, damage, paralyzer, weapon, proje
     local ix, iy, iz
     if projectile and projectile >= 0 then ix, iy, iz = sp.GetProjectilePosition(projectile) end
     local wd = weapon and WeaponDefs[weapon]
+    -- A shot that goes through everything in line: the engine's own hit counts for nothing, recoil_tembus.lua names each trooper.
+    if wd and wd.customParams.tembus and projectile and projectile >= 0 then return 0, 0 end
     local radius = wd and wd.damageAreaOfEffect or 0
     local edge = wd and wd.edgeEffectiveness or 0
     local victims, how = {}, ""
@@ -400,6 +441,11 @@ function gadget:UnitPreDamaged(unit, def, team, damage, paralyzer, weapon, proje
             how = string.format("impact (%.1f,%.1f,%.1f) m, nearest t%d %.2f m, blast radius %.1f m", ix / 8, iy / 8,
                 iz / 8, near - 1, nearD / 8, radius / 8)
         end
+    end
+    local named = GG.ReguKena
+    if named then
+        if (s.hp[named] or 0) <= 0 then return 0, 0 end
+        victims, how = {{named, damage}}, "slug in line"
     end
     if #victims == 0 then
         victims[1] = {living[math.random(#living)], damage}
@@ -460,13 +506,25 @@ local function insideVolume(unit, x, y, z, margin)
     return cx + top[1] * at, cy + top[2] * at, cz + top[3] * at
 end
 
+-- Does a house, a ruin or a wreck (Tools/recoil_penghalang.lua) stand between two points? The last metre at both ends does not
+-- count, the same as for every other gun (ExperimentalSolids::Between in the fork).
+local CHEST = .3 * 8        -- from the middle of a trooper's box up to a rifle at the shoulder
+local solidRay = sp.ExperimentalSolidRay
+local function walled(x0, y0, z0, x1, y1, z1)
+    if not solidRay then return false end
+    local dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
+    local length = math.sqrt(dx * dx + dy * dy + dz * dz)
+    return length > 16 and solidRay(x0, y0, z0, dx / length, dy / length, dz / length, length - 8, 8) ~= nil
+end
+
 -- Pick the best living trooper inside enemy squad `target` for a shooter at (sx, sz) (Option B: nearest + soft spread).
--- For non-squad targets, returns (nil, x, y, z, dist).
-local function pickTargetPoint(target, sx, sz, claimCounts, curSlot)
+-- For non-squad targets, returns (nil, x, y, z, dist). With the height of the shooter's rifle (sy) only what it can hit counts:
+-- nothing comes back when a house stands in between.
+local function pickTargetPoint(target, sx, sz, claimCounts, curSlot, sy, clearOnly)
     local ts = squads[target]
     if not ts then
         local tx, ty, tz = aimPoint(target)
-        if not tx then return end
+        if not tx or sy and walled(sx, sy, sz, tx, ty, tz) then return end
         return nil, tx, ty, tz, math.sqrt((tx - sx) ^ 2 + (tz - sz) ^ 2)
     end
     local bestSlot, bestScore, bestD, bx, by, bz = nil, math.huge, math.huge, nil, nil, nil
@@ -474,7 +532,7 @@ local function pickTargetPoint(target, sx, sz, claimCounts, curSlot)
     for j, hp in ipairs(ts.hp) do
         if hp > 0 then
             local x, y, z = trooperCentre(target, ts, j)
-            if x then
+            if x and not (clearOnly and walled(sx, sy, sz, x, y, z)) then
                 local d = math.sqrt((x - sx) ^ 2 + (z - sz) ^ 2)
                 local claims = claimCounts and claimCounts[target .. ":" .. j] or 0
                 local score = d + claims * SLOT_SPREAD_PENALTY
@@ -486,25 +544,44 @@ local function pickTargetPoint(target, sx, sz, claimCounts, curSlot)
         end
     end
     if not bestSlot then
+        if clearOnly then return end
         local tx, ty, tz = aimPoint(target)
-        if not tx then return end
+        if not tx or sy and walled(sx, sy, sz, tx, ty, tz) then return end
         return nil, tx, ty, tz, math.sqrt((tx - sx) ^ 2 + (tz - sz) ^ 2)
     end
     if curSlot and curD and bestSlot ~= curSlot then
         local curClaims = claimCounts and claimCounts[target .. ":" .. curSlot] or 0
         local curScore = curD + curClaims * SLOT_SPREAD_PENALTY
         if curScore <= bestScore + SLOT_SWITCH_MARGIN then
-            return curSlot, cx, cy, cz, curD
+            bestSlot, bx, by, bz, bestD = curSlot, cx, cy, cz, curD
         end
+    end
+    if sy and not clearOnly and walled(sx, sy, sz, bx, by, bz) then   -- behind a house: is another one of them in the open?
+        return pickTargetPoint(target, sx, sz, claimCounts, curSlot, sy, true)
     end
     return bestSlot, bx, by, bz, bestD
 end
 
--- Main target first, then the enemies nearest to it that the squad can see and reach, up to one per living trooper.
+-- Does anybody who carries weapon w have a clear line to that unit?
+local function clearLine(unit, s, w, other)
+    if not solidRay then return true end
+    for i, hp in ipairs(s.hp) do
+        if hp > 0 and s.t.kind[i] == w then
+            local x, y, z = trooperCentre(unit, s, i)
+            if not x then return true end
+            local _, tx = pickTargetPoint(other, x, z, nil, nil, y + CHEST)
+            if tx then return true end
+        end
+    end
+    return false
+end
+
+-- Main target first, then the enemies nearest to it that the squad can see and reach, up to one per living trooper. What stands
+-- behind a house for all of them is left out.
 local function salvoTargets(owner, s, weapon, w, shooters)
     local kind, _, main = sp.GetUnitWeaponTarget(owner, w)
     if kind ~= 1 or not main or not sp.ValidUnitID(main) then return {}, kind end
-    local list = {main}
+    local list = {clearLine(owner, s, w, main) and main or nil}
     local ally, team = sp.GetUnitAllyTeam(owner), sp.GetUnitTeam(owner)
     local ox, _, oz = sp.GetUnitPosition(owner)
     local tx, ty, tz = sp.GetUnitPosition(main)
@@ -523,9 +600,10 @@ local function salvoTargets(owner, s, weapon, w, shooters)
     end
     table.sort(near, function(a, b) return a.d < b.d end)
     local seen = {[main] = true}
-    for i = 1, math.min(#near, math.max(0, shooters - 1)) do
-        list[#list + 1] = near[i].unit
-        seen[near[i].unit] = true
+    for _, e in ipairs(near) do
+        if #list >= shooters then break end
+        seen[e.unit] = true
+        if clearLine(owner, s, w, e.unit) then list[#list + 1] = e.unit end
     end
     -- If fewer targets than shooters are clustered near `main`, also pick visible ground enemies within weapon range
     -- of the squad itself so a flanked squad can engage threats from multiple directions (CoH-style split fire).
@@ -544,7 +622,10 @@ local function salvoTargets(owner, s, weapon, w, shooters)
             end
         end
         table.sort(flank, function(a, b) return a.d < b.d end)
-        for i = 1, math.min(#flank, shooters - #list) do list[#list + 1] = flank[i].unit end
+        for _, e in ipairs(flank) do
+            if #list >= shooters then break end
+            if clearLine(owner, s, w, e.unit) then list[#list + 1] = e.unit end
+        end
     end
     return list, kind
 end
@@ -802,6 +883,14 @@ function gadget:ProjectileCreated(projectile, owner, weapon)
     end
     if hl > 1e-6 then sx, sz = sx + hx / hl * MUZZLE_AHEAD * 8, sz + hz / hl * MUZZLE_AHEAD * 8 end
     local sy = sp.GetGroundHeight(sx, sz) + (py - uy)
+    if main and walled(sx, sy, sz, bx, by, bz) then   -- the squad has a clear line, this trooper stands behind a house
+        GG.ReguSuppress[projectile] = true
+        sp.DeleteProjectile(projectile)
+        s.held = s.held + 1
+        log(2, "squad %d weapon %d shot %d: trooper %d HELD, a wall stands before its target %s", owner, w, shot, trooper - 1,
+            tostring(target))
+        return
+    end
     local spread = 0
     if main then
         local dist = math.sqrt((bx - sx) ^ 2 + (by - sy) ^ 2 + (bz - sz) ^ 2)
@@ -1098,7 +1187,10 @@ local function candidates(unit, s, w, living, frame)   -- living: how many troop
                 end
             end
             table.sort(near, function(a, b) return a.d < b.d end)
-            for i = 1, math.min(#near, 8) do list[i] = near[i].unit end
+            for _, e in ipairs(near) do
+                if #list >= 8 then break end
+                if clearLine(unit, s, w, e.unit) then list[#list + 1] = e.unit end
+            end
         end
         s.targets[w] = list
     end
@@ -1166,8 +1258,8 @@ local function turnTroopers(unit, s, frame)
         local yaw = s.yaw[i] or rest
         if hp > 0 then
             local b = byWeapon[s.t.kind[i]]
-            local sx, _, sz = trooperCentre(unit, s, i)
-            sx, sz = sx or ux, sz or uz
+            local sx, sy, sz = trooperCentre(unit, s, i)
+            sx, sy, sz = sx or ux, (sy or select(5, sp.GetUnitPosition(unit, true))) + CHEST, sz or uz
             local function checkPoint(t, tx, tz, dist)
                 if (moving or curCmd == CMD.MOVE) and b.stationary then return end
                 if not tx then return end
@@ -1183,7 +1275,7 @@ local function turnTroopers(unit, s, frame)
             -- 1. Explicit player focus-fire target takes priority if reachable.
             if forcedTarget then
                 local pickSlot, tx, _, tz, d = pickTargetPoint(forcedTarget, sx, sz, claimCounts,
-                    curTarget == forcedTarget and curSlot or nil)
+                    curTarget == forcedTarget and curSlot or nil, sy)
                 local bb = checkPoint(forcedTarget, tx, tz, d)
                 if bb then target, slot, bearing = forcedTarget, pickSlot, bb end
             end
@@ -1210,7 +1302,7 @@ local function turnTroopers(unit, s, frame)
                 end
                 for _, t in ipairs(pool) do
                     local pickSlot, tx, _, tz, d = pickTargetPoint(t, sx, sz, claimCounts,
-                        t == curTarget and curSlot or nil)
+                        t == curTarget and curSlot or nil, sy)
                     local bb = checkPoint(t, tx, tz, d)
                     if bb then
                         local claims = (pickSlot and claimCounts[t .. ":" .. pickSlot]) or 0
@@ -1272,7 +1364,27 @@ local BOX_CELL = 32
 -- Slope/water test per 4-elmo cell, shared by every squad. Experimental maps are notDeformable (no craters), so the
 -- answers never change; cleared every 30 frames anyway in case a map ever allows craters (was per squad, 6 frames).
 local terrainCache, terrainFrame = {}, -1
+
+-- The building that has just brought squad s up on its lift, as that squad sees it (boxes: x, z, half width, half depth): the hole and
+-- the way out in front of it are open, between two sides and a back. As one solid block it threw the Elite Squad together at its middle
+-- on the frame it was handed over, 3 m in one go (film of 2026-12-29). To everybody else, and to this squad once it is clear of the
+-- building, the whole block stands.
+local LANE, BACK = 4.5*8, 3.9*8     -- half the way out, and from the middle to the back wall, both with room for a body
+local function liftBoxes(s, id, x, z, bx, bz, w, d)
+    if (x-bx)^2+(z-bz)^2 > (math.max(w,d)+48)^2 then
+        s.lift = nil
+        return {{bx,bz,w,d}}
+    end
+    local facing = sp.GetUnitBuildFacing(id) or 0
+    local front = facing < 2 and 1 or -1
+    if facing % 2 == 0 then
+        return {{bx-(w+LANE)/2,bz,(w-LANE)/2,d},{bx+(w+LANE)/2,bz,(w-LANE)/2,d},{bx,bz-front*(d+BACK)/2,w,(d-BACK)/2}}
+    end
+    return {{bx,bz-(d+LANE)/2,w,(d-LANE)/2},{bx,bz+(d+LANE)/2,w,(d-LANE)/2},{bx-front*(w+BACK)/2,bz,(w-BACK)/2,d}}
+end
+
 local function obstacles(unit, x, z)
+    local own = squads[unit]
     local frame = sp.GetGameFrame()
     if frame - terrainFrame >= 30 then terrainCache, terrainFrame = {}, frame end
     local boxes = {neighbours={}, terrain=terrainCache}
@@ -1297,7 +1409,11 @@ local function obstacles(unit, x, z)
                     w = math.min(w,(sp.GetUnitRadius(id) or w)+3)
                     d = math.min(d,w)
                 end
-                boxes[#boxes+1] = {x=bx,z=bz,w=w,d=d,mobile=mobile}
+                if id == own.lift then
+                    for _, b in ipairs(liftBoxes(own,id,x,z,bx,bz,w,d)) do boxes[#boxes+1] = {x=b[1],z=b[2],w=b[3],d=b[4],mobile=false} end
+                else
+                    boxes[#boxes+1] = {x=bx,z=bz,w=w,d=d,mobile=mobile}
+                end
             end
         end
     end
@@ -1715,7 +1831,7 @@ end
 -- C++ version (native): the same obstacle list as obstacles(), handed to ExperimentalSquadBoxes (which builds the
 -- grid and the shared terrain cache), and the trooper loop of moveMembers in ExperimentalSquadStep.
 local function obstaclesNative(unit, x, z, frame)
-    local flat, neighbours = {}, {}
+    local flat, neighbours, own = {}, {}, squads[unit]
     for _, id in ipairs(sp.GetUnitsInCylinder(x, z, 160)) do
         local def = UnitDefs[sp.GetUnitDefID(id)]
         if id ~= unit and def and not sp.GetUnitIsDead(id) then
@@ -1738,8 +1854,15 @@ local function obstaclesNative(unit, x, z, frame)
                     w = math.min(w,(sp.GetUnitRadius(id) or w)+3)
                     d = math.min(d,w)
                 end
-                local n = #flat
-                flat[n+1], flat[n+2], flat[n+3], flat[n+4], flat[n+5] = bx, bz, w, d, mobile and 1 or 0
+                if id == own.lift then
+                    for _, b in ipairs(liftBoxes(own,id,x,z,bx,bz,w,d)) do
+                        local n = #flat
+                        flat[n+1], flat[n+2], flat[n+3], flat[n+4], flat[n+5] = b[1], b[2], b[3], b[4], 0
+                    end
+                else
+                    local n = #flat
+                    flat[n+1], flat[n+2], flat[n+3], flat[n+4], flat[n+5] = bx, bz, w, d, mobile and 1 or 0
+                end
             end
         end
     end
@@ -1760,8 +1883,15 @@ local function blockedNative(_, x, z)
     return sp.ExperimentalSquadBlocked(blockUnit, x, z)
 end
 
+-- On the frame a lift hands a squad over it may have no orders yet: it goes on standing where it was made until it has.
+local function onLift(unit, s, frame)
+    if not s.lift or s.order then return false end
+    s.up = s.up or frame
+    return frame - s.up < 15 and not sp.GetUnitCurrentCommand(unit)
+end
+
 local function moveMembersNative(unit, s, frame)
-    if not s.kena[1] or s.alive == 0 or sp.GetUnitIsBeingBuilt(unit) then return end
+    if not s.kena[1] or s.alive == 0 or sp.GetUnitIsBeingBuilt(unit) or onLift(unit, s, frame) then return end
     local env = sp.UnitScript.GetScriptEnv(unit)
     if not env or not env.SetKenaOffset then return end
     local x, _, z = sp.GetUnitPosition(unit)
@@ -1819,7 +1949,7 @@ local function moveMembersNative(unit, s, frame)
 end
 
 local function moveMembers(unit, s, frame)
-    if not s.kena[1] or s.alive == 0 or sp.GetUnitIsBeingBuilt(unit) then return end
+    if not s.kena[1] or s.alive == 0 or sp.GetUnitIsBeingBuilt(unit) or onLift(unit, s, frame) then return end
     local env = sp.UnitScript.GetScriptEnv(unit)
     if not env or not env.SetKenaOffset then return end
     local x, _, z = sp.GetUnitPosition(unit)
@@ -1994,7 +2124,8 @@ end
 -- Attack-move like Company of Heroes (AI matches 2026-12-13: squads on FIGHT orders ran past enemies, troopers facing
 -- the way they ran could not shoot back, 90% of held rounds were on the move). A squad on FIGHT or PATROL with an
 -- enemy in reach stops for it: an internal ATTACK goes in front of the queue. If that enemy kites out of range, drops
--- out of LOS, or a much closer threat appears, the temporary ATTACK is removed so FIGHT resumes without chasing.
+-- out of LOS, gets behind a house, or a much closer threat appears, the temporary ATTACK is removed so FIGHT resumes without
+-- chasing.
 local CMD_FIGHT, CMD_PATROL, CMD_ATTACK, CMD_INSERT, CMD_REMOVE = CMD.FIGHT, CMD.PATROL, CMD.ATTACK, CMD.INSERT, CMD.REMOVE
 local function engage(unit, s)
     local cmds = sp.GetUnitCommands(unit, 2)
@@ -2028,14 +2159,14 @@ local function engage(unit, s)
                 local tx, _, tz = sp.GetUnitPosition(tgt)
                 local curD = math.sqrt((tx - ux) ^ 2 + (tz - uz) ^ 2) - (sp.GetUnitRadius(tgt) or 0)
                 if curD <= maxRange + DISENGAGE_PAD and not (best and best ~= tgt and bestD + SWITCH_MARGIN < curD) then
-                    keep = true
+                    for w in ipairs(s.t.weapon) do keep = keep or clearLine(unit, s, w, tgt) end
                 end
             end
         end
         if not keep then
             sp.GiveOrderToUnit(unit, CMD_REMOVE, {first.tag}, 0)
             s.engagedTarget = nil
-            log(1, "squad %d disengages from %d (out of range / closer threat), resuming FIGHT", unit, tgt)
+            log(1, "squad %d disengages from %d (out of range / behind a house / closer threat), resuming FIGHT", unit, tgt)
         end
         return
     end

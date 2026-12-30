@@ -40,7 +40,7 @@ Cek yang tidak berlaku untuk aset itu dilewati dengan alasannya: `ceklis.py KEY 
 - [ ] **segitiga** Jumlah segitiganya 600 sampai 17.000. *(otomatis)*
 - [ ] **strip** Strip warna timnya terbaca dari kamera RTS. *(otomatis)*
 - [ ] **muat** Ukurannya muat lewat pintu atau poros lift pabriknya. *(otomatis, khusus kendaraan dan robot)*
-- [ ] **final** Render dan film demonya sudah dilihat semua, dan tidak ada yang mau diubah lagi. *(mata; ulang kalau model atau tekstur berubah)*
+- [ ] **final** Render dan film demonya sudah dilihat semua, tidak ada ventilasi berkisi (user 2026-12-29: "ai slop"), dan tidak ada yang mau diubah lagi. *(mata; ulang kalau model atau tekstur berubah)*
 
 ### C. Pasang
 
@@ -58,10 +58,11 @@ Cek yang tidak berlaku untuk aset itu dilewati dengan alasannya: `ceklis.py KEY 
 
 ### D. Simulasi, tanpa Unity
 
-- [ ] **data** Dari seluruh daftar unit dan senjata, yang berubah cuma yang dimaksud. *(simulasi; ulang kalau data berubah)*
+- [ ] **data** Dari seluruh daftar unit dan senjata, yang berubah cuma yang dimaksud. Tank dan robot baru otomatis melihat 35 m seperti infanteri; scout, raider, dan sniper didaftarkan di `KEEP_SIGHT`. *(simulasi; ulang kalau data berubah)*
 - [ ] **keluar** Semua unit keluar dari pabriknya tanpa menyangkut. *(simulasi; ulang kalau model, data, atau skrip berubah)*
-- [ ] **lift** Pintunya cuma membuka untuk unit yang sudah jadi, unitnya diserahkan rata tanah, dan pintunya tertutup lagi: diparkiri mobil, dibantu 6 dan 20 engineer, kehabisan besi, dan dibatalkan. *(simulasi, khusus lift; ulang kalau model, data, atau skrip berubah)*
+- [ ] **lift** Pintunya cuma membuka untuk unit yang sudah jadi, unitnya diserahkan rata tanah, regunya berangkat dari tempatnya berdiri tanpa meloncat, dan pintunya tertutup lagi: diparkiri mobil, dibantu 6 dan 20 engineer, kehabisan besi, dan dibatalkan. *(simulasi, khusus lift; ulang kalau model, data, atau skrip berubah)*
 - [ ] **tembakan** Menembak ke segala arah dan jarak, sambil diam dan sambil jalan. *(simulasi, khusus kendaraan, robot, dan regu; ulang kalau data, skrip, atau rig berubah)*
+- [ ] **rumah** Tembakannya tidak menembus rumah, dan unitnya memutar sampai garis tembaknya bebas. Senjata yang lintasannya dihitung skrip sendiri harus bertanya ke `ExperimentalSolidRay` (contoh: `recoil_tembus.lua`). *(simulasi, khusus kendaraan, robot, dan regu; ulang kalau data, skrip, atau rig berubah)*
 - [ ] **duel** Kekuatannya setara unit lama di harga yang sama, ±80 duel per lawan. *(simulasi, khusus kendaraan, robot, dan regu; ulang kalau data atau skrip berubah)*
 - [ ] **ai** Laga AI lawan AI jalan tanpa error, unitnya dibuat, dan pasukan AI tetap sebesar sebelumnya. *(simulasi; ulang kalau data atau skrip berubah)*
 
@@ -90,6 +91,12 @@ Cek yang tidak berlaku untuk aset itu dilewati dengan alasannya: `ceklis.py KEY 
 
 Semuanya ada di `Tools/ceklis` dan dijalankan dengan `python -X utf8` dari folder `experimental`. Hasilnya tersimpan di `Logs/Ceklis` dan `Logs/RtsUiCheck`. Simulasi lengkapnya ±3 menit. `ceklis.py semua` menjalankan cek otomatis di semua aset F2 yang sudah masuk, dipakai setelah alatnya diubah.
 
+Lawan di `duel` selalu unit tahap awal fraksi sebelah. Hasil versi lamanya disimpan per skrip uji, jadi kalau skripnya berubah versi lamanya diukur ulang sendiri. Senjata yang menembus badan (customparam `tembus`) punya uji tambahan: `sim.py Tools/ceklis/uji_tembus.lua KEY 150`. Peluncur roket yang membidik dengan kotaknya juga: `sim.py Tools/ceklis/uji_roket.lua KEY 150` (arah, jarak, isi salvo, salvo yang diputus, melipat sambil jalan). Uji itu menggantikan `tembakan`, karena sasaran di `tembakan` lebih dekat dari jarak minimumnya. Buat artileri, `rumah` juga menjalankan `uji_lewat_atap.lua`: musuhnya di balik rumah, dan dia harus menembak lewat atap dari tempatnya berdiri. `sim.py Tools/ceklis/uji_lewat_atap.lua semua 80 peta=cinderreach` menguji semua artileri sekaligus (36 detik).
+
+`lift` diberi key pabriknya, bukan key unitnya: `sim.py lift pabrik_t2_kendaraan_f2`.
+
+Unit Tech 2 bisa dibuat 0 atau 1 kali dalam 24 menit cuma karena kebetulan, jadi `ai` tidak bisa menilainya. Pakai `sim.py Tools/ceklis/uji_ai_t2.lua KEY 420 ai`: tiap tim AI langsung diberi pabriknya dan besi yang cukup, lalu dihitung berapa yang dibuat, tembakannya, dan damage-nya. Per unit juga dicatat apa yang dia lakukan selama ada musuh yang terlihat dalam jangkauannya: diam atau jalan, punya sasaran atau tidak, dan sedang menjalankan perintah apa. Unit yang harus berhenti untuk menembak gampang ketahuan di situ.
+
 Unit yang tidak menggantikan unit lama harus didaftarkan sendiri di daftar produksi AI (`riot_robot_ai_patches` di `Tools/prepare_recoil_live.py`). Bobot dasarnya mulai dari 1: dengan 0,4 regu senapan mesin tidak pernah terpilih dalam 12 menit, dengan 1 dibuat 2 regu oleh tiga tim.
 
 ## Mengeluarkan unit dari pabrik
@@ -116,9 +123,9 @@ Mulai dari aset yang paling mirip, lalu ubah yang beda saja.
 | Jenis | Folder di `blender-assets` | Skrip unit di `Tools` | Tahap Unity |
 |---|---|---|---|
 | Robot berkaki | `heavy-robot-64` (dua lengan, tiga senjata), `anti-armor-140` (mengunci dulu, delapan roket, lutut ke belakang), `skirmisher-railgun-f2`, `anti-swarm-228` | `recoil_robot_heavy_f2.lua`, `recoil_robot_anti_armor_f2.lua`, `recoil_robot_skirmisher_f2.lua` | `heavyf2`, `mechf2`, `railf2`, `swarmf2` |
-| Kendaraan beroda | `raider-28` | `recoil_raider_f2.lua` | `raiderf2` |
-| Kendaraan ber-track tanpa turret | `light-tank-01`, `light-artillery-155` | `recoil_destroyer_f2.lua`, `recoil_artileri_f2.lua` | `lightf2`, `artilleryringanf2` |
-| Regu | `regu-infanteri-f2`, `regu-bazooka-f2` | `recoil_regu.lua` | `prajuritf2`, `bazookaf2` |
+| Kendaraan beroda | `raider-28`, `rocket-artillery-257` (kotak roket yang terangkat, memutar, dan membuka pintunya; gerak demonya dibaca dari skrip unitnya) | `recoil_raider_f2.lua`, `recoil_artileri_roket_t2_f2.lua` | `raiderf2`, `roketf2` |
+| Kendaraan ber-track tanpa turret | `light-tank-01`, `light-artillery-155`, `heavy-tank-400` (badan berayun di atas track yang diam, railgun yang menembus) | `recoil_destroyer_f2.lua`, `recoil_artileri_f2.lua`, `recoil_heavy_tank_f2.lua` | `lightf2`, `artilleryringanf2`, `tankberatf2` |
+| Regu | `regu-infanteri-f2`, `regu-bazooka-f2`, `regu-elit-f2` (prajurit 2,6 m, senapan dua laras yang bergantian, naik lift) | `recoil_regu.lua` | `prajuritf2`, `bazookaf2`, `elitf2` |
 | Regu dengan satu senjata bersama | `regu-senapan-mesin-f2` | `recoil_awak.lua` | `mgf2`, `mgregu` |
 | Bangunan | `barracks-f2`, `pabrik-kendaraan-f2-baru` | `recoil_barracks_f2.lua` | `barracksf2`, `vehiclef2` |
 | Bangunan di dalam tanah, unitnya naik lift | `barracks-t2-f2`, `pabrik-t2-kendaraan-f2-baru` | `recoil_pabrik_lift_f2.lua` (ukuran lubangnya di `HOLES`), `recoil_lift_f2.lua` | `barrackst2`, `vehiclet2` |

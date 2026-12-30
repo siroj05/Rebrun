@@ -1,4 +1,4 @@
--- Unit script for the Rocket Artillery T2 F1 and F2 (experimental, user 2026-12-15 / 2026-12-16).
+-- Unit script for the Rocket Artillery T2 F1 (experimental, user 2026-12-15 / 2026-12-16). F2: recoil_artileri_roket_t2_f2.lua.
 -- Model: blender-assets/fraksi-1/rocket-artillery-f1-t2 (paket_artileri_roket_t2_f1.py makes the pieces).
 -- The launcher box (pod) is fixed to the hull, so the stopped hull turns to the target first. This is the same
 -- rule as unit_fraksi1.lua uses for artillery without a turret. Then the pod rises to its launch angle and the two
@@ -20,7 +20,7 @@ while sp.GetUnitPieceMap(unitID)["moncong_roket_" .. (#tubes + 1)] do
 end
 local tube = 1
 -- Weapon number -> gun piece, muzzle and aim signal. The gun kicks back 7.1 cm per shot (the user's Blender rig).
--- Only the F1 battery has the two SMGs; the F2 battery (artileri_roket_t2_f2, same pieces otherwise) has none.
+-- A battery without the two SMGs (F2 had one until 2026-12-30) keeps an empty list.
 local guns = {}
 if sp.GetUnitPieceMap(unitID).smg_kiri then
     guns[2] = {gun = piece("smg_kiri"), muzzle = piece("moncong_smg_kiri"), signal = 4}

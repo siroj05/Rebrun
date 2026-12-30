@@ -9,7 +9,28 @@ Editor peta di Unity untuk bikin peta skirmish sendiri. Bahannya (lapisan permuk
    - Ubah bahan di Blender, lalu simpan.
    - `python Tools/kit_peta.py export` menulis `Assets/Resources/MapKit/`: `Layers.json`, tekstur lapisan, `FloraKit.bytes`, tekstur flora, dan `MapTerrain.shader`.
 2. **Editor di Unity:** tekan Play, lalu di menu klik **Map Editor**.
-3. **Main:** klik **Simpan & main di peta ini**. Menu terbuka dengan peta itu terpilih. Pilih Faction II 1v1/2v2 atau Watch AI.
+3. **Main:** klik **Simpan & main di peta ini**. Menu terbuka dengan peta itu terpilih. Pilih Skirmish atau Watch AI sesuai jumlah pasangan posisi awal. Enam posisi membuka 3v3.
+
+## Cinder Reach
+
+Peta 3v3 ini berukuran 1.536 × 1.280 m: desa di tanjakan, sungai berlumpur, dan pabrik di tepi selatan. Dibangun ulang 2026-12-29 supaya suasananya seperti Company of Heroes 2 (permintaan user). Versi pertamanya disimpan di `blender-assets/peta/cinder-reach/cadangan-gpt-2026-12-27/`.
+
+- Markas, 60 deposit besi, dan empat penyeberangan sama persis di kiri dan kanan. Yang lain digambar bebas.
+- Di tengah ada jembatan batu dan jembatan rel. Di kedua sayap ada tempat dangkal di samping puing jembatan lama. Bangunan pemain tidak bisa berdiri di empat tempat itu.
+- Tidak memakai kit peta di bawah ini. Tanah, rumah, pohon, rumput, dan airnya punya shader sendiri di `Assets/Resources/Battlefield/`, digambar oleh `Assets/Scripts/Battlefield.cs`. Cahayanya `Daylight.Autumn` di `RtsGraphics.cs`: `SunIntensity`, `Sky`, `Horizon`, dan `Ground` untuk unit, `LandSun` dan `LandSky` untuk medannya. Kalau disamakan, cat abu Fraksi 1 jadi putih silau.
+
+### Mengubah peta
+
+1. Letak jalan, ladang, hutan, bukit, dan cekungan ada di `Tools/cinder_layout.py`. Cara menyusunnya ada di `Tools/cinder_reach.py`.
+2. `python -X utf8 Tools/cinder_reach.py preview` menggambar denahnya ke `Logs/cinder-rencana.png`. Tanpa `preview`, semua berkas peta ditulis (±1 menit) dan perubahan tangan di editor tertimpa.
+3. `python Tools/test_map.py cinderreach` memeriksa jalur, bangunan, penyeberangan, dan pemasangan ekstraktor di Recoil.
+4. `python -X utf8 Tools/ceklis/unity.py district::live` membuka petanya di Unity dan menunggu perintah (lihat `docs/uji.md`). Perintah `map` memotret dari atas.
+5. `python -X utf8 Tools/cinder_picture.py` membuat gambar menu dan peta kecil dari foto itu. Jalankan setiap habis langkah 2.
+6. `python -X utf8 Tools/ceklis/unity.py ai3v3` menjalankan enam AI dan menyimpan gambar `cinder-*.png` di `Logs/RtsUiCheck`.
+
+### Mengubah model dan tekstur
+
+Semuanya di `blender-assets/peta/cinder-reach/`: `rumah.py` (bangunan), `barang.py` (benda dan jembatan), `pohon.py` (tumbuhan), `tekstur_susun.py` dan `kartu.py` (tekstur), `asap.py` (asap). Jalankan skrip modelnya lewat `blender -b -P <skrip> -- [nama]`, lalu `python -X utf8 kit.py` untuk mengemasnya ke `Battlefield/Kit.bytes`.
 
 ## Isi kit (`kit-peta.blend`)
 
@@ -163,4 +184,4 @@ Unity harus tertutup dulu karena project terkunci saat editor terbuka.
 
 `MapEditorCheck` masuk Play Mode sendiri, mengambil screenshot ke `Logs/RtsUiCheck/`, menulis `editor-check-report.txt`, lalu menutup Unity.
 
-Tahap editor menyimpan peta uji `ujieditor`. Hapus peta itu sesudahnya: folder `PathTest/ujieditor`, gambar `RtsUi/Maps/ujieditor.jpg`, dan entrinya di `Maps.json`.
+Tahap editor menyimpan peta uji `ujieditor`. `Tools/ceklis/unity.py` menghapusnya lagi sesudahnya. Kalau tahapnya dijalankan dengan cara lain, hapus sendiri: folder `PathTest/ujieditor`, gambar `RtsUi/Maps/ujieditor.jpg`, dan entrinya di `Maps.json`. `editor::cinderreach` mencoba editor dengan peta itu dan tidak menyimpan apa pun.

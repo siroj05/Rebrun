@@ -35,6 +35,7 @@ namespace Rts.Ui
         private Material terrainMaterial;
         private Texture2D splatTexture1, splatTexture2;
         private FloraRenderer flora;
+        private Battlefield battlefield;
         private GameObject markers;
         private readonly List<UnityEngine.Object> owned = new();
 
@@ -166,6 +167,7 @@ namespace Rts.Ui
         {
             Clear();
             map = document;
+            if (map.Key == MapKit.CinderReachKey) symmetry = Symmetry.MirrorX;
             keyField = map.Key;
             titleField = map.Title;
             undo.Clear();
@@ -182,6 +184,8 @@ namespace Rts.Ui
             owned.Add(terrainMaterial);
             terrain = new MapTerrainChunks(transform, map.Width, map.Depth, MapDocument.Grid, map.Heights, terrainMaterial, false);
             flora = FloraRenderer.Attach(gameObject, map.Flora, map.HeightAt, () => view);
+            battlefield = Battlefield.Attach(transform, map.Key, map.Width, map.Depth, map.HeightAt, terrain);
+            view.GetComponent<RtsGraphics>().Apply(Daylight.Of(map.Key));
             flora.Visible = !hideFlora;
             RebuildFloraGrid();
             RebuildMarkers();
@@ -201,6 +205,7 @@ namespace Rts.Ui
 
         private void Clear()
         {
+            if (battlefield != null) Destroy(battlefield.gameObject);
             terrain?.Destroy();
             terrain = null;
             if (flora != null) Destroy(flora);
@@ -994,11 +999,9 @@ namespace Rts.Ui
             void Add(string text, Vector2 where, bool error) => issues.Add((text, where, error));
             var blockers = new List<(float X, float Z, float R)>(map.Blockers());
             if (!map.Starts[0].HasValue || !map.Starts[1].HasValue) Add("Start 1 dan 2 wajib ada.", Vector2.zero, true);
-            if (map.Starts[2].HasValue != map.Starts[3].HasValue) Add("Start 3 dan 4 harus berpasangan (2v2).", Vector2.zero, true);
-            int extra = 0;
-            for (int i = 4; i < 8; i++) if (map.Starts[i].HasValue) extra++;
-            if (extra is > 0 and < 4) Add("Start 5 sampai 8 harus lengkap semua (4v4).", Vector2.zero, true);
-            if (extra > 0 && !map.Starts[2].HasValue) Add("4v4 butuh start 3 dan 4 juga.", Vector2.zero, true);
+            for (int i = 2; i < map.Starts.Length; i += 2)
+                if (map.Starts[i].HasValue != map.Starts[i + 1].HasValue || (map.Starts[i].HasValue && i > map.StartCount))
+                    Add($"Lengkapi pasangan start secara urut sampai {i + 2}.", Vector2.zero, true);
             if (map.Iron.Count == 0) Add("Belum ada deposit besi.", Vector2.zero, true);
             for (int i = 0; i < map.Starts.Length; i++)
             {

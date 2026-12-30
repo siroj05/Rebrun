@@ -51,11 +51,18 @@ namespace Rts.Ui
             GalanganPathTest.TestLockCamera = true;
             stage.World.Suspended = true;
 
-            // The flattest ground near the start that no tower or building reaches.
+            var home = LevelGround(stage, out float flattest);
+            Note($"{tag} field ({home.x:0}, {home.z:0}), {flattest:0.00} m between its lowest and highest point");
+            yield return PutBuilding(stage, match, key, tag, home, ready);
+        }
+
+        // The flattest ground near the start that no tower or building reaches.
+        private static Vector3 LevelGround(Stage stage, out float flattest)
+        {
             var all = new List<(string Key, int Team, Vector3 Position, bool Visible)>();
-            match.TestUnits(all);
+            stage.Match.TestUnits(all);
             var home = Vector3.zero;
-            float flattest = float.MaxValue;
+            flattest = float.MaxValue;
             for (float x = -430f; x < -150f; x += 6f)
                 for (float z = -330f; z < 60f; z += 6f)
                 {
@@ -70,8 +77,7 @@ namespace Rts.Ui
                     }
                     if (high - low < flattest) (flattest, home) = (high - low, at);
                 }
-            Note($"{tag} field ({home.x:0}, {home.z:0}), {flattest:0.00} m between its lowest and highest point");
-            yield return PutBuilding(stage, match, key, tag, home, ready);
+            return home;
         }
 
         private IEnumerator PutBuilding(Stage stage, Faction2Match match, string key, string tag, Vector3 home, Action<BuildingScene> ready)

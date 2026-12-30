@@ -14,6 +14,8 @@ namespace Rts.Ui
         public float Exposure, Contrast, Saturation, Temperature, Bloom;
         // Haze starts / ends this many orthographic half-heights beyond the focus.
         public float HazeStart, HazeEnd;
+        // The landscape of Battlefield.cs may take a stronger sun (an intensity, 0 = SunIntensity) and sky (a factor, 0 = 1) than units.
+        public float LandSun, LandSky;
 
         // The look before 2026-12-08 (first "Sanctuary: Shattered Sun" pass).
         internal static readonly Daylight Clean = new()
@@ -34,6 +36,18 @@ namespace Rts.Ui
             Ground = new Color(.34f, .31f, .26f), Haze = new Color(.74f, .82f, .92f),
             Exposure = .2f, Contrast = 28f, Saturation = -2f, Temperature = 0f, Bloom = .35f, HazeStart = .9f, HazeEnd = 5f,
         };
+
+        // Cinder Reach (user 2026-12-29: the mood of Company of Heroes 2): a low sun under a pale autumn sky, long shadows, muted colours
+        // and smoke in the air. The sun stands in the south-west, so that the fronts of the houses that face the camera are lit.
+        internal static readonly Daylight Autumn = new()
+        {
+            Name = "autumn", SunPitch = 33f, SunYaw = 58f, SunIntensity = 2.3f, LandSun = 3.2f, LandSky = 1.25f, ShadowStrength = .88f,
+            Sun = new Color(1f, .91f, .78f), Sky = new Color(.497f, .551f, .623f), Horizon = new Color(.479f, .488f, .497f),
+            Ground = new Color(.280f, .253f, .217f), Haze = new Color(.70f, .71f, .70f),
+            Exposure = .28f, Contrast = 24f, Saturation = -8f, Temperature = 3f, Bloom = .35f, HazeStart = .55f, HazeEnd = 4.2f,
+        };
+
+        internal static Daylight Of(string mapKey) => mapKey == MapKit.CinderReachKey ? Autumn : Sanctuary;
     }
 
     /// <summary>

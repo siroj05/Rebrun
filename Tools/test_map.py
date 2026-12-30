@@ -12,6 +12,7 @@ import json
 import math
 import re
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -30,6 +31,20 @@ def toward(a, b, distance):
     dx, dz = b[0] - a[0], b[1] - a[1]
     length = math.hypot(dx, dz) or 1.0
     return a[0] + dx / length * distance, a[1] + dz / length * distance
+
+
+def houses(path):
+    """Middles of the buildings in Scenery.bytes (Tools/cinder_reach.py)."""
+    data, at, names, out = path.read_bytes(), 8, [], []
+    for _ in range(struct.unpack_from("<i", data, 4)[0]):
+        length, = struct.unpack_from("<i", data, at)
+        names.append(data[at + 4:at + 4 + length].decode())
+        at += 4 + length
+    count, = struct.unpack_from("<i", data, at)
+    for name, _, x, z, *_ in struct.iter_unpack("<HH7f", data[at + 4:at + 4 + count * 32]):
+        if names[name].rsplit("_", 1)[0] in ("cottage", "house", "brick", "town", "inn", "hall", "church", "barn", "factory", "depot", "chimney", "watertower"):
+            out.append((x, z))
+    return out
 
 
 def main(key):
@@ -67,6 +82,24 @@ def main(key):
         missions.append({"name": f"deposit{d + 1:02d}_from_start{nearest + 1}", "team": nearest % 2,
                          "unit": "tank_insinyur_f2", "start": elmo(sx, sz, width, depth),
                          "wps": [elmo(x, z, width, depth)]})
+
+    district = ASSETS / key / "District.json"
+    sites = []
+    if district.is_file():
+        plan = json.loads(district.read_text(encoding="utf-8"))
+        for b in plan["bridges"]:
+            x, z = b["x"], b["z"]
+            dz = b["length"] / 2 + 7
+            missions.append({"name": f"bridge{x}", "team": 0, "unit": "tank_ringan_f2",
+                             "start": elmo(x, z - dz, width, depth),
+                             "wps": [elmo(x, z, width, depth), elmo(x, z + dz, width, depth)]})
+            sites.append((x, z, "deck"))
+        sites.extend((x, z, "house") for x, z in houses(ASSETS / key / "Scenery.bytes"))
+        for a in plan["river"]:
+            if abs(a["x"]) < width / 2 - 8 and all(abs(a["x"] - b["x"]) > b["width"] / 2 + 8 for b in plan["bridges"]):
+                sites.append((a["x"], a["z"], "channel"))
+
+    lua_sites = ",".join(f'{{{(x+width/2)*8:.1f},{(z+depth/2)*8:.1f},"{kind}"}}' for x,z,kind in sites)
 
     def points(pts):
         return "{" + ",".join(f"{{{p[0]:.1f},{p[1]:.1f}}}" for p in pts) + "}"
@@ -108,6 +141,23 @@ function gadget:GameFrame(frame)
         for _, u in ipairs(sp.GetAllUnits()) do sp.DestroyUnit(u, false, true) end
         local extDef = UnitDefNames.ekstraktor_besi.id
         local tankMove = UnitDefNames.tank_ringan_f2.moveDef.id
+        local sites = {{{lua_sites}}}
+        if #sites > 0 then
+            local validSite = VFS.Include("gamedata/experimental_site.lua")
+            local errors = 0
+            for _, site in ipairs(sites) do
+                local x, z, kind = site[1], site[2], site[3]
+                local ok = sp.TestMoveOrder(UnitDefNames.tank_ringan_f2.id, x, sp.GetGroundHeight(x,z), z, 0,0,0,true,false)
+                if (not not ok) ~= (kind == "deck") or validSite(extDef, x, z, 0) then
+                    errors = errors + 1
+                    sp.Echo("MAPTEST_FAIL site " .. kind .. " " .. M(x) .. " " .. Z(z))
+                end
+            end
+            for _, d in ipairs(deposits) do
+                if not validSite(extDef, d[1], d[2], 0) then errors = errors + 1 end
+            end
+            sp.Echo("MAPTEST_SITES tested=" .. (#sites + #deposits) .. " errors=" .. errors)
+        end
         local buildOk, pathOk = 0, 0
         for i, d in ipairs(deposits) do
             local bx, by, bz = sp.Pos2BuildPos(extDef, d[1], sp.GetGroundHeight(d[1], d[2]), d[2], 0)
@@ -225,6 +275,12 @@ end
     stalls = re.findall(r"MAPTEST_STALL .*", log)
     failures = re.findall(r"MAPTEST_(?:FAIL|TIMEOUT) .*", log)
     problems = []
+    if sites:
+        expected = f"MAPTEST_SITES tested={len(sites)+len(iron)} errors=0"
+        if expected not in log:
+            problems.append("district movement or placement mismatch")
+        else:
+            print(expected)
     if "MAPTEST_DONE" not in log:
         problems.append(f"audit did not finish, see {log_path}")
     if not summary:

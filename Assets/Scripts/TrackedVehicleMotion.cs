@@ -11,6 +11,7 @@ namespace Rts.Ui
             internal (string Name, float Radius)[] Wheels;
             internal string[] Phases;
             internal float Pitch, HalfGauge;
+            internal bool Grounded;     // the hull rocks above its tracks and wheels (Heavy Tank F2, as in its Blender demo)
         }
 
         internal sealed class Rig
@@ -201,7 +202,7 @@ namespace Rts.Ui
             foreach (string name in hull) parts[name].SetParent(chassis, false);
             foreach (var track in rig.Tracks)
             {
-                tracks.Add(new Side(track, parts, chassis));
+                tracks.Add(new Side(track, parts, track.Grounded ? transform : chassis));
                 foreach (var wheel in track.Wheels) driveParts.Add(parts[wheel.Name]);
                 foreach (var phase in track.Phases) driveParts.Add(parts[phase]);
             }

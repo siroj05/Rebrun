@@ -383,16 +383,20 @@ namespace Rts.Ui
 
             if (CurrentMap.key == "puncak" || CurrentMap.editor)
             {
-                // Maps made in the map editor play like Puncak Hijau: 2v2 when they have four starts, 4v4 with eight.
+                // Maps made in the map editor play like Puncak Hijau: one pair of start positions per allied slot.
                 if (CurrentMap.starts.Length >= 8)
                     Button(actions, "SKIRMISH 4 VS 4   →", () => ShowFactionMatch(false, players: 8), "deploy heading");
+                if (CurrentMap.starts.Length == 6)
+                    Button(actions, "SKIRMISH 3 VS 3   ?", () => ShowFactionMatch(false, players: 6), "deploy heading");
                 if (CurrentMap.starts.Length >= 4)
                     Button(actions, "SKIRMISH 2 VS 2   →", () => ShowFactionMatch(false, players: 4),
-                        CurrentMap.starts.Length >= 8 ? "heading galangan-mode" : "deploy heading");
+                        CurrentMap.starts.Length >= 6 ? "heading galangan-mode" : "deploy heading");
                 Button(actions, "SKIRMISH 1 VS 1   →", () => ShowFactionMatch(false),
                     CurrentMap.starts.Length >= 4 ? "heading galangan-mode" : "deploy heading");
                 if (CurrentMap.starts.Length >= 8)
                     Button(actions, "WATCH AI 4 VS 4   →", () => ShowFactionMatch(false, spectator: true, players: 8), "heading galangan-mode");
+                if (CurrentMap.starts.Length == 6)
+                    Button(actions, "WATCH AI 3 VS 3   ?", () => ShowFactionMatch(false, spectator: true, players: 6), "heading galangan-mode");
                 if (CurrentMap.starts.Length >= 4)
                     Button(actions, "WATCH AI 2 VS 2   →", () => ShowFactionMatch(false, spectator: true, players: 4), "heading galangan-mode");
                 Button(actions, "WATCH AI 1 VS 1   →", () => ShowFactionMatch(false, spectator: true), "heading galangan-mode");
@@ -618,11 +622,11 @@ namespace Rts.Ui
         }
 
         // Check hooks: start a match from the menu the way the Start button does.
-        internal void TestStartMatch(string key)
+        internal void TestStartMatch(string key, int players = 2)
         {
             int index = Array.FindIndex(maps, map => map.key == key);
             if (index >= 0) mapIndex = index;
-            ShowFactionMatch(false);
+            ShowFactionMatch(false, players: players);
         }
         internal void TestStartSandbox(string key)
         {
@@ -693,6 +697,7 @@ namespace Rts.Ui
             "Attack Move [F]: units engage every enemy they meet on the way.",
             "Selected units show their weapon range; artillery also shows its minimum range in red.",
             "Areas outside your units' sight stay darker. Enemies there appear only on radar.",
+            "Most tanks shoot farther than they see. Keep infantry or a scout in front to spot for them.",
         };
 
         // Full-screen loading page shown until Recoil is connected and the first units are in the world.

@@ -10,6 +10,7 @@ Logs/RtsUiCheck/laporan-NAME.txt, pictures and films next to them. Refuses to st
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -18,6 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FOLDER, UNITY = ROOT / "Logs/RtsUiCheck", "C:/Program Files/Unity/Hub/Editor/6000.6.7f1/Editor/Unity.exe"
 REQUEST, QUEUE, REPORT = FOLDER / "editor-check-request.json", FOLDER / "editor-check-queue.txt", FOLDER / "editor-check-report.txt"
+RESOURCES = ROOT / "Assets/Resources"
+TRIAL = "PathTest/ujieditor", "PathTest/ujieditor.meta", "RtsUi/Maps/ujieditor.jpg", "RtsUi/Maps/ujieditor.jpg.meta"   # what the stage "editor" saves
 QUIET = 600   # seconds without a new line in any report before Unity counts as stuck
 
 
@@ -36,6 +39,8 @@ def main():
     for word in sys.argv[1:]:
         name, parts, unit = (word.split(":") + ["", ""])[:3]
         stages.append(dict(stage=name, map=parts, unit=unit, quit=True))
+    if len({s["stage"] for s in stages}) < len(stages):
+        sys.exit("Tahap yang sama dua kali: laporannya satu berkas, jadi yang kedua tidak akan terbaca. Jalankan terpisah.")
     FOLDER.mkdir(parents=True, exist_ok=True)
     for old in (REQUEST, QUEUE, REPORT, ROOT / "Temp/UnityLockfile", *(FOLDER / f"laporan-{s['stage']}.txt" for s in stages)):
         old.unlink(missing_ok=True)
@@ -49,6 +54,8 @@ def main():
         sys.exit(bool(errors or code))
     REQUEST.write_text(json.dumps(stages[0]), encoding="utf-8")
     QUEUE.write_text("\n".join(json.dumps(s) for s in stages[1:]), encoding="utf-8")
+    saves = any(s["stage"] in ("editor", "all") for s in stages)
+    menu, trial = (RESOURCES / "RtsUi/Maps.json").read_bytes(), [RESOURCES / p for p in TRIAL if not (RESOURCES / p).exists()]
     began = seen = time.time()
     unity = subprocess.Popen(command, env=dict(os.environ, EXPERIMENTAL_REGU_LOG="0"))
     finished, problem = 0, ""
@@ -70,8 +77,16 @@ def main():
     if problem:   # only the Unity started above
         subprocess.run(["taskkill", "/PID", str(unity.pid), "/T", "/F"], capture_output=True)
         print("Unity ditutup:", problem)
+        time.sleep(2)
+        backup = ROOT / "Temp/__Backupscenes"   # closed in Play Mode it leaves one of the test scene, and the next start waits for an answer
+        if backup.exists() and all(f.stat().st_mtime > began for f in backup.iterdir()):
+            shutil.rmtree(backup, ignore_errors=True)
     for left in (REQUEST, QUEUE):
         left.unlink(missing_ok=True)
+    if saves:   # its test map must not stay in the project or in the menu
+        for left in trial:
+            shutil.rmtree(left) if left.is_dir() else left.unlink(missing_ok=True)
+        (RESOURCES / "RtsUi/Maps.json").write_bytes(menu)
     print(*compile_errors(log)[:20], sep="\n")
     good, bad = True, []
     for s in stages:

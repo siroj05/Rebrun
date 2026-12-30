@@ -837,4 +837,110 @@ Tahap `lapangan`, `orders` (13 dari 13), `hud`, `mainmenu`, dan `sandbox` lolos.
 ## Masalah yang belum terselesaikan
 
 - Lencana unit yang berdiri sangat rapat masih saling menutupi sebagian.
-- Belum dicoba user di pertandingan sungguhan, dan `.exe` belum dibangun ulang.
+- Belum dicoba user di pertandingan sungguhan. `.exe` sudah memuatnya sejak 26 Desember 2026.
+
+# Cinder Reach: menyetel tampilan sambil jalan
+
+**Tanggal:** 29 Desember 2026
+
+`python -X utf8 Tools/ceklis/unity.py district::live` membuka peta tanpa simulasi. Setelah baris `LIVE` muncul di `Logs/RtsUiCheck/editor-check-report.txt`, tulis perintah ke `Logs/RtsUiCheck/medan.txt`: baris pertama nomor bebas, baris berikutnya satu perintah per baris. Jawabannya ada di `medan-ok.txt` dengan nomor yang sama.
+
+| Perintah | Hasil |
+| --- | --- |
+| `refresh` | Mengambil shader, gambar, dan berkas peta yang berubah |
+| `shot nama x z zoom pitch yaw [lebar tinggi]` | Foto `cinder-nama.png` |
+| `light Field nilai` | Mengubah satu nilai cahaya, misalnya `light SunPitch 33`. `SunIntensity` hanya terasa di unit, `LandSun` di medannya |
+| `bench nama x z zoom pitch yaw` | Waktu per frame dengan dan tanpa pemandangan |
+| `map` | Foto lurus dari atas untuk `Tools/cinder_picture.py` |
+| `quit` | Selesai |
+
+Skrip C# dan tinggi tanah (`Map.json`) baru terbaca setelah Unity dibuka ulang.
+
+# Rumah menahan peluru dan pandangan
+
+**Tanggal:** 30 Desember 2026
+
+Permintaan user: peluru jangan menembus rumah, dan musuh jangan tahu ada sasaran kalau pandangannya terhalang. Aturan dan berkasnya ada di `docs/serah-terima-cpp-recoil.md`.
+
+## Simulasi
+
+`python -X utf8 Tools/ceklis/sim.py Tools/ceklis/uji_penghalang.lua SASARAN 110 peta=cinderreach` menaruh setiap unit bersenjata di balik rumahnya sendiri, dengan musuh 20 m di sisi seberang. Enam detik pertama tidak ada yang memberi tahu letak musuhnya, delapan detik berikutnya letaknya diketahui dari pihak lain, lalu unitnya disuruh menyerang.
+
+| Yang diuji | Sasaran tank | Sasaran regu |
+| --- | --- | --- |
+| Jenis unit yang diuji | 41 | 39 |
+| Peluru yang menembus tembok | 0 | 0 |
+| Musuh yang kena sebelum unitnya disuruh memutar | 0 | 0 |
+| Kena sesudah memutar | 33 jenis, tengahnya 5,0 detik | 35 jenis, tengahnya 5,4 detik |
+
+- Yang tidak pernah kena: lima artileri dengan jarak tembak minimum, dan robot artileri F1 yang tidak bisa menembak musuh sedekat 10 m (di tempat terbuka juga tidak bisa). Dua robot F2 sibuk menembak musuh lain di dekatnya; waktu diuji sendirian keduanya kena.
+- `SASARAN:unit,unit` menguji unit itu saja di rumah yang saling berjauhan. Di situ tidak satu pun unit melihat musuh di balik rumahnya.
+- `SASARAN:unit:10` menaruhnya di tempat terbuka, 10 m dari musuhnya.
+
+## Unity
+
+- `unity.py rumah`: dua tank di dua sisi satu rumah. Musuhnya tidak digambar sampai tank kita memutar, lalu filmnya (`rumah.mp4`), tembok yang kena tembakan, dan biaya kabutnya.
+- `unity.py rumah::live`: berhenti di foto pertama dan menunggu perintah seperti `district::live`, untuk menyetel rupa kabut.
+- `unity.py rumah:puncakedit`: foto kabut di Green Peak.
+- `unity.py ai3v3` sekarang juga menghitung peluru yang berhenti di tembok.
+
+# Jarak pandang tank dan robot 35 m
+
+**Tanggal:** 30 Desember 2026
+
+Usulan yang disetujui user ("gua setuju ama sarannya"): semua tank dan robot tempur melihat sejauh infanteri, 35 m, seperti di Company of Heroes. Dulu 34 sampai 48 m. Scout (60 m), raider (44 m), sniper (48 dan 64 m), engineer, dan bangunan tidak berubah. Aturannya satu tempat: `KEEP_SIGHT` di `Tools/prepare_recoil_live.py` berisi unit yang punya pandangan sendiri; semua unit bersenjata lain yang bukan regu otomatis 35 m.
+
+Acuannya: di CoH3 Riflemen, Grenadier, Sherman, Panzer IV, Hellcat, dan Tiger semuanya 35 m, Scout 45 m (data gamenya di coh3stats.com, patch 3.0.7). Untuk CoH2 sumbernya cuma tulisan pemain di forum coh2.org tahun 2017: infanteri, tank, dan regu senjata 35, pengintai 50, sniper 45, pioneer 42.
+
+- Dari seluruh daftar unit dan senjata cuma jarak pandang 23 unit yang berubah.
+- 13 unit yang jangkauannya lebih dari 35 m ditaruh 3 m di dalam jangkauannya. Sendirian 12 di antaranya tidak menembak (satu Medium Tank berdiri tepat di batas pandangannya). Dengan satu regu di depan, semuanya menembak dari jarak penuh (Tank Destroyer 43 m, Heavy Tank Destroyer 51 m, Anti-Armour Mech 55 m).
+- Duel, 40 kali per baris, sebelum dan sesudahnya (menang untuk unit yang pertama):
+
+| Duel | Sendirian | Ditemani satu regu di tiap pihak |
+| --- | --- | --- |
+| Heavy Tank F2 lawan Heavy Tank F1 | 100 % -> 5 % | 73 % -> 73 % |
+| Heavy Tank F2 lawan 2 Medium Tank | 100 % -> 60 % | 88 % -> 90 % |
+| Tank Destroyer F1 lawan Medium Tank F2 | 0 % -> 0 % | 35 % -> 33 % |
+| 3 Heavy Tank Destroyer lawan 2 Main Battle Tank | 80 % -> 23 % | 38 % -> 10 % |
+| Anti-Armour Mech lawan Heavy Tank F1 | 80 % -> 0 % | 35 % -> 25 % |
+| 3 Anti-Armour Mech lawan 2 Siege Tank | 45 % -> 18 % | 33 % -> 10 % |
+
+- Laga AI 14 menit di Cinder Reach, satu kali masing-masing: tidak ada error, artileri tetap mendapat sasaran (jarak rata-rata 112 m), dan 45 % damage tank destroyer masih datang dari jarak lebih dari 36 m (dulu 75 %).
+- Tahap Unity dan simulasi yang menaruh sasaran lebih jauh dari 35 m sudah disesuaikan: `tankberatf2`, tahap tank F1 lama, dan `uji_tembus.lua` (di sana sekarang ada regu yang melihatkan).
+
+# Model musuh yang tertinggal di tepi kabut
+
+**Tanggal:** 30 Desember 2026
+
+Laporan user: waktu kabutnya didekati, model musuh tertinggal dan nyangkut, padahal musuhnya tidak di situ.
+
+- **Sebabnya di Unity, bukan di simulasi.** Waktu satu unit hilang dari pandangan, modelnya ditahan 0,25 detik, siapa tahu itu kematian dan ledakannya baru menyusul. Catatannya satu per nomor unit. Kalau unit yang sama muncul lagi lalu hilang lagi dalam 0,25 detik itu, catatan kedua menimpa yang pertama, jadi model pertama tidak pernah dihapus dan berdiri di sana sampai laganya selesai.
+- **Seberapa sering:** dua laga AI tanpa layar (12 menit, dihitung dari kedua pihak): musuh hilang secepat itu 3 dan 0 kali di Cinder Reach, 0 dan 1 kali di Green Peak. Di kecepatan main yang lebih tinggi lebih sering, karena 0,25 detiknya memakai jam asli. Yang kena kendaraan, robot, dan bangunan. Regu cuma terlihat dobel paling lama 1,5 detik.
+- **Obatnya** (`Faction2Match.cs`): catatannya satu per model (`leaving` jadi daftar), dan model lama langsung dibuang begitu unitnya muncul lagi (`ComeBack`), jadi tidak pernah ada dua. Regu ikut.
+- **Uji:** `unity.py kabut` membuat empat musuh keluar-masuk kabut 30 kali dalam 2 detik, lalu hilang. Di kode lama tertinggal 14 sampai 15 model per musuh. Sesudahnya tidak ada yang tertinggal, tidak ada yang dobel, dan yang hancur tepat sesudah muncul lagi juga hilang bersih.
+- Setiap tahap Unity sekarang ditutup dengan cek yang sama (`TestStray`): model tanpa unit di peta dihitung sebagai error.
+
+# Rocket Artillery F2 "257"
+
+**Tanggal:** 30 Desember 2026
+
+Truk roket baru untuk Vehicle Factory T2 F2 (`artileri_roket_t2_f2`), dari `blender-assets/rocket-artillery-257`. Dia jalan dengan kotak tertutup. Waktu menembak kotaknya terangkat, memutar ke sasaran, dan membuka pintunya, sementara truknya diam.
+
+- **Simulasi:** `sim.py Tools/ceklis/uji_roket.lua artileri_roket_t2_f2 150`, 14 tempat (delapan arah dan jarak, tiga lereng, dan perintah yang datang di tengah salvo): semuanya lolos. Roket pertama keluar 2,1 detik setelah perintah kalau sasarannya di depan, 2,7 detik di samping, 3,9 detik di belakang. Tiap roket keluar dari tabungnya sendiri. Badan truk tidak ikut memutar. Musuh di bawah 30 m tidak ditembak.
+- Roketnya jatuh paling jauh 9,6 m dari titik bidik di jarak 32 m, sampai 27 m di jarak 190 m.
+- `keluar`, `lift`, dan `rumah` lolos. `duel` menang 1 % (yang lama 3 %): artileri memang tidak dibuat untuk duel tanpa pengintai.
+- **Data:** dari seluruh daftar unit dan senjata cuma `artileri_roket_t2_f2` dan senjatanya yang berubah.
+- **Unity, tahap `roketf2`:** 16.494 segitiga, tekstur 4096 tanpa kompresi. Sudut meja, lengan, kotak, dan kedua pintunya selisih paling besar 2,1° (rata-rata 0,11°) dari demo Blender sepanjang salvo. Dua salvo berturut-turut berisi 12 roket, jeda 0,2 detik, jarak antar salvo tepat 20 detik. Disuruh jalan, kotaknya tertutup lagi dalam 2,8 detik. Bannya 0 sampai 1 cm dari tanah.
+- **`vehiclet2:lift:artileri_roket_t2_f2`:** rata dengan lift, 2,29 m dari dinding poros, dan pintunya baru membuka sesudah truknya jadi.
+- Dua truk di belakang satu regu, lawan dua Medium Tank dan satu regu di jarak 68 m: satu salvo menghabisi regunya, kedua tank selamat.
+- **AI** (`uji_ai_t2.lua`, dua truk per tim sejak menit pertama, 12 menit): di Green Peak 8 truk menembakkan 789 roket, di Cinder Reach 8 truk 726 roket, 3 hancur dari 16. Yang dibuat AI sendiri baru keluar sesudah menit 7.
+
+# Artileri menembak lewat atap
+
+**Tanggal:** 30 Desember 2026
+
+Ketahuan waktu menguji Rocket Artillery "257" di Cinder Reach: artileri maju mendekati musuhnya, padahal rumah di depannya jauh di bawah lintasan pelurunya.
+
+- **Sebab pertama, di engine:** aturan "rumah menahan peluru" memeriksa lengkung hitungan engine sendiri, yang nyaris datar (puncaknya 3 m di jarak 100 m). Lintasan aslinya dibuat Lua dan puncaknya 13 m. Sekarang sudut aslinya diberikan ke engine lewat `solids_lob` (`engine-exp12`).
+- **Sebab kedua, di semua peta:** Light dan Medium Artillery F1 tidak pernah menembak kalau berdiri di lereng yang miring ke samping ±8°. Mereka tanpa turret, jadi larasnya yang terangkat melenceng 7,4 sampai 9,8° dari sasaran, sedangkan `recoil_aim_gate.lua` cuma menerima 7°. Sekarang yang diperiksa arah badannya. Pelurunya tetap terbang lurus ke sasaran, tapi dari dekat larasnya masih kelihatan melenceng.
+- **Uji:** `sim.py Tools/ceklis/uji_lewat_atap.lua semua 80 peta=cinderreach`, tujuh jenis artileri di 42 tempat di balik rumah. Dulu 9 yang menembak dari tempatnya, sisanya jalan sampai 80 m. Sekarang 41. Peluncur roket baru: 16 dari 16. `uji_penghalang.lua` tetap 0 peluru menembus tembok di 41 tempat. Laga AI 12 menit di Green Peak identik sebelum dan sesudahnya. Di Cinder Reach peluncur roket yang jalan terus padahal ada musuh terlihat dalam jangkauan turun dari 590 ke 174 detik.

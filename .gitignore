@@ -101,6 +101,13 @@ desktop.ini
 # Table of the recorded effects, only valid with its own efek3-*.png pages (docs/efek.md)
 /Assets/Resources/CombatFx/efek3.bytes
 /Assets/Resources/CombatFx/efek3.bytes.meta
+# Cinder Reach: models of the scenery (blender-assets/peta/cinder-reach/kit.py) and the raw maps Tools/cinder_reach.py writes
+/Assets/Resources/Battlefield/Kit.bytes
+/Assets/Resources/Battlefield/Kit.bytes.meta
+/Assets/Resources/PathTest/cinderreach/Lanes.bytes
+/Assets/Resources/PathTest/cinderreach/Lanes.bytes.meta
+/Assets/Resources/PathTest/cinderreach/Rows.bytes
+/Assets/Resources/PathTest/cinderreach/Rows.bytes.meta
 
 # ---- Local test maps ----
 /Assets/Resources/PathTest/aiuji/

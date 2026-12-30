@@ -8,7 +8,7 @@ Folder bahan berisi rekaman mentah CC0 / domain publik (lihat docs/suara.md). --
 import sys, os, re, json, time, glob, wave
 DI = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, DI)
 KELUAR = os.path.normpath(os.path.join(DI, "..", "..", "Assets", "Resources", "Audio"))
-KERJA = [("resep_senjata", ""), ("resep_rel", ""), ("resep_regu_mg", ""), ("resep_gentel", ""), ("resep_ledakan", "meriam_(o|r|p)"), ("resep_ledakan", "meriam_(s|b)|artileri_(r|s)[a-z]+$|artileri_(r|s)"), ("resep_ledakan", "kena_(ringan|sedang|berat)_"), ("resep_ledakan", "kena_(super|artileri|granat)_"), ("resep_ledakan", "kena_roket"),
+KERJA = [("resep_senjata", ""), ("resep_rel", ""), ("resep_regu_mg", ""), ("resep_gentel", ""), ("resep_elit", ""), ("resep_ledakan", "meriam_(o|r|p)"), ("resep_ledakan", "meriam_(s|b)|artileri_(r|s)[a-z]+$|artileri_(r|s)"), ("resep_ledakan", "kena_(ringan|sedang|berat)_"), ("resep_ledakan", "kena_(super|artileri|granat)_"), ("resep_ledakan", "kena_roket"),
          ("resep_roket", "bazooka|granat|roket_(kecil|berat)$|laser_p|siul"), ("resep_roket", "kena"), ("resep_mati", "mati_(prajurit|ringan|sedang|berat|super|robot$)"), ("resep_mati", "mati_(robot_berat|energi|bangunan|inti)"), ("resep_gerak", "."), ("resep_kerja", "."), ("resep_suasana", ".")]
 
 def satu(a):

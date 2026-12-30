@@ -163,6 +163,45 @@
    "weight": 0.5
   },
   {
+   "key": "railgun_berat",
+   "near": [
+    "railgun_berat_1",
+    "railgun_berat_2",
+    "railgun_berat_3",
+    "railgun_berat_4"
+   ],
+   "far": [
+    "railgun_berat_jauh_1",
+    "railgun_berat_jauh_2",
+    "railgun_berat_jauh_3",
+    "railgun_berat_jauh_4"
+   ],
+   "bus": "Weapon",
+   "volume": 0.92,
+   "full": 50,
+   "range": 430,
+   "gap": 0.08,
+   "pitch": 0.03,
+   "voices": 4,
+   "weight": 1.25
+  },
+  {
+   "key": "railgun_berat_isi",
+   "near": [
+    "railgun_berat_isi_1",
+    "railgun_berat_isi_2"
+   ],
+   "far": [],
+   "bus": "Weapon",
+   "volume": 0.46,
+   "full": 28,
+   "range": 150,
+   "gap": 0.1,
+   "pitch": 0.03,
+   "voices": 3,
+   "weight": 0.55
+  },
+  {
    "key": "meriam_otomatis",
    "near": [
     "meriam_otomatis_1",
@@ -2360,6 +2399,49 @@
    "weight": 0.8
   },
   {
+   "key": "senapan_elit",
+   "near": [
+    "senapan_elit"
+   ],
+   "far": [
+    "senapan_elit_jauh"
+   ],
+   "loop": true,
+   "hold": 0.36,
+   "gap": 0,
+   "pitch": 0.03,
+   "tail": "senapan_elit_ekor",
+   "starts": [
+    0.0,
+    1.069,
+    1.99,
+    3.222
+   ],
+   "bus": "Weapon",
+   "volume": 0.46,
+   "full": 26,
+   "range": 190,
+   "voices": 3,
+   "weight": 0.65
+  },
+  {
+   "key": "senapan_elit_ekor",
+   "near": [
+    "senapan_elit_ekor"
+   ],
+   "far": [
+    "senapan_elit_ekor_jauh"
+   ],
+   "gap": 0.05,
+   "pitch": 0.04,
+   "bus": "Weapon",
+   "volume": 0.46,
+   "full": 26,
+   "range": 190,
+   "voices": 3,
+   "weight": 0.65
+  },
+  {
    "key": "mesin_kecil_diam",
    "near": [
     "mesin_kecil_diam"
@@ -2720,6 +2802,12 @@
    "hit": "peluru"
   },
   {
+   "weapon": "rts_robot_elit_t2_f2_1",
+   "fire": "senapan_elit",
+   "fire2": "",
+   "hit": "peluru"
+  },
+  {
    "weapon": "rts_robot_penyerbu_f2_mg",
    "fire": "mg_regu",
    "fire2": "",
@@ -2840,8 +2928,8 @@
    "hit": "berat"
   },
   {
-   "weapon": "rts_meriam_berat_f2",
-   "fire": "meriam_berat_f2",
+   "weapon": "rts_heavy_tank_f2_rel",
+   "fire": "railgun_berat",
    "fire2": "",
    "hit": "berat"
   },
@@ -3401,6 +3489,15 @@
   },
   {
    "unit": "robot_mg_f2",
+   "idle": "",
+   "move": "",
+   "work": "",
+   "death": "mati_prajurit",
+   "select": "pilih_regu",
+   "size": 1.0
+  },
+  {
+   "unit": "robot_elit_t2_f2",
    "idle": "",
    "move": "",
    "work": "",

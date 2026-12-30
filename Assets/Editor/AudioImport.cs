@@ -16,7 +16,7 @@ namespace Rts.Ui.Editors
             bool bed = name.StartsWith("suasana_") || name.StartsWith("gemuruh_");
             bool loop = name.StartsWith("mesin_")
                 || name.StartsWith("las_") || name is "pompa" or "ekstraktor" or "konverter" or "radar" or "inti" or "pabrik" or "pabrik_t2"
-                || name.StartsWith("mg") || name.StartsWith("smg_") || name.StartsWith("gatling") || name.StartsWith("regu_otomatis");
+                || name.StartsWith("mg") || name.StartsWith("smg_") || name.StartsWith("gatling") || name.StartsWith("regu_otomatis") || name.StartsWith("senapan_elit");
             var importer = (AudioImporter)assetImporter;
             importer.forceToMono = false;
             importer.loadInBackground = !name.StartsWith("ui_") && !name.StartsWith("pilih_");

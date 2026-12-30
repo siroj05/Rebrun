@@ -6,6 +6,7 @@ local myAlly = sp.GetMyAllyTeamID()
 local client, last, tail, output = nil, -1, "", ""
 local formation = VFS.Include("LuaUI/experimental_formation.lua")
 local ironDef
+local validSite = VFS.Include("gamedata/experimental_site.lua")
 local unityMotion, latestFire = true, 0
 local latestCombat = 0
 local driveParts = {}
@@ -86,7 +87,7 @@ local function driveRig(id, def)
             end
             for _, phase in ipairs(track.fase) do parts[phase] = true end
             send(table.concat({"TRACKRIG", id, track.pitch, track.jarak,
-                table.concat(track.fase, ","), table.concat(wheels, ";")}, "|"))
+                table.concat(track.fase, ","), table.concat(wheels, ";"), rig.tapak_diam and 1 or 0}, "|"))
         end
     end
     for _, wheel in ipairs(rig.ban or {}) do
@@ -346,7 +347,7 @@ local function apply(line)
                     else
                         bx, by, bz = sp.Pos2BuildPos(option, px, sp.GetGroundHeight(px, pz), pz, 0)
                     end
-                    if sp.TestBuildOrder(option, bx, by, bz, 0) == 0 then
+                    if not validSite(option, bx, bz, 0) or sp.TestBuildOrder(option, bx, by, bz, 0) == 0 then
                         send("NOTICE|Cannot build at that location.")
                         return
                     end
@@ -370,7 +371,7 @@ local function apply(line)
             else bx, by, bz, ok = gx, sp.GetGroundHeight(gx, gz), gz, false end
         else
             bx, by, bz = sp.Pos2BuildPos(option, gx, sp.GetGroundHeight(gx, gz), gz, 0)
-            ok = gz <= config.playableZ and sp.TestBuildOrder(option, bx, by, bz, 0) > 0
+            ok = gz <= config.playableZ and validSite(option, bx, bz, 0) and sp.TestBuildOrder(option, bx, by, bz, 0) > 0
         end
         send(string.format("GHOST|%d|%.1f|%.1f|%.1f|%d", option, bx, by, bz, ok and 1 or 0))
         return
@@ -526,9 +527,15 @@ end
 
 -- Fog of war grid from Recoil's own LOS and radar (terrain-aware), every half second:
 -- FOG|columns|rows|cell elmos|digits, row 0 = north edge (z = 0), 2 = in sight, 1 = radar, 0 = unseen.
-local FOG_CELL = 128
+-- The forked engine reads its maps itself: cells of 4 m instead of 16, so one can see what a house hides, three times a second, as
+-- runs of letters (FogOfWar.cs).
+local FOG_CELL, FINE_FOG = 128, sp.ExperimentalFog ~= nil
 local nextFog = 0
 local function sendFog()
+    if FINE_FOG then
+        local text, columns, rows, cell = sp.ExperimentalFog(myAlly, 2, config.playableZ)
+        if text then return send(string.format("FOG|%d|%d|%d|%s|runs", columns, rows, cell, text)) end
+    end
     local columns = math.ceil(Game.mapSizeX / FOG_CELL)
     local rows = math.ceil(math.min(Game.mapSizeZ, config.playableZ) / FOG_CELL)
     local cells = {}
@@ -797,7 +804,7 @@ local function snapshot(frame)
         end
     end
     if not config.spectator and frame >= nextFog then
-        nextFog = frame + 15
+        nextFog = frame + (FINE_FOG and 10 or 15)
         sendFog()
     end
     if frame % 3 == 0 and not config.spectator then

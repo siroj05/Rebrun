@@ -19,11 +19,12 @@ local largeShellWeapons = {
 -- 2 fireball, 3 wide burst). Sizes: 0 bullet, 1 small, 2 light gun, 3 medium gun, 4 heavy gun and artillery, 5 Tech 2 gun.
 -- Looks only: damage and its area stay in the weapon defs. Weapons not listed here follow the rule in blastOf.
 local blasts = {rts_robot_roket_f2_1 = 20,   -- 88 a rocket, but still a squad's rocket
-    rts_robot_anti_armor_t2_f2 = 30}   -- 55 by default, 130 to the armour it is made for
+    rts_robot_anti_armor_t2_f2 = 30,   -- 55 by default, 130 to the armour it is made for
+    rts_heavy_tank_f2_rel = 30}        -- the heavy slug where it ends
 local blastProfiles = {}
 local function blastOf(def, style)
     if blasts[def.name] then return blasts[def.name] end
-    if style == "kecil" or style == "smg_biru" or style == "smg_merah" or style == "laser" or style == "gentel" then return 0 end
+    if style == "kecil" or style == "smg_biru" or style == "smg_merah" or style == "smg_putih" or style == "laser" or style == "gentel" then return 0 end
     if style == "artileri" or style == "roket_t2" then return 40 end
     if style == "roket_kecil" then return 10 end
     if style == "rel" then return 20 end           -- a small slug: a hard hit, but no shell that explodes
@@ -36,7 +37,7 @@ local mediumTank, mediumCannon
 -- Tanks whose extra weapons (machine guns) must not kick the main barrel: unitDefID -> main weapon def.
 local mainGunOnly = {}
 local forwarded = {v2_muzzle = true, v2_death = true, v2_impact = true, v2_hit_unit = true, rts_benturan = true, laser = true,
-    rel = true}
+    rel = true, tembus = true}
 -- These two end with GetGameFrame(), which returns two numbers; what this gadget appends must keep its place. (With the
 -- eighth value of v2_impact Unity took every bullet in the dirt for a hit on a unit.)
 local valueCount = {
@@ -49,8 +50,10 @@ local laserWeapons = {}
 local lastLaser = {}
 -- Railguns (fx_unity = "rel", Rail Skirmisher F2) are hitscan too, with one hit per shot. The shot is noted when the beam is
 -- made (muzzle, direction) and reported when it hits: owner, weapon, muzzle, end, frame, what it met (0 nothing, 1 unit or
--- building, 2 open ground), size of the hit. A beam that meets nothing gives no Explosion: reported one frame later.
-local railWeapons, rails = {}, {}
+-- building, 2 open ground, 3 a house of the map), size of the hit. A beam that meets nothing gives no Explosion: reported one
+-- frame later.
+-- A slug that goes through everything in line (customparam tembus) is worked out and reported by recoil_tembus.lua.
+local railWeapons, rails, piercing = {}, {}, {}
 local function reportRail(owner, x, y, z, what)
     local shot = rails[owner]
     rails[owner] = nil
@@ -80,8 +83,9 @@ local function overlapsCollider(ids, position, volume, radius, owner, x, y, z)
 end
 
 local impactX, impactY, impactZ, impactOwner, impactWeapon
+local impactWall = false   -- a house, ruin or wreck of the map stopped the shot (Tools/recoil_penghalang.lua)
 local function isTerrainContact(x, y, z)
-    if x == nil then return false end
+    if x == nil or impactWall then return false end
     local ground = sp.GetGroundHeight(x, z)
     if ground < 0 or math.abs(y - ground) > 1.5 then return false end
     local units = sp.GetUnitsInCylinder(x, z, 128)
@@ -109,21 +113,23 @@ function gadget:Initialize()
             fields[#fields + 1] = GG.ReguShooter ~= nil and tostring(GG.ReguShooter) or "-1"
             if GG.ReguTube then fields[#fields + 1] = "T" .. GG.ReguTube end   -- the tube of a trooper's launcher
             if rotaryWeapon and weapon == rotaryWeapon.id then fields[#fields + 1] = "rotary" end
-        -- Every hit ends with "open ground" (true / false) and the size of its explosion (blastOf).
+        -- Every hit ends with "open ground" (true / false, or wall) and the size of its explosion (blastOf).
         elseif action == "rts_benturan" then
             -- The original ground event snaps y to terrain, so use the original explosion coordinates.
-            fields[#fields + 1] = tostring((...) ~= "baja" and isTerrainContact(impactX, impactY, impactZ))
+            fields[#fields + 1] = impactWall and "wall" or tostring((...) ~= "baja" and isTerrainContact(impactX, impactY, impactZ))
             fields[#fields + 1] = tostring(blastProfiles[impactWeapon] or 30)
         elseif action == "v2_impact" then
-            fields[#fields + 1] = tostring(select(6, ...) == true and isTerrainContact(...))
+            fields[#fields + 1] = impactWall and "wall" or tostring(select(6, ...) == true and isTerrainContact(...))
             fields[#fields + 1] = tostring(blastProfiles[impactWeapon] or (select(5, ...) and 0 or 20))
         elseif action == "v2_hit_unit" then
             fields[#fields + 1] = tostring(blastProfiles[impactWeapon] or 40)
+            if impactWall then fields[#fields + 1] = "wall" end
         end
         combatEvents[#combatEvents + 1] = table.concat(fields, ",")
         if #combatEvents > 192 then table.remove(combatEvents, 1) end
         combatDirty = true
     end
+    GG.ExperimentalBlast = function(weapon) return blastProfiles[weapon] end
     for _, name in ipairs({"pengintai", "tank_ringan", "medium_tank", "heavy_tank",
             "medium_tank_destroyer", "riot_tank", "artileri_ringan", "medium_artileri"}) do
         for _, key in ipairs({name, name .. "_f2"}) do
@@ -153,6 +159,7 @@ function gadget:Initialize()
         local style = def.customParams.fx_unity or def.customParams.fx_jejak or "meriam"
         if style == "laser" then laserWeapons[id] = true end
         if style == "rel" then railWeapons[id] = def.range end
+        piercing[id] = def.customParams.tembus ~= nil
         local scale = enlarged[id] and 2 or 1
         projectileProfiles[id] = string.format("%s,%.2f", style, scale)
         blastProfiles[id] = blastOf(def, style)
@@ -162,7 +169,7 @@ function gadget:Initialize()
 end
 
 function gadget:Shutdown()
-    GG.ExperimentalCombatEvent = nil
+    GG.ExperimentalCombatEvent, GG.ExperimentalBlast = nil, nil
 end
 
 function gadget:ProjectileCreated(id, owner, weapon)
@@ -170,11 +177,13 @@ function gadget:ProjectileCreated(id, owner, weapon)
     if weapon and railWeapons[weapon] then
         local x, y, z = sp.GetProjectilePosition(id)
         if not (owner and x) then return end
-        local dx, dy, dz = sp.GetProjectileDirection(id)
-        rails[owner] = {weapon = weapon, frame = sp.GetGameFrame(), x = x, y = y, z = z, dx = dx, dy = dy, dz = dz}
-        return
+        if not piercing[weapon] then
+            local dx, dy, dz = sp.GetProjectileDirection(id)
+            rails[owner] = {weapon = weapon, frame = sp.GetGameFrame(), x = x, y = y, z = z, dx = dx, dy = dy, dz = dz}
+        end
+    elseif weapon then
+        live[id] = projectileProfiles[weapon]
     end
-    if weapon then live[id] = projectileProfiles[weapon] end
     if not owner then return end
     local ownerDef = sp.GetUnitDefID(owner)
     -- FIRE drives the main barrel's recoil. The two MG projectiles and their muzzle FX travel separately.
@@ -211,7 +220,8 @@ function gadget:ProjectileDestroyed(id)
     live[id] = nil
 end
 
-function gadget:Explosion(weapon, x, y, z, owner)
+function gadget:Explosion(weapon, x, y, z, owner, projectile)
+    impactWall = sp.ExperimentalSolidStopped ~= nil and sp.ExperimentalSolidStopped(projectile)
     if laserWeapons[weapon] and owner and GG.ExperimentalCombatEvent then
         local pieces = sp.GetUnitPieceMap(owner)
         local mx, my, mz = sp.GetUnitPiecePosDir(owner, pieces and pieces.moncong or 1)
@@ -223,7 +233,7 @@ function gadget:Explosion(weapon, x, y, z, owner)
     end
     impactX, impactY, impactZ, impactOwner, impactWeapon = x, y, z, owner, weapon
     if railWeapons[weapon] and owner and rails[owner] then
-        reportRail(owner, x, y, z, isTerrainContact(x, y, z) and 2 or 1)
+        reportRail(owner, x, y, z, impactWall and 3 or isTerrainContact(x, y, z) and 2 or 1)
     end
     impacts[#impacts+1] = string.format("%.2f,%.2f,%.2f", x, y, z)
     return false

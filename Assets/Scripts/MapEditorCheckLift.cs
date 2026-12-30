@@ -73,15 +73,32 @@ namespace Rts.Ui
             // hidden after this looks, but before the picture is drawn.)
             var known = new HashSet<int>();
             bool Seen() => Made().Any(id => !known.Add(id) && match.TestBuild(id) < .999f && match.TestDrawn(id)) || match.TestLaserEnds(b.Id) is { Length: > 0 };
+            // A squad stands where its troopers do; before they are drawn they have no place yet.
+            Transform[] Men(int id)
+            {
+                var squad = match.TestSquad(id);
+                return squad == null ? null : Enumerable.Range(0, squad.TestCount).Select(squad.TestTrooper).Where(t => t.Alive && t.Root.gameObject.activeInHierarchy).Select(t => t.Root).ToArray();
+            }
+            // Its height: of a squad, that of the man who is furthest from the lift.
+            float Height(int id, float floor) => Men(id) is { Length: > 0 } men ? men.Select(m => Local(m.position).y).OrderByDescending(y => Mathf.Abs(y - floor)).First() : Local(match.TestPosition(id)).y;
             // How much room is left between the boxes of a unit on the lift and the nearest wall of the shaft.
             float Room(int id)
             {
                 float room = float.MaxValue;
-                foreach (var r in match.TestModel(id).GetComponentsInChildren<MeshRenderer>())
+                var men = Men(id);
+                var boxes = men == null ? match.TestModel(id).GetComponentsInChildren<MeshRenderer>().Select(r => r.bounds)
+                    : men.SelectMany(m => m.GetComponentsInChildren<MeshFilter>(true)).Select(f =>
+                    {
+                        var (shape, to) = (f.sharedMesh.bounds, f.transform.localToWorldMatrix);
+                        var box = new Bounds(to.MultiplyPoint3x4(shape.center), Vector3.zero);
+                        for (int n = 0; n < 8; n++) box.Encapsulate(to.MultiplyPoint3x4(shape.center + Vector3.Scale(shape.extents, new Vector3((n & 1) * 2 - 1, (n & 2) - 1, (n & 4) / 2 - 1))));
+                        return box;
+                    });
+                foreach (var box in boxes)
                     for (int i = 0; i < 8; i++)
                     {
                         var way = Quaternion.Euler(0f, 45f * i, 0f) * Vector3.forward;
-                        var (middle, half) = (Local(r.bounds.center) - c.Hole, r.bounds.extents);
+                        var (middle, half) = (Local(box.center) - c.Hole, box.extents);
                         room = Mathf.Min(room, c.Walls[i] - Vector3.Dot(new Vector3(middle.x, 0f, middle.z), way) - Mathf.Abs(way.x) * half.x - Mathf.Abs(way.z) * half.z);
                     }
                 return room;
@@ -114,6 +131,8 @@ namespace Rts.Ui
                 void Mark(string name, bool now) { if (now && !marks.ContainsKey(name)) marks[name] = SquadLog.Frame; }
                 float Face(Transform part) => part == null ? 0f : part.localEulerAngles.y;
                 float off = 0f, room = float.MaxValue, fast = 0f, was = 0f, low = 0f, high = 0f, turned = 0f, turning = 0f, face = Face(fan);
+                Vector3[] stood = null;           // of a squad: where its men were in the last picture
+                (float Way, float Time, string When) hop = default;   // and the longest way one of them came in a single picture, beyond a run
                 for (float end = Time.realtimeSinceStartup + 120f; Time.realtimeSinceStartup < end && !marks.ContainsKey("shut");)
                 {
                     yield return null;
@@ -142,9 +161,20 @@ namespace Rts.Ui
                         Mark("lift down", Down(up, .03f));
                         Mark("shut", door < .5f && Down(up, .03f));
                     }
-                    if (robot != 0)
+                    if (robot != 0 && Men(robot) is { Length: > 0 } men)
+                    {
+                        var now = men.Select(m => Local(m.position)).ToArray();
+                        for (int i = 0; stood != null && i < now.Length && i < stood.Length; i++)
+                        {
+                            float way = new Vector2(now[i].x - stood[i].x, now[i].z - stood[i].z).magnitude;
+                            if (way - 5f * Time.deltaTime > hop.Way - 5f * hop.Time) hop = (way, Time.deltaTime, $"man {i + 1}, unit {build * 100f:0.0} % done, {SquadLog.Frame - ordered} frames after the order");
+                        }
+                        stood = now;
+                    }
+                    if (robot != 0 && (match.TestSquad(robot) == null || Men(robot).Length > 0))
                     {
                         var at = Local(match.TestPosition(robot));
+                        at.y = Height(robot, up - .05f);
                         if (build < 1f) off = Mathf.Max(off, Mathf.Abs(at.y - (up - .05f)));
                         // Over six frames of the game: from one picture to the next its speed is only as even as the pictures are.
                         if (then < 0) (then, was) = (SquadLog.Frame, at.y);
@@ -174,6 +204,11 @@ namespace Rts.Ui
                     + $"an unfinished unit or the lasers inside are drawn in {seen} of {frames} pictures");
                 Note($"{b.Tag} marks in the ground: at most {over} points over the shaft, {match.TestTrackPoints()} anywhere");
                 if (over > 0) Note($"ERROR {b.Tag} marks hang over the shaft");
+                if (stood != null)
+                {
+                    Note($"{b.Tag} {products[0]}: the longest way of a man in one picture {hop.Way * 100f:0} cm in {hop.Time * 1000f:0} ms ({hop.When})");
+                    if (hop.Way > 5f * hop.Time + .15f) Note($"ERROR {b.Tag} the men jump");
+                }
                 if (atOpening < .999f || seen > 0) Note($"ERROR {b.Tag} the hatch shows a unit that is still being made");
                 if (doors < 54 || doors > 62 || rise < 72 || rise > 84 || early < 0 || early > 8 || !marks.ContainsKey("shut")) Note($"ERROR {b.Tag} hatch or lift does not keep time");
                 if (off > .03f || room < .1f || fast > -.7f * c.Down) Note($"ERROR {b.Tag} {products[0]} is not standing on the lift");

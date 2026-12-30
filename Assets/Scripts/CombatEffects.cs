@@ -30,6 +30,10 @@ namespace Rts.Ui
         private static readonly Vector4 BlueCore = new(.72f, .88f, 1f), BlueGlow = new(.25f, .55f, 1f);
         // Elite Raider Squad F1 SMGs (fx_unity "smg_merah"): glowing red (user 2026-12-20: "warna merah menyala").
         private static readonly Vector4 RedCore = new(1f, .34f, .20f), RedGlow = new(1f, .08f, .03f);
+        // Elite Squad F2 rifles (fx_unity "smg_putih"): white with a cool neon edge (user 2026-12-28: "warna tracer putih agak neon"), a
+        // little thicker and brighter than other rifle rounds.
+        private static readonly Vector4 WhiteCore = new(.90f, .98f, 1f), WhiteGlow = new(.42f, .82f, 1f);
+        private const float WhiteThick = 1.3f, WhitePower = 1.35f;
         // Grenade (fx_unity "granat", Elite F1 launchers): a round glowing ball, not a dash (user 2026-12-20: "tracernya
         // bentuk bola jangan panjang").
         private const float GrenadeBall = .42f;   // ball diameter (m) at the default zoom
@@ -156,12 +160,11 @@ namespace Rts.Ui
         private const float WattToIntensity = .5f * 95f / 27000f;
         private const float LaunchFlameGlow = 1.44f;
         private const float RocketLength = 3.1f;              // matches Blender F1 Salvo 01..15 rocket length (~3.33 m)
-        private const float F2T2RocketLength = 2.65f;         // matches Blender F2 Salvo_F2_01..10 MLRS rocket length
         private LaunchData launchData, launchF2Data;
         private Material[][] launchPages, launchF2Pages;      // [set][azimuth]
         private readonly List<LaunchFx> launches = new();
-        private Mesh rocketMesh, f2T2RocketMesh;
-        private Material[] rocketMaterials, f2T2RocketMaterials;
+        private Mesh rocketMesh;
+        private Material[] rocketMaterials;
 
         // Rifle / small-arms firing VFX (blender-assets/efek/efek-tembakan/efek-tembakan-senapan.blend, baked by
         // Tools/bake_efek_senapan.py): 4 randomized sculpted star-prong muzzle flashes + sunlit volumetric gunsmoke
@@ -195,6 +198,7 @@ namespace Rts.Ui
         // Elite Raider F1 SMGs (smg_merah): red muzzle flash, light and sparks (user 2026-12-20: "efek nembaknya merah").
         private static readonly Color RifleRedTint = new(1f, .2f, .1f, 1f);
         private static readonly Color RifleRedLight = new(1f, .16f, .07f);
+        private static readonly Color RifleWhiteLight = new(.78f, .92f, 1f);   // Elite Squad F2 (smg_putih)
         private static readonly Color RedSpark = new(1f, .12f, .05f, 1);
         private RifleData rifleData;
         private Material[] rifleApiPages, rifleAsapPages;
@@ -416,7 +420,6 @@ namespace Rts.Ui
             sandEmitter = Emitter("Baked artillery sand", MaterialOf(0), SandCapacity, shard, 0, 1);
             sandEmitter.Pause();
             BuildRocketAsset();
-            BuildF2T2RocketAsset();
             BuildBazookaRocketAsset();
             BuildPodMissileAsset();
             BuildCasingAsset();
@@ -425,7 +428,7 @@ namespace Rts.Ui
             bodies[5] = Body(rocketMesh, rocketMaterials, RocketLength, .45f);
             bodies[6] = Body(bazookaRocketMesh, bazookaRocketMaterials, BazookaRocketLength, .40f);
             bodies[7] = Body(podMissileMesh, podMissileMaterials, PodMissileLength, .42f);
-            bodies[8] = Body(f2T2RocketMesh, f2T2RocketMaterials, F2T2RocketLength, .44f);
+            bodies[8] = BlockRocket();
             bodies[10] = SmallRocket();
             bodies[11] = MechRocket();
 #if UNITY_EDITOR
@@ -699,110 +702,6 @@ namespace Rts.Ui
                 MakeMat(new Color(.68f, .71f, .75f, 1f), .52f, .55f),  // bright steel body + fins
                 MakeMat(new Color(.88f, .14f, .09f, 1f), .12f, .48f),  // vivid red warhead nosecone
                 MakeMat(new Color(.14f, .15f, .17f, 1f), .68f, .35f),  // dark gunmetal exhaust nozzle
-            };
-        }
-
-        // Procedural 3D F2 T2 MLRS rocket matching Salvo_F2_01..10 in peluncuran-roket-t2-f2.blend:
-        // olive-gunmetal fuselage + 4 swept clipped-delta tail fins, crimson-orange HE warhead, yellow-gold band,
-        // and flared dark steel exhaust nozzle. Local +Z forward (nose tip at z = 0, nozzle at z = -F2T2RocketLength).
-        private void BuildF2T2RocketAsset()
-        {
-            const int segs = 12;
-            const float len = F2T2RocketLength, rBody = .145f;
-            var verts = new List<Vector3>();
-            var bodyTris = new List<int>();
-            var noseTris = new List<int>();
-            var bandTris = new List<int>();
-            var nozTris = new List<int>();
-
-            int AddRing(float z, float r)
-            {
-                int start = verts.Count;
-                for (int i = 0; i < segs; i++)
-                {
-                    float a = i * (Mathf.PI * 2f / segs);
-                    verts.Add(new Vector3(Mathf.Cos(a) * r, Mathf.Sin(a) * r, z));
-                }
-                return start;
-            }
-            void Stitch(List<int> tris, int a, int b)
-            {
-                for (int i = 0; i < segs; i++)
-                {
-                    int n = (i + 1) % segs;
-                    tris.Add(a + i); tris.Add(b + i); tris.Add(b + n);
-                    tris.Add(a + i); tris.Add(b + n); tris.Add(a + n);
-                }
-            }
-
-            int tip = verts.Count; verts.Add(Vector3.zero);
-            int rTip = AddRing(-.08f * len, rBody * .42f);
-            int rCone = AddRing(-.22f * len, rBody);
-            int rBand = AddRing(-.30f * len, rBody * 1.02f);
-            int rBodyEnd = AddRing(-.88f * len, rBody * .98f);
-            int rNeck = AddRing(-.94f * len, rBody * .74f);
-            int rNoz = AddRing(-len, rBody * .90f);
-            int backCap = verts.Count; verts.Add(new Vector3(0f, 0f, -len + .04f));
-
-            for (int i = 0; i < segs; i++)
-            {
-                int n = (i + 1) % segs;
-                noseTris.Add(tip); noseTris.Add(rTip + i); noseTris.Add(rTip + n);
-                nozTris.Add(backCap); nozTris.Add(rNoz + n); nozTris.Add(rNoz + i);
-            }
-            Stitch(noseTris, rTip, rCone);
-            Stitch(bandTris, rCone, rBand);
-            Stitch(bodyTris, rBand, rBodyEnd);
-            Stitch(nozTris, rBodyEnd, rNeck);
-            Stitch(nozTris, rNeck, rNoz);
-
-            for (int f = 0; f < 4; f++)
-            {
-                float a = (f * 90f + 45f) * Mathf.Deg2Rad;
-                Vector3 rad = new(Mathf.Cos(a), Mathf.Sin(a), 0f);
-                Vector3 tan = new(-rad.y, rad.x, 0f);
-                int b = verts.Count;
-                Vector3 p0 = rad * (rBody * .88f) + Vector3.forward * (-.68f * len);
-                Vector3 p1 = rad * (rBody * 2.15f) + Vector3.forward * (-.80f * len);
-                Vector3 p2 = rad * (rBody * 2.15f) + Vector3.forward * (-.97f * len);
-                Vector3 p3 = rad * (rBody * .88f) + Vector3.forward * (-.97f * len);
-                verts.Add(p0 + tan * .016f); verts.Add(p1 + tan * .016f); verts.Add(p2 + tan * .016f); verts.Add(p3 + tan * .016f);
-                verts.Add(p0 - tan * .016f); verts.Add(p1 - tan * .016f); verts.Add(p2 - tan * .016f); verts.Add(p3 - tan * .016f);
-                bodyTris.Add(b + 0); bodyTris.Add(b + 1); bodyTris.Add(b + 2);
-                bodyTris.Add(b + 0); bodyTris.Add(b + 2); bodyTris.Add(b + 3);
-                bodyTris.Add(b + 4); bodyTris.Add(b + 6); bodyTris.Add(b + 5);
-                bodyTris.Add(b + 4); bodyTris.Add(b + 7); bodyTris.Add(b + 6);
-                bodyTris.Add(b + 1); bodyTris.Add(b + 5); bodyTris.Add(b + 6);
-                bodyTris.Add(b + 1); bodyTris.Add(b + 6); bodyTris.Add(b + 2);
-            }
-
-            f2T2RocketMesh = Own(new Mesh { name = "Rocket T2 F2 MLRS", subMeshCount = 4 });
-            f2T2RocketMesh.SetVertices(verts);
-            f2T2RocketMesh.SetTriangles(bodyTris, 0);
-            f2T2RocketMesh.SetTriangles(noseTris, 1);
-            f2T2RocketMesh.SetTriangles(bandTris, 2);
-            f2T2RocketMesh.SetTriangles(nozTris, 3);
-            f2T2RocketMesh.RecalculateNormals();
-            f2T2RocketMesh.RecalculateBounds();
-
-            var litTemplate = Resources.Load<Material>("BuildShaders/Lit");
-            Shader litShader = litTemplate != null ? litTemplate.shader : Shader.Find("Universal Render Pipeline/Lit");
-            Material MakeMat(Color color, float metallic, float smoothness)
-            {
-                var m = litShader != null ? Own(new Material(litShader)) : MaterialOf(0);
-                m.enableInstancing = true;
-                m.SetColor("_BaseColor", color);
-                m.SetColor("_Color", color);
-                if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
-                if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
-                return m;
-            }
-            f2T2RocketMaterials = new[]
-            {
-                MakeMat(new Color(.42f, .46f, .39f, 1f), .45f, .52f),  // F2 olive-steel MLRS body & fins
-                MakeMat(new Color(.90f, .18f, .07f, 1f), .16f, .52f),  // vivid crimson-orange HE warhead
-                MakeMat(new Color(.96f, .74f, .16f, 1f), .58f, .60f),  // tactical yellow-gold ring
-                MakeMat(new Color(.13f, .14f, .16f, 1f), .80f, .36f),  // dark steel flared nozzle
             };
         }
 
@@ -1239,7 +1138,7 @@ namespace Rts.Ui
 
         private static int Style(string type) => type switch
         {
-            "kecil" => 1, "artileri" => 2, "roket" => 3, "roket_kecil" => 4, "roket_t2" => 5, "bazooka" => 6, "roket_pod" => 7, "roket_t2_f2" => 8, "bazooka_f2" => 9, "smg_biru" => 1, "smg_merah" => 1, "gentel" => 1, "roket_tabung" => 10, "roket_mech" => 11, "granat" => 0, _ => 0
+            "kecil" => 1, "artileri" => 2, "roket" => 3, "roket_kecil" => 4, "roket_t2" => 5, "bazooka" => 6, "roket_pod" => 7, "roket_t2_f2" => 8, "bazooka_f2" => 9, "smg_biru" => 1, "smg_merah" => 1, "smg_putih" => 1, "gentel" => 1, "roket_tabung" => 10, "roket_mech" => 11, "granat" => 0, _ => 0
         };
 
         internal void Projectile(Vector3 point, Vector3 velocity, int id = -1, string type = "", float scale = 1f)
@@ -1298,8 +1197,10 @@ namespace Rts.Ui
             {
                 "smg_biru" => (BlueCore, BlueGlow),
                 "smg_merah" => (RedCore, RedGlow),
+                "smg_putih" => (WhiteCore, WhiteGlow),
                 _ => (HotCore, style == 1 ? RifleGlow : style <= 2 ? ShellGlow : FlameGlow),
             };
+            if (type == "smg_putih") (trace.Half, trace.Power) = (trace.Half * WhiteThick, trace.Power * WhitePower);
             trace.Ball = type == "granat";
             if (trace.Ball)
             {
@@ -1558,8 +1459,8 @@ namespace Rts.Ui
                 lamp.range = 4.5f + 5.5f * size;
                 lamp.transform.position = trace.Head;
                 lamp.intensity = (12f + 13f * size) * Mathf.Lerp(.85f, 1.1f, flutter);
-                // Out of the tubes on the robot's own roof: a weaker lamp that comes up on the way, or six rockets flood the robot with light.
-                if (trace.Style is 10 or 11) lamp.intensity *= .35f * (trace.FromMuzzle ? Mathf.Clamp01((trace.Head - trace.Origin).magnitude / 5f) : 1f);
+                // Out of the tubes on the shooter's own roof: a weaker lamp that comes up on the way, or six rockets flood it with light.
+                if (trace.Style is 8 or 10 or 11) lamp.intensity *= .35f * (trace.FromMuzzle ? Mathf.Clamp01((trace.Head - trace.Origin).magnitude / 5f) : 1f);
                 lamp.enabled = true;
                 LightGround(lamp, ref flashCount);
             }
@@ -1711,7 +1612,7 @@ namespace Rts.Ui
             if (type == 1 && rifleData != null)
             {
                 // Baked Blender rifle VFX (star-prong muzzle flash, sunlit volumetric gunsmoke, amber light, 3D casings).
-                bool blueSmg = style is "smg_biru" or "smg_merah";
+                bool blueSmg = style is "smg_biru" or "smg_merah" or "smg_putih";
                 float rifleScale = blueSmg ? .95f : Mathf.Clamp(Mathf.Max(.42f, scale) / .42f * 1.15f, 1.05f, 1.65f);
                 var rr = new Random(seed);
                 bool redSmg = style == "smg_merah";
@@ -2766,6 +2667,23 @@ namespace Rts.Ui
             Spray(debris, r, point, 168, 3.8f * scale, 11.5f * scale, .06f, .27f, .55f, 1.4f, GroundDust, Vector3.up, .25f, .65f);
             Spray(sparks, r, point, 24, 4f * scale, 12f * scale, .035f, .08f, .2f, .55f, Hot, Vector3.up, .2f, .7f, 3f);
         }
+
+        /// <summary>A house, a ruin or a wreck of the map stopped the round (Tools/recoil_penghalang.lua): dust and pieces of brick on
+        /// the side it came from. incoming may be zero, then the tracked flight tells.</summary>
+        internal void WallHit(int projectileId, Vector3 point, Vector3 incoming, float scale, int seed, ImpactClass kind, int blast)
+        {
+            if (projectileId >= 0 && flights.TryGetValue(projectileId, out Flight flight) && flight.Incoming.sqrMagnitude > .001f) incoming = flight.Incoming;
+            Vector3 normal = new(-incoming.x, 0f, -incoming.z);
+            normal = normal.sqrMagnitude > 1e-6f ? normal.normalized : Vector3.up;
+            testWallHits++;
+            TestWallHit?.Invoke(point, normal, blast);
+            if (!SurfaceImpact(projectileId, point, normal, incoming, scale, true, seed, kind, null, blast))
+                FallbackImpact(point, kind == ImpactClass.Senapan, true, seed);
+        }
+
+        private int testWallHits;
+        internal int TestWallHits => testWallHits;
+        internal static Action<Vector3, Vector3, int> TestWallHit;
 
         internal void FallbackImpact(Vector3 point, bool small, bool ground, int seed)
         {

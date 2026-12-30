@@ -19,6 +19,48 @@ local function leaf(h) local m = {sp.GetUnitPieceMatrix(h.u, h.map.pintu_kanan)}
 local function progress(id) return id and sp.ValidUnitID(id) and select(5, sp.GetUnitHealth(id)) or 0 end
 local function ahead(h, id) local a, x, _, z = AXES[h.f], sp.GetUnitPosition(id); return ((x - h.x) * a[1] + (z - h.z) * a[2]) / 8, ((x - h.x) * a[2] - (z - h.z) * a[1]) / 8 end
 local function name(id) return UnitDefs[sp.GetUnitDefID(id)].name end
+-- Metres from the middle of the building to the nearest living man of a squad; nil for anything else.
+local function nearest(h, id)
+    local men, health, n, best = sp.GetUnitRulesParam(id, "regu_pos"), sp.GetUnitRulesParam(id, "regu") or "", 0, nil
+    for x, z in (men or ""):gmatch("([%-%d%.]+),([%-%d%.]+)") do
+        n = n + 1
+        local far = math.sqrt((x - h.x) ^ 2 + (z - h.z) ^ 2) / 8
+        if health:sub(n, n) ~= "0" and far < (best or 1e9) then best = far end
+    end
+    return best
+end
+
+-- Where Unity draws the men of a squad (squadOffsets in recoil_unity_faction2.lua): regu_pos, and before that the first corner of their boxes.
+local function men(id)
+    local out, map = {}, sp.GetUnitPieceMap(id)
+    for x, z in (sp.GetUnitRulesParam(id, "regu_pos") or ""):gmatch("([%-%d%.]+),([%-%d%.]+)") do out[#out + 1] = {tonumber(x) / 8, tonumber(z) / 8} end
+    if #out > 0 then return out end
+    for i = 1, tonumber(UnitDefs[sp.GetUnitDefID(id)].customParams.regu) do
+        local x, _, z = sp.GetUnitPiecePosDir(id, map["kena_" .. (i - 1)])
+        out[i] = {x / 8, z / 8}
+    end
+    return out
+end
+-- A squad must walk off the lift from where its men stand: no jumps on the frame it is handed over, nobody inside a comrade.
+local walks = {}
+local function follow(f)
+    for id, w in pairs(walks) do
+        local now = sp.ValidUnitID(id) and men(id) or w.at
+        for i, m in ipairs(now) do
+            local far = math.sqrt((m[1] - w.at[i][1]) ^ 2 + (m[2] - w.at[i][2]) ^ 2)
+            if far > w.far then w.far, w.when = far, f - w.f end
+            if not w.go[i] and math.sqrt((m[1] - w.first[i][1]) ^ 2 + (m[2] - w.first[i][2]) ^ 2) > .1 then w.go[i] = f - w.f end
+            for j = 1, i - 1 do w.near = math.min(w.near, math.sqrt((m[1] - now[j][1]) ^ 2 + (m[2] - now[j][2]) ^ 2)) end
+        end
+        w.at = now
+        if f >= w.f + 120 or not sp.ValidUnitID(id) then
+            for i = 1, #now do w.go[i] = w.go[i] or -1 end
+            say("    regu %d: langkah terpanjang %.2f m dalam satu frame (frame ke-%d), prajurit terdekat %.2f m, berangkat di frame %s", id, w.far, w.when or 0, w.near, table.concat(w.go, " "))
+            if w.far > .3 then bad("prajuritnya meloncat %.2f m waktu diserahkan", w.far) end
+            walks[id] = nil
+        end
+    end
+end
 
 function gadget:UnitCreated(id, _, _, builder)
     local h = builder and by[builder]
@@ -37,6 +79,13 @@ function gadget:UnitFinished(id)
         if stopped and h.born + work * 30 > stopped then plain = plain + math.max(0, stopped + 150 - math.max(h.born, stopped)) / 30 end   -- made during the stop
         if not HELPERS[i] and i ~= 4 and math.abs((f - h.born) / 30 - plain) > .6 then bad("%s butuh %.1f dtk, seharusnya %.1f", name(id), (f - h.born) / 30, plain) end
         h.last, h.done, h.left = id, f, nil
+        if UnitDefs[sp.GetUnitDefID(id)].customParams.regu then
+            local at = men(id)
+            walks[id] = {f = f, at = at, first = at, far = 0, near = 1e9, go = {}}
+            local text = {}
+            for k, m in ipairs(at) do text[k] = string.format("%.2f %.2f", ((m[1] - h.x / 8) * AXES[h.f][2] - (m[2] - h.z / 8) * AXES[h.f][1]), ((m[1] - h.x / 8) * AXES[h.f][1] + (m[2] - h.z / 8) * AXES[h.f][2])) end
+            say("    berdiri di lift (samping, depan dari pusat gedung): %s", table.concat(text, "; "))
+        end
     end end
 end
 function gadget:UnitDestroyed(id)
@@ -110,6 +159,7 @@ end
 function gadget:GameFrame(f)
     if f == 60 then start() end
     if over then return end
+    follow(f)
     for i, h in ipairs(list) do
         local door, p = leaf(h), progress(h.made)
         local was = h.door or 0
@@ -123,6 +173,11 @@ function gadget:GameFrame(f)
             local at, side = 0, 0
             if sp.ValidUnitID(h.last) then at, side = ahead(h, h.last) end
             say("pabrik %d: lift turun %.1f dtk setelah %s diserahkan, unitnya %.1f m di depan, %.1f m ke samping", i, (f - h.done) / 30, sp.ValidUnitID(h.last) and name(h.last) or "?", at, side)
+            local man = sp.ValidUnitID(h.last) and nearest(h, h.last)
+            if man then
+                say("    prajurit terdekatnya %.1f m dari pusat gedung, tepi lubang %.1f m", man, h.rim / 8)
+                if man < h.rim / 8 then bad("lift turun waktu masih ada prajurit di atasnya") end
+            end
         end
         h.door = door
         if h.guest then guest(h, f, p, door) end

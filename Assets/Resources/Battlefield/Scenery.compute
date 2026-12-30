@@ -1,0 +1,153 @@
+// Cinder Reach: which houses, trees and props are in view, in which level of detail, and where grass grows (Battlefield.cs).
+#pragma kernel Begin
+#pragma kernel Cull
+#pragma kernel Finish
+#pragma kernel Grow
+
+struct Item { float3 at; float scale; float4 turn; uint model; float seed; float2 spare; };
+struct Model { float3 centre; float radius; float nearPixels, midPixels, hidePixels; uint lods; };
+
+StructuredBuffer<Item> _Items;
+StructuredBuffer<Model> _Models;
+StructuredBuffer<uint> _Starts;             // where the items of a command begin in _Shown
+RWStructuredBuffer<uint> _Shown;
+RWStructuredBuffer<uint> _Counts;
+RWByteAddressBuffer _Args;                  // five numbers per draw
+StructuredBuffer<uint> _ArgsCommand;        // draw -> command
+uint _ItemCount, _CommandCount, _ArgsCount, _ArgsMost;
+float4 _Planes[6];
+float4 _Eye;                                // position, pixels per metre at 1 m
+float4 _Shade;                              // where shadows fall per metre of height, extra reach
+
+float3 Turn(float4 q, float3 v) { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+
+[numthreads(64, 1, 1)]
+void Begin(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x < _CommandCount) _Counts[id.x] = 0;
+}
+
+bool Seen(float3 c, float r)
+{
+    [unroll] for (int i = 0; i < 6; i++) if (dot(_Planes[i].xyz, c) + _Planes[i].w < -r) return false;
+    return true;
+}
+
+[numthreads(64, 1, 1)]
+void Cull(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _ItemCount) return;
+    Item o = _Items[id.x];
+    if (o.scale <= 0) return;
+    Model m = _Models[o.model];
+    float3 c = o.at + Turn(o.turn, m.centre * o.scale);
+    float r = m.radius * o.scale;
+    // An object out of view may still throw its shadow into it.
+    if (!Seen(c, r) && !Seen(c + float3(_Shade.x, -.5, _Shade.y) * r, r * 1.4)) return;
+    float pixels = r * _Eye.w / max(distance(c, _Eye.xyz), 1);
+    if (pixels < m.hidePixels) return;
+    uint lod = pixels > m.nearPixels ? 0 : pixels > m.midPixels ? 1 : 2;
+    uint command = o.model * 3 + min(lod, m.lods - 1), slot;
+    InterlockedAdd(_Counts[command], 1, slot);
+    _Shown[_Starts[command] + slot] = id.x;
+}
+
+[numthreads(64, 1, 1)]
+void Finish(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x < _ArgsCount) _Args.Store(id.x * 20 + 4, min(_Counts[_ArgsCommand[id.x]], _ArgsMost));
+}
+
+// ------------------------------------------------------------------------------------------------ grass
+struct Tuft { float4 at; float4 look; float4 soil; };    // place + scale; cosine, sine, seed, brightness; colour of the ground below, how much of it shows
+RWStructuredBuffer<Tuft> _Tufts;
+Texture2D<float4> _Cover, _GrassLanes, _GrassRows, _BfNoise, _ScarMap;
+Texture2D<float> _BfHeight, _BfCleared;
+Texture2D<float4> _Soil1, _Soil2, _Soil3, _SoilTint;
+float4 _Tone[16];                           // mean colour of each layer of the ground
+SamplerState sampler_linear_clamp, sampler_linear_repeat, sampler_point_clamp;
+float4 _BfMap, _HeightMap;                  // _HeightMap: columns, rows, metres per corner
+float4 _Patch;                              // south-west corner, metres per cell, cells per side
+float4 _GrassFar;                           // where it thins out, where it ends, tufts per command
+float4 _BfSnowAndScar;                      // snow, scars on
+
+float Hash(float2 p) { p = frac(p * float2(233.34, 851.73)); p += dot(p, p + 23.45); return frac(p.x * p.y); }
+
+[numthreads(8, 8, 1)]
+void Grow(uint3 id : SV_DispatchThreadID)
+{
+    float2 cell = floor(_Patch.xy / _Patch.z + .5) + id.xy;
+    float a = Hash(cell * .731 + 3.1), b = Hash(cell * .517 + 11.7), c = Hash(cell * .913 + 27.3), d = Hash(cell * .377 + 5.9);
+    float2 at = (cell + float2(a, b)) * _Patch.z;
+    if (abs(at.x) > _BfMap.x - .5 || abs(at.y) > _BfMap.y - .5) return;
+    float2 uv = at * _BfMap.zw + .5;
+    float4 cover = _Cover.SampleLevel(sampler_linear_clamp, uv, 0);
+    float4 row = _GrassRows.SampleLevel(sampler_point_clamp, uv, 0);
+    int crop = (int)(row.g * 4.25 + .5);                    // 1 ploughed, 2 stubble, 3 cabbages, 4 young plants
+    if (crop > 1)
+    {
+        float s, co;
+        sincos(row.r * 3.14159265, s, co);
+        float2 across = float2(-s, co);
+        float pitch = crop == 2 ? .46 : .82, phase = dot(at, across) / pitch;
+        at += across * (round(phase) - phase) * pitch * .86;
+        uv = at * _BfMap.zw + .5;
+    }
+    float4 lane = _GrassLanes.SampleLevel(sampler_linear_clamp, uv, 0);
+    float beside = lane.r * 32 - lane.a * 16;                // metres from the edge of the road
+    if (beside < .25 + .7 * d) return;
+    if (_BfCleared.SampleLevel(sampler_linear_clamp, uv, 0) > .4) return;
+    if (_BfSnowAndScar.y > .5)
+    {
+        float4 scar = _ScarMap.SampleLevel(sampler_linear_clamp, uv, 0);
+        if (scar.r + scar.g + scar.b * .7 > .22 + .4 * c) return;
+    }
+    float4 wide = _BfNoise.SampleLevel(sampler_linear_repeat, at / 41 + .13, 0), fine = _BfNoise.SampleLevel(sampler_linear_repeat, at / 9.7, 0);
+    float2 grid = (at + _BfMap.xy) / _HeightMap.z + .5;
+    float y = _BfHeight.SampleLevel(sampler_linear_clamp, grid / _HeightMap.xy, 0);
+    if (y < _HeightMap.w + .05) return;
+    float3 place = float3(at.x, y - .03, at.y);
+    float away = distance(place, _Eye.xyz);
+    if (away > _GrassFar.y) return;
+    // Clumps: grass stands thick here and thin there, thicker along the verge.
+    float verge = exp(-pow((beside - 1.6) / 1.5, 2));
+    float clump = saturate((wide.r - .34) * 2.6) * .85 + saturate((fine.g - .46) * 2.6) * .70 + .22 + verge * .80;
+    int kind;
+    float scale = lerp(.75, 1.35, c), chance;
+    if (crop == 2) { chance = cover.r * 1.1; kind = 13; scale *= .8; }
+    else if (crop == 3) { chance = cover.b * .8; kind = 11; scale *= .85; }
+    else if (crop == 4) { chance = cover.b * 1.2; kind = 6 + (d > .5); scale *= .65; }
+    else
+    {
+        float dry = saturate(cover.r * 1.5 + (wide.g - .55) * 1.3 + .25 * verge);
+        chance = saturate(cover.r * 2.0 + cover.g * 1.8) * clump;
+        float tall = saturate((wide.b - .60) * 5) + verge * .5;
+        if (d < dry) kind = (int)(c * 3.999);
+        else kind = 4 + (int)(c * 3.999);
+        // Now and then something else, in groups of its own.
+        if (tall > .4 && b > .955) kind = wide.a > .55 ? 8 : wide.a > .42 ? 9 : 12;
+        else if (cover.a > .3 && b > .93) kind = 10;
+        scale *= 1 + .55 * tall * (kind < 4 ? 1 : .5);
+        chance += cover.a * .12;
+    }
+    // Farther away fewer and larger tufts.
+    float keep = lerp(1, .30, smoothstep(_GrassFar.x * .25, _GrassFar.x, away)) * (1 - smoothstep(_GrassFar.x, _GrassFar.y, away));
+    if (a * .999 + b * .001 > chance * keep) return;
+    scale *= lerp(1, 1.5, smoothstep(_GrassFar.x * .25, _GrassFar.x, away));
+    if (!Seen(place, 1.2)) return;
+    uint slot;
+    InterlockedAdd(_Counts[kind], 1, slot);
+    if (slot >= (uint)_GrassFar.z) return;
+    float s2, c2;
+    sincos(Hash(cell + 91.7) * 6.2831853, s2, c2);
+    Tuft t;
+    t.at = float4(place, scale);
+    // The green cards are photographed darker than the meadow they stand in.
+    t.look = float4(c2, s2, d, (.80 + .42 * fine.r) * (kind >= 4 && kind < 8 ? 1.22 : kind == 12 ? 1.2 : 1.0));
+    float4 g1 = _Soil1.SampleLevel(sampler_linear_clamp, uv, 1), g2 = _Soil2.SampleLevel(sampler_linear_clamp, uv, 1), g3 = _Soil3.SampleLevel(sampler_linear_clamp, uv, 1);
+    float3 soil = g1.r * _Tone[0].rgb + g1.g * _Tone[1].rgb + g1.b * _Tone[2].rgb + g1.a * _Tone[3].rgb + g2.r * _Tone[4].rgb + g2.g * _Tone[5].rgb
+        + g2.b * _Tone[6].rgb + g2.a * _Tone[7].rgb + g3.r * _Tone[8].rgb + g3.g * _Tone[9].rgb + g3.b * _Tone[10].rgb + g3.a * _Tone[11].rgb;
+    soil /= max(dot(g1 + g2 + g3, 1), .05);
+    t.soil = float4(soil * _SoilTint.SampleLevel(sampler_linear_clamp, uv, 1).rgb * 2, kind < 8 || kind == 13 ? .80 : kind == 12 ? .55 : .25);
+    _Tufts[kind * (uint)_GrassFar.z + slot] = t;
+}

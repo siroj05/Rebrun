@@ -7,7 +7,8 @@ if not gadgetHandler:IsSyncedCode() then
     function gadget:Update() n = n + 1; if n == 5 or n == 60 then Spring.SendCommands("setmaxspeed 30", "setminspeed 30", "speed 30") end end
     return
 end
-local sp, LAST = Spring, 30 * 60 * (("@UNIT@"):find("_t2", 1, true) and 24 or 12)
+local late = ("@UNIT@"):find("_t2", 1, true) or ("@UNIT@"):find("^heavy_tank")   -- the Heavy Tanks are Tech 2 as well
+local sp, LAST = Spring, 30 * 60 * (late and 24 or 12)
 local made, mine = {}, {}
 function gadget:UnitFinished(u, d, t)
     local ud = UnitDefs[d]

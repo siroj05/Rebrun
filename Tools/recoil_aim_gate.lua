@@ -10,7 +10,7 @@ return function(unit, unitScript)
     local nativeAim, nativeBlock = unitScript.AimWeapon, unitScript.BlockShot
     if not (nativeAim and parts.laras and parts.moncong and unitScript.QueryWeapon) then return end
 
-    local cannons, podRockets, aimed = {}, {}, {}
+    local cannons, podRockets, aimed, byHull = {}, {}, {}, {}
     for slot, weapon in ipairs(def.weapons) do
         local wd = WeaponDefs[weapon.weaponDef]
         -- gerbang_bidik = "mati": the script's own WaitForTurn is the gate (Super Heavy F1 rear gun: its barrel points
@@ -19,6 +19,7 @@ return function(unit, unitScript)
             -- no gate
         elseif wd.type == "Cannon" then
             cannons[slot] = true
+            byHull[slot] = not parts.turret and wd.customParams and wd.customParams.lintasan_artileri == "1"
         elseif wd.customParams and wd.customParams.roket_pasif then
             cannons[slot] = true
             podRockets[slot] = true
@@ -57,7 +58,16 @@ return function(unit, unitScript)
             if ax then x, z = ax, az end
         end
         local vx, vz = tx - x, tz - z
-        local norm = math.sqrt((dx * dx + dz * dz) * (vx * vx + vz * vz))
-        return norm <= .0001 or dx * vx + dz * vz < norm * facingTolerance
+        local function beside(dirX, dirZ)
+            local norm = math.sqrt((dirX * dirX + dirZ * dirZ) * (vx * vx + vz * vz))
+            return norm <= .0001 or dirX * vx + dirZ * vz < norm * facingTolerance
+        end
+        if not beside(dx, dz) then return false end
+        if not byHull[weapon] then return true end
+        -- Artillery without a turret lines up with its hull. On ground that slopes sideways by 8 degrees its raised barrel then points
+        -- 10 degrees beside the target, which nothing can correct: it stood there for good and never fired (2026-12-30). The shell
+        -- flies straight to the target either way (lintasan_meriam.lua).
+        local frontX, _, frontZ = sp.GetUnitDirection(unit)
+        return not frontX or beside(frontX, frontZ)
     end
 end

@@ -48,6 +48,37 @@ Robot yang jalannya memakai klip Blender tidak meninggalkan jejak kaki di tanah.
 **Light Tank "01"** (`tank_ringan_f2`)
 - Sisi kanan dan belakang rancangan sendiri. Gambar acuannya cuma punya sketsa kecil untuk sisi itu.
 
+**Elite Squad** (`robot_elit_t2_f2`)
+- Punggung dan sisi yang tidak kelihatan di gambarnya rancangan sendiri. Tulisan di dadanya "F2 ELITE", bukan tulisan di gambar.
+- Warnanya biru abu seperti gambarnya, jadi beda dari unit Fraksi 2 lain yang hijau.
+- Tangan capitnya cuma ikut bergerak, tidak memegang atau mengambil apa pun.
+- Waktu lari, telapak yang menapak masih bergeser ±26 cm per detik. Regu lain 23-38 cm per detik, karena tiap prajurit jalannya longgar.
+- Dua prajurit bisa berpapasan sedekat 1,3 m, padahal badannya selebar 1,45 m, jadi bahunya bisa bersinggungan sebentar.
+- Lawan unit tingkat 1 berbiaya sama menang rata-rata 77 % dari 880 duel, tapi kalah telak dari Medium Tank dan Heavy Assault Robot (0 %). Senapannya cuma 0,4 kali ke kendaraan ringan dan 0,25 kali ke yang berat, seperti senapan regu lain.
+- AI jarang membuatnya: tiga tim AI cuma membuat satu regu dalam 24 menit.
+- Pembuat gambar acuannya belum ada di layar Credits, menunggu namanya dari user.
+
+**Heavy Tank "400"** (`heavy_tank_f2`)
+- Sisi kanan, belakang, dan separuh atapnya rancangan sendiri, karena gambarnya cuma memperlihatkan depan, sisi kiri, dan sebagian atap. Kereta baterai dan selangnya tidak dibuat atas permintaan user, jadi colokan di belakang kiri ditutup.
+- Tidak punya senapan mesin. Tembakannya cuma satu tiap 5 detik, jadi dia kalah dari regu bazooka dan regu penembak jitu berbiaya sama (menang 0 % dan 4 % dari 80 duel). Tank lama sama lemahnya (1 % dan 5 %).
+- Ujung larasnya 6,7 m di depan titik tengahnya, jadi bisa masuk ke bangunan atau unit yang menempel di depannya.
+- Larasnya setinggi 4,8 m dan tidak bisa menunduk lebih dari 12°. Musuh yang dekat (tank di bawah ±11 m, prajurit di bawah ±18 m) ditembak dari pangkal laras, jadi garisnya miring dari arah laras: 3° di jarak 14 m, 11° kalau musuhnya menempel. Di jarak itu pelurunya juga cepat masuk tanah, jadi cuma menembus satu atau dua kendaraan kecil.
+- Sambil jalan dia cuma menembak kalau musuhnya kebetulan lurus di depan, karena yang membidik adalah badannya.
+- Pelurunya lewat di antara teman dan pohon tanpa meninggalkan bekas. Yang ditembus hanya musuh.
+- AI memakainya seperti tank biasa. Dia tidak mencari posisi yang musuhnya sedang berjajar.
+- Pembuat gambar acuannya belum ada di layar Credits, menunggu namanya dari user.
+
+**Rocket Artillery "257"** (`artileri_roket_t2_f2`)
+- Sisi kiri, belakang, dan atap kotaknya rancangan sendiri, karena gambarnya cuma memperlihatkan depan dan satu sisi. Robot kecil, gerobak roket, dan roket lepasnya tidak dibuat atas permintaan user; roket yang terbang memakai bentuk roket di gambar itu.
+- Dua pintu belakang bertuliskan BACKBLAST tetap tertutup, padahal api dan asapnya keluar di sana.
+- Roketnya menyebar ke titik jatuh yang acak, jadi tiap roket keluar sampai ±10° di samping arah tabungnya (rata-rata 4,5°). Dari dekat kelihatan, dari kamera RTS tidak.
+- Kotak yang terangkat menjulur 5 m ke belakang meja putarnya. Dua truk yang parkir berdempetan bisa saling tembus waktu kotaknya memutar.
+- Kotak tembaknya sebesar truk yang tertutup. Kotak yang sedang terangkat (sampai 9,3 m) tidak menambah sasaran.
+- Tabung kosong terisi lagi begitu saja: tutupnya maju dari dalam tabung, tidak ada yang mengisinya.
+- Salvo yang diputus perintah lain menyisakan roketnya di tabung, tapi isi ulangnya tetap 20 detik penuh.
+- Kalau salvonya dilihat dari dekat, tengah asapnya di belakang kotak sempat gelap, karena rekaman ledakannya memang gelap di pangkal api.
+- Pembuat gambar acuannya belum ada di layar Credits, menunggu namanya dari user.
+
 **Riot Robot "370"** (`robot_riot_f2`)
 - Dua laser dada dan rak roket masih hiasan. Titiknya sudah ada di model, tinggal senjata dan efeknya.
 - Kakinya sedikit lebih pendek dari gambar, karena dulu dibatasi pintu pabrik lama 3,65 m. Bukaan Barracks baru 5,15 m, jadi sekarang bisa dipanjangkan.
@@ -79,7 +110,7 @@ Robot yang jalannya memakai klip Blender tidak meninggalkan jejak kaki di tanah.
 - Sisi kiri, belakang, dan atapnya rancangan sendiri, karena gambarnya cuma memperlihatkan depan dan sisi kanan.
 - Waktu menembak sambil jalan, badannya bisa menembus pelat paha sampai 7,7 cm di beberapa langkah. Tidak kelihatan dari kamera RTS.
 - Lawan regu kadang cuma 3 atau 4 dari 8 roketnya yang keluar per salvo: titik yang dibidik pindah prajurit tiap 10 frame, dan badannya belum sempat mengejar.
-- Jarak tembaknya 60 m, tapi pandangannya cuma 46 m. Jarak penuhnya baru terpakai kalau ada unit lain yang melihat musuhnya.
+- Jarak tembaknya 60 m, tapi pandangannya cuma 35 m sejak 2026-12-30 (dulu 46 m). Jarak penuhnya baru terpakai kalau ada unit lain yang melihat musuhnya. Sendirian lawan Heavy Tank dia sekarang selalu kalah (dulu menang 80 %).
 - Tabung kosong terisi lagi begitu saja: tutupnya maju dari dalam tabung, tidak ada yang mengisinya.
 - Delapan roket yang jatuh di satu titik tanah menumpuk jadi bola api oranye ±1 detik. Di badan tank tidak begitu.
 - Waktu diam di game badannya benar-benar diam. Di demo Blender dia bernapas pelan.
@@ -186,3 +217,13 @@ Bukan soal model. Ditemukan 2026-12-25 waktu bidikan roket regu dibenahi.
 - Mesh kaki kiri dan kanannya tertukar sisi. Hampir tidak kelihatan karena bentuknya nyaris simetris.
 - 16 peluru Gatling Walker keluar dalam 0,5 detik, padahal dirancang ±1 detik. Daya rusaknya sama. Sebabnya sama dengan Riot Robot Fraksi 2.
 - Sinar Sniper Mech melemah menurut jarak: dari 450 di dekatnya tinggal kira-kira separuh di jarak tembak terjauh. Belum jelas apakah ini disengaja. Obatnya satu baris data (`minintensity`).
+
+## Peta
+
+**Cinder Reach** (dibangun ulang 2026-12-29)
+- Rumah, reruntuhan, dan bangkai menahan peluru dan pandangan (2026-12-30), tapi tidak bisa hancur, dan prajurit tidak bisa berlindung atau masuk ke dalamnya.
+- Tembok kebun, pagar, karung pasir, dan pohon satuan tidak menahan peluru. Hutan lebat cuma menutupi pandangan.
+- Pagar kayu, semak, dan puing kecil tidak menghalangi. Unit berjalan menembusnya tanpa merobohkannya.
+- Kawah baru dan bekas roda cuma gambar. Kawah lama juga tidak membuat unit terguncang.
+- Api dan asap di 12 bangkai dan reruntuhan menyala terus sepanjang permainan dan tidak bersuara.
+- Dari kamera terjauh, pinggir hutan terbaca seperti gumpalan karena pohonnya memakai model paling ringan.

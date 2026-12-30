@@ -34,7 +34,8 @@ Image.MAX_IMAGE_PIXELS = None
 BUILDINGS = ("pabrik_", "inti_", "menara_", "gardu_", "gudang_", "konverter_", "tiang_", "ekstraktor", "pompa", "radar")
 NEW_F2 = ("medium_tank_f2", "medium_tank_destroyer_f2", "pengintai_f2", "tank_insinyur_f2", "medium_artileri_f2",
           "artileri_ringan_f2", "tank_ringan_f2", "robot_riot_f2", "raider_f2", "robot_anti_swarm_f2", "robot_skirmisher_f2",
-          "robot_infanteri_f2", "robot_roket_f2", "inti_komando_f2", "pabrik_robot_f2", "pabrik_kendaraan_f2")
+          "robot_infanteri_f2", "robot_roket_f2", "robot_mg_f2", "robot_penyerbu_f2", "robot_anti_armor_t2_f2", "heavy_tank_f2", "robot_elit_t2_f2",
+          "inti_komando_f2", "pabrik_robot_f2", "pabrik_kendaraan_f2", "pabrik_t2_robot_f2", "pabrik_t2_kendaraan_f2")
 # Metres free, width and height. The block of the Vehicle Factory slides apart, so nothing hangs over that gap.
 DOORS = {"pabrik_kendaraan_f2": (7.5, 99), "pabrik_robot_f2": (5.3, 5.15), "inti_komando_f2": (5.4, 6.67)}
 # Factories with a lift: what they build, and how far the walls of the shaft are from the middle of a unit on it, in eight

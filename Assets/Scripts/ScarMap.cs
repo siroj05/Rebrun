@@ -106,6 +106,16 @@ namespace Rts.Ui
             pending.Add(scar);
         }
 
+        // The district's old shell holes share the same lighting, normals and draw pass as fresh impacts.
+        internal void OldCrater(Vector3 point, float radius, int seed)
+        {
+            if (map == null) return;
+            // The torn-up ground of a heavy bomb is wide, its hole is not.
+            float hole = Mathf.Min(radius, 2.6f + (radius - 2.6f) * .35f);
+            pending.Add(new Pending { Point = point, Radius = radius * 1.95f, Depth = Mathf.Min(MaxDepth, hole * .25f),
+                Soot = .79f, Bowl = .47f * hole / radius, Seed = seed });
+        }
+
         private void LateUpdate()
         {
             if (pending.Count == 0 || map == null) return;

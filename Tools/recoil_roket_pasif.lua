@@ -69,23 +69,41 @@ function gadget:UnitDestroyed(unit)
     end
 end
 
+-- Does a house (Tools/recoil_penghalang.lua) keep that weapon from its target? Seen from its muzzle, from that of weapon 1 (the
+-- other arm of the Heavy Robot F2) and from the middle of the unit.
+local function walled(unit, weapon, target)
+    if not sp.ExperimentalSolidRay then return false end
+    local _, _, _, mx, my, mz = sp.GetUnitPosition(unit, true)
+    local x, y, z = sp.GetUnitWeaponVectors(unit, weapon)
+    local ox, oy, oz = sp.GetUnitWeaponVectors(unit, 1)
+    local _, _, _, tx, ty, tz = sp.GetUnitPosition(target, false, true)
+    for _, from in ipairs{{mx, my, mz}, {x or mx, y or my, z or mz}, {ox or mx, oy or my, oz or mz}} do
+        local dx, dy, dz = tx - from[1], ty - from[2], tz - from[3]
+        local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if d > 16 and sp.ExperimentalSolidRay(from[1], from[2], from[3], dx / d, dy / d, dz / d, d - 8, 8) then return true end
+    end
+    return false
+end
+
 -- Point on the line from the unit to its target. For the main weapon at 80% of its range from the target. A move counts as finished
--- up to 4 m before its goal, which is too early for a weapon that reaches only 18 m: halfway for that one. The unit stops anyway
--- as soon as the weapon reaches.
+-- up to 4 m before its goal, which is too early for a weapon that reaches only 18 m: halfway for that one, and all the way when a
+-- house stands between them. The unit stops anyway as soon as the weapon reaches.
 local function approach(unit, target, range, weapon)
     local ux, _, uz = sp.GetUnitPosition(unit)
     local tx, _, tz = sp.GetUnitPosition(target)
     local dx, dz = ux - tx, uz - tz
     local d = math.max(1, math.sqrt(dx * dx + dz * dz))
-    local away = range * (weapon == 1 and .8 or .5)
+    local away = weapon ~= 1 and walled(unit, weapon, target) and 32 or range * (weapon == 1 and .8 or .5)
     local x, z = tx + dx / d * away, tz + dz / d * away
     return x, sp.GetGroundHeight(x, z), z, tx, tz
 end
 
 -- May the unit stop closing in? Weapon 1: as soon as it reaches, the engine walks on by itself if the target gets away. Any other
--- weapon: with a metre to spare, because on the very edge of its range it would lose the target again and again.
+-- weapon: with a metre to spare, because on the very edge of its range it would lose the target again and again, and with a clear
+-- line (for weapon 1 the engine sees to that).
 local function near(unit, weapon, target)
     if weapon == 1 then return sp.GetUnitWeaponTestRange(unit, 1, target) end
+    if walled(unit, weapon, target) then return false end
     local ux, _, uz = sp.GetUnitPosition(unit)
     local _, _, _, tx, ty, tz = sp.GetUnitPosition(target, false, true)
     local dx, dz = tx - ux, tz - uz
@@ -118,7 +136,7 @@ function gadget:GameFrame(frame)
         elseif cmd == CMD_ATTACK and p1 and not p2 and sp.ValidUnitID(p1) and not sp.GetUnitIsDead(p1) then
             local weapon, range = own.near, own.range
             if weapon ~= 1 and UnitDefs[sp.GetUnitDefID(p1)].isImmobile then weapon, range = 1, own.main end
-            if not sp.GetUnitWeaponTestRange(unit, weapon, p1) then
+            if not sp.GetUnitWeaponTestRange(unit, weapon, p1) or weapon ~= 1 and walled(unit, weapon, p1) then
                 local x, y, z, tx, tz = approach(unit, p1, range, weapon)
                 sp.GiveOrderToUnit(unit, CMD_INSERT, {0, CMD_MOVE, 0, x, y, z}, {"alt"})
                 local _, _, moveTag = sp.GetUnitCurrentCommand(unit)

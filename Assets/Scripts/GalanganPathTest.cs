@@ -48,6 +48,7 @@ namespace Rts.Ui
         private BuildingGround ground;
         private MapTerrainChunks groundChunks;
         private FloraRenderer kitFlora;
+        private Battlefield battlefield;
         private readonly List<(BuildingGround.Area Area, bool Still)> groundChanges = new();
         private readonly List<(Transform Place, Mesh Mesh, Vector3[] Flat)> draped = new();
         private float halfWidth, halfDepth;
@@ -181,11 +182,14 @@ namespace Rts.Ui
         internal float LevelGround(Rect footprint, Rect covered, bool glide)
         {
             const float edge = .5f;
-            kitFlora.Clear(Rect.MinMaxRect(Mathf.Min(footprint.xMin, covered.xMin) - edge, Mathf.Min(footprint.yMin, covered.yMin) - edge,
-                Mathf.Max(footprint.xMax, covered.xMax) + edge, Mathf.Max(footprint.yMax, covered.yMax) + edge));
+            var area = Rect.MinMaxRect(Mathf.Min(footprint.xMin, covered.xMin) - edge, Mathf.Min(footprint.yMin, covered.yMin) - edge,
+                Mathf.Max(footprint.xMax, covered.xMax) + edge, Mathf.Max(footprint.yMax, covered.yMax) + edge);
+            kitFlora.Clear(area);
+            if (battlefield != null) battlefield.Clear(area);
             return ground.Level(footprint, covered, glide);
         }
-        internal int TestPlants(Rect area) => kitFlora != null ? kitFlora.TestCount(area) : 0;
+        internal int TestPlants(Rect area) => (kitFlora != null ? kitFlora.TestCount(area) : 0) + (battlefield != null ? battlefield.TestCount(area) : 0);
+        internal Battlefield Battlefield => battlefield;
 
         // The ground over a shaft is not drawn while its hatch is open (Faction2Match.Hatch). reach: from the centre to the edge of the
         // hole in eight directions, clockwise from the front of the building. Clicks and heights still find the ground.
@@ -234,6 +238,7 @@ namespace Rts.Ui
                 if (still) groundChunks.Cook(area.C0, area.R0, area.C1, area.R1);
                 var metres = ground.Metres(area);
                 kitFlora.Reseat(metres);
+                if (battlefield != null) battlefield.Reseat(metres);
                 foreach (var (place, mesh, flat) in draped)
                 {
                     var bounds = mesh.bounds;
@@ -441,6 +446,7 @@ namespace Rts.Ui
             matchCamera.backgroundColor = new Color(.11f, .14f, .13f);
             matchCamera.nearClipPlane = .3f;
             matchCamera.farClipPlane = 1050f * Mathf.Max(terrainData.width / 384f, terrainData.depth / 320f);
+            RtsGraphics.Look = Daylight.Of(mapKey);
             view.AddComponent<RtsGraphics>();
             ShowOverview();
         }
@@ -1561,6 +1567,7 @@ namespace Rts.Ui
             var instances = Resources.Load<TextAsset>(path + "Instances");
             var flora = instances == null ? new List<FloraInstance>() : FloraInstance.Read(instances.bytes, out _);
             kitFlora = FloraRenderer.Attach(gameObject, flora, HeightAt, () => matchCamera);
+            battlefield = Battlefield.Attach(transform, mapKey, terrainData.width, terrainData.depth, HeightAt, groundChunks);
             return true;
         }
 

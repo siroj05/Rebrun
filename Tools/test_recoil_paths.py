@@ -163,7 +163,12 @@ def raster_mask(config, closed):
     result[y >= playable//2] = 1
     result[x >= w//2] = 1
     for b in config["blockers"] + ([BARRIER] if closed else []):
-        result[(abs(x-b["x"]) < b["width"]/2) & (abs(y-b["y"]) < b["depth"]/2)] = 1
+        # Slice only the occupied cells. Rotated ruins and curved banks can have thousands of spans.
+        left = np.searchsorted(x[0], b["x"] - b["width"]/2, side="right")
+        right = np.searchsorted(x[0], b["x"] + b["width"]/2)
+        bottom = np.searchsorted(y[:, 0], b["y"] - b["depth"]/2, side="right")
+        top = np.searchsorted(y[:, 0], b["y"] + b["depth"]/2)
+        result[bottom:top, left:right] = 1
     x0, y0 = x[0, 0], y[0, 0]
     for tree in config["trees"]:
         # [x, z] blocks 3 m (Galangan); generated maps may give [x, z, radius].
@@ -217,13 +222,14 @@ def compile_map(config, dest=None, ground=None):
     with (dest/"compile.log").open("wb") as log:
         subprocess.run([COMPILER/"pymapconv.exe","-t","ground.bmp","-a","height.raw","-y","type.bmp",
                         "-m","metal.bmp","-k","features.lua","-r","grass.bmp","-p","minimap.bmp",
-                        "-o","galangan.smf","-n",str(low),"-x",str(high),"-q","1"],
+                        # Nobody sees these tiles: quick compression in four threads takes a tenth of the time.
+                        "-o","galangan.smf","-n",str(low),"-x",str(high),"-q","4","-v=-quick"],
                        cwd=dest, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=300 * max(1, (width * height) >> 20))
     assert "All Done!" in (dest/"compile.log").read_text(errors="replace"), "See compiler/compile.log"
     return dest
 
 
-def package_map(dest, output, config, closed, name=None):
+def package_map(dest, output, config, closed, name=None, solids=None):
     smf = bytearray((dest/"galangan.smf").read_bytes())
     width, height = struct.unpack_from("<ii", smf,24)
     source_width, _, playable = map_dimensions(config)
@@ -254,6 +260,8 @@ def package_map(dest, output, config, closed, name=None):
         archive.writestr("mapinfo.lua",info)
         archive.writestr("maps/galangan.smf",smf)
         archive.write(dest/"galangan.smt","maps/galangan.smt")
+        if solids:  # what stops shots and hides units (map_solids.py, read by recoil_penghalang.lua)
+            archive.writestr("mapdata/solids.bin", solids)
     return name+" 1"
 
 

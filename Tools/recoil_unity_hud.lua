@@ -35,7 +35,8 @@ for _, ud in pairs(UnitDefs) do
     end
 end
 peran.heavy_tank, ikonUnit.heavy_tank = "Assault tank", "tank"
-peran.heavy_tank_f2, ikonUnit.heavy_tank_f2 = "Assault tank", "tank"
+peran.heavy_tank_f2, ikonUnit.heavy_tank_f2 = "Railgun tank", "tank"
+peran.robot_elit_t2_f2 = "Elite infantry"
 local idArmor, namaArmor = Game.armorTypes or {}, {}
 for nama, id in pairs(idArmor) do namaArmor[id] = nama end
 
@@ -117,6 +118,8 @@ function M.Card(def)
         else
             tambah("Damage", angka(ringan) .. burst .. " light · " .. angka(berat) .. burst .. " heavy")
         end
+        local tembus = tonumber(w.customParams.tembus)      -- a slug that goes through everything in line
+        if tembus then tambah("Pierces", string.format("all in line, -%d%% each", math.floor((1 - tembus) * 100 + .5))) end
         local bonusEkonomi = tonumber(w.customParams.bonus_ekonomi)
         if bonusEkonomi then
             local struktur = w.damages[idArmor.bangunan or 0] or ringan

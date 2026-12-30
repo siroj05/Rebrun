@@ -38,7 +38,8 @@ SIZES = (512, 768, 1024)
 SLOPE_LIMIT = 28.0          # Recoil maxslope for vehicles and robots (rts-pc-v3 movedefs)
 START_CLEAR, DEPOSIT_CLEAR = 36.0, 12.0
 CLIFF_LAYER, ROAD_LAYER, SAND_LAYER = 6, 3, 4
-TEAM_COLORS = [(60, 130, 255), (235, 60, 50), (60, 210, 230), (245, 160, 40)]
+TEAM_COLORS = [(60, 130, 255), (235, 60, 50), (60, 210, 230), (245, 160, 40),
+               (250, 214, 55), (158, 102, 250), (252, 114, 183), (237, 240, 245)]
 SYMMETRIES = ("none", "rotate", "mirror_x", "mirror_z")
 
 mcp = FastMCP("rebrun-map", instructions=(
@@ -58,7 +59,8 @@ class Map:
         self.heights = np.full((depth // GRID + 1, width // GRID + 1), float(base), np.float32)  # [row=z, col=x]
         self.splat = np.zeros((depth * self.ppm, width * self.ppm, 8), np.uint8)  # [row=z (0 = south), x, layer]
         self.splat[..., 0] = 255
-        self.starts = [None] * 4
+        self.starts = [None] * 8
+        self.obstacles = []   # rectangular footprints, including buildings and water
         self.iron = []
         self.flora = []   # dicts: type, x, z, lift, rot (x, y, z, w), scale, sy, sz
         self.loaded_from_disk = False
@@ -133,7 +135,7 @@ class Map:
                 yield f["x"], f["z"], info["block"] if f["scale"] >= .6 else info["block"] * .73
 
     def start_count(self):
-        return 4 if self.starts[2] and self.starts[3] else 2
+        return next((i for i in (2, 4, 6) if i >= len(self.starts) or not all(self.starts[i:i+2])), 8)
 
 
 STATE = {"map": None, "undo": []}
@@ -326,7 +328,7 @@ Flora kit (scatter_flora types; trees and rocks block units in Recoil):
 
 Gameplay rules (validate checks these):
   - Units cannot climb slopes > {SLOPE_LIMIT} deg. Keep wide passable routes between bases and to every deposit.
-  - Starts: 1 and 2 required (team 0 west, team 1 east), 3 and 4 optional pair for 2v2; >= 40 m from the edge,
+  - Starts: 1 and 2 required (team 0 west, team 1 east), add a consecutive pair per side up to 4v4; >= 40 m from the edge,
     flat (< 10 deg within 24 m), no trees within {START_CLEAR:.0f} m, >= 3 deposits within 160 m, starts 1-2 >= 250 m apart.
   - Iron deposits: slope <= 8 deg within 8 m (flatten under them), >= 24 m apart, >= 30 m from starts,
     no trees within {DEPOSIT_CLEAR:.0f} m, mirrored pair when symmetric. Extractors snap to deposits.
@@ -402,7 +404,8 @@ def load_map(key: str, symmetry: str = "rotate") -> str:
     s2p = folder / "Splat2.png"
     s2 = np.asarray(PILImage.open(s2p).convert("RGBA"))[::-1] if s2p.is_file() else np.zeros_like(s1)
     m.splat = np.ascontiguousarray(np.concatenate([s1, s2], axis=-1))
-    for i, p in enumerate(cfg.get("starts", [])[:4]):
+    m.obstacles = cfg.get("blockers", [])
+    for i, p in enumerate(cfg.get("starts", [])[:8]):
         m.starts[i] = (float(p[0]), float(p[1]))
     m.iron = [(float(p[0]), float(p[1])) for p in cfg.get("iron", [])]
     inst = folder / "Instances.bytes"
@@ -690,20 +693,20 @@ def paint(ops: list[dict]) -> str:
 
 @mcp.tool()
 def set_starts(points: list[list[float]], flatten: bool = True, flatten_radius: float = 48) -> str:
-    """Set start positions. With symmetry on give team 0 (west) start first and, for 2v2, team 2's start
-    second: [[x,z]] or [[x,z],[x,z]]; the mirrored starts (teams 1 and 3) are added. With symmetry none give
-    2 or 4 points in team order (even = west alliance). flatten: level a base pad under each start."""
+    """Set start positions. With symmetry on give one to four west starts in team order.
+    Mirrored east starts are added automatically. With symmetry none give
+    2, 4, 6 or 8 points in team order (even = west alliance). flatten: level a base pad under each start."""
     m = current()
     checkpoint()
-    starts = [None] * 4
+    starts = [None] * 8
     if m.symmetry == "none":
-        if len(points) not in (2, 4):
-            raise ValueError("Give 2 or 4 starts without symmetry")
+        if len(points) not in (2, 4, 6, 8):
+            raise ValueError("Give 2, 4, 6 or 8 starts without symmetry")
         for i, p in enumerate(points):
             starts[i] = (float(p[0]), float(p[1]))
     else:
-        if len(points) not in (1, 2):
-            raise ValueError("Give 1 (1v1) or 2 (2v2) starts; mirrored partners are added")
+        if len(points) not in (1, 2, 3, 4):
+            raise ValueError("Give 1 to 4 starts; mirrored partners are added")
         for i, p in enumerate(points):
             starts[2 * i] = (float(p[0]), float(p[1]))
             starts[2 * i + 1] = m.mirror(float(p[0]), float(p[1]))
@@ -918,6 +921,13 @@ def _reachability(m):
             for cc in range(max(0, c0), min(cols, c1 + 1)):
                 if (cx[cc] - x) ** 2 + (cz[rr] - z) ** 2 <= r * r:
                     passable[rr, cc] = False
+    # A 4 m cell touching any static span is unavailable in this conservative preview.
+    for b in m.obstacles:
+        x, z = b["x"] + m.width / 2, b["y"] + m.depth / 2
+        w, d = b["width"] / 2, b["depth"] / 2
+        r0, r1 = max(0, math.floor((z-d)/cell)), max(0, math.ceil((z+d)/cell))
+        c0, c1 = max(0, math.floor((x-w)/cell)), max(0, math.ceil((x+w)/cell))
+        passable[r0:r1, c0:c1] = False
     label = np.full((rows, cols), -1, np.int32)
     sizes = []
     for r0 in range(rows):
@@ -958,8 +968,8 @@ def validate() -> str:
     blk = list(m.blockers())
     if not (m.starts[0] and m.starts[1]):
         errors.append("Start 1 and 2 are required.")
-    if bool(m.starts[2]) != bool(m.starts[3]):
-        errors.append("Starts 3 and 4 must be a pair (2v2).")
+    if any(m.starts[m.start_count():]):
+        errors.append("Place consecutive pairs of starts.")
     if not m.iron:
         errors.append("No iron deposits.")
     for i, p in enumerate(m.starts):
@@ -1201,7 +1211,7 @@ def map_json(m):
         awal.append(f'{{"hadap":{1 if west else 3},"insinyur":[{144 if west else -144},{72 if s[1] < 0 else -72}]}}')
     parts.append(',"awal":[' + ",".join(awal) + "]")
     parts.append(',"iron":[' + ",".join(f"[{fnum(q[0])},{fnum(q[1])}]" for q in m.iron) + "]")
-    parts.append(',"blockers":[],"trees":[' + ",".join(f"[{fnum(x)},{fnum(z)},{fnum(r)}]" for x, z, r in m.blockers()) + "]")
+    parts.append(',"blockers":' + json.dumps(m.obstacles, separators=(",", ":")) + ',"trees":[' + ",".join(f"[{fnum(x)},{fnum(z)},{fnum(r)}]" for x, z, r in m.blockers()) + "]")
     parts.append(',"heights":[' + ",".join(fnum(float(v), 4) for v in m.heights.ravel()) + "]}")
     return "".join(parts)
 
@@ -1237,14 +1247,15 @@ def save(overwrite: bool = False, add_to_menu: bool = False) -> str:
         .save(folder / "Ground.jpg", quality=90)
     write_meta(folder / "Ground.jpg", "PathTest/puncak/Ground.jpg.meta")
     prev = RES / "RtsUi" / "Maps" / f"{m.key}.jpg"
-    PILImage.fromarray(_composite(m, 768, max(1, round(768 * m.depth / m.width)), True), "RGB").save(prev, quality=88)
+    if not prev.exists() or not (folder / "District.json").is_file():
+        PILImage.fromarray(_composite(m, 768, max(1, round(768 * m.depth / m.width)), True), "RGB").save(prev, quality=88)
     write_meta(prev, "RtsUi/Maps/pasir.jpg.meta")
     msg = f"Saved {folder.relative_to(ROOT)} and {prev.relative_to(ROOT)}."
     if add_to_menu:
         path = RES / "RtsUi" / "Maps.json"
         catalog = json.loads(path.read_text(encoding="utf-8"))
         catalog["maps"] = [x for x in catalog["maps"] if x["key"] != m.key]
-        order = [0, 2, 1, 3] if m.start_count() == 4 else [0, 1]
+        order = [i for side in (0, 1) for i in range(side, m.start_count(), 2)]
         catalog["maps"].append({
             "key": m.key, "title": m.title, "aspect": m.width / m.depth, "widthMeters": m.width,
             "heightMeters": m.depth, "starts": [card(m, m.starts[i] or (0, 0)) for i in order],

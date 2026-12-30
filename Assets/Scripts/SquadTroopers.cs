@@ -210,6 +210,9 @@ namespace Rts.Ui
         /// <summary>Set while the unit is still being built (the troopers appear when it is done).</summary>
         internal bool Hidden { get; set; }
 
+        /// <summary>How far below the ground the squad still stands, on the lift of a factory in the ground (0 or less).</summary>
+        internal float Sunk { get; set; }
+
         /// <summary>Test hook: every trooper's drawn position, NaN for the fallen.</summary>
         internal Vector3[] TestPositions() =>
             troopers.ConvertAll(t => t.Alive ? t.Position : new Vector3(float.NaN, 0f, float.NaN)).ToArray();
@@ -300,6 +303,7 @@ namespace Rts.Ui
                 kit.Explodes = kit.DeathA == null;
                 if (kit.Explodes) Measure(kit, slotPrefabs[Array.IndexOf(slotKeys, key)].transform);
                 if (set.Parents != null) (kit.Wide, kit.Deep) = Room(slotPrefabs[Array.IndexOf(slotKeys, key)]);
+                if (kit.Wide > 2f) bodySize = Mathf.Max(bodySize, kit.Wide / 1.55f);   // ring and clicks of the Elite Squad F2: wide bodies, close ranks
                 kits[key] = kit;
                 Log($"kit {key}: clips=[{string.Join(" ", Array.ConvertAll(new[] { kit.Idle, kit.Walk, kit.Run, kit.Aim, kit.Fire, kit.WalkFire, kit.Hit, kit.DeathA, kit.DeathB }, c => c == null ? "-" : $"{c.Name}:{c.Length:0.00}s@{c.Speed:0.00}m/s"))}]");
             }
@@ -1258,7 +1262,7 @@ namespace Rts.Ui
             if (clip == k.Reload) t.Time = clock - t.ReloadAt;   // Recoil's clock: a squad that stops halfway goes on from there
             if (t.PreviousTime >= 0f) t.PreviousTime += dt;
 
-            t.Root.SetPositionAndRotation(new Vector3(t.Position.x, surface(t.Position), t.Position.z),
+            t.Root.SetPositionAndRotation(new Vector3(t.Position.x, surface(t.Position) + Sunk, t.Position.z),
                 Quaternion.Euler(0f, t.Yaw, 0f));
             Pose(t);
             return true;
@@ -1544,6 +1548,7 @@ namespace Rts.Ui
         }
 
         internal int TestCount => troopers.Count;
+        internal int TestStanding { get { int n = 0; foreach (var t in troopers) if (t.Alive && t.Root.gameObject.activeSelf) n++; return n; } }
 
         /// <summary>Editor check: rockets in the launcher (-1 = no launcher), pointing at a target, seconds into the reload clip
         /// (negative = not reloading), the muzzle of each tube, the rear nozzle and the clock.</summary>

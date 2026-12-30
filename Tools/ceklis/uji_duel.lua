@@ -7,7 +7,7 @@ if not gadgetHandler:IsSyncedCode() then
 end
 local sp, UNIT, REPEAT, LIMIT, APART = Spring, "@UNIT@", 4, 2400, 56
 local ours = UnitDefNames[UNIT]
-local other = ours.customParams.fraksi == "2" and "" or "_f2"
+local other = UNIT:sub(-3) == "_f2" and "" or "_f2"
 local foes = {}
 for _, plant in ipairs({"pabrik_robot" .. other, "pabrik_kendaraan" .. other}) do
     for _, o in ipairs(UnitDefNames[plant].buildOptions) do

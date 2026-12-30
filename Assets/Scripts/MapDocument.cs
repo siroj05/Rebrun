@@ -30,6 +30,8 @@ namespace Rts.Ui
         internal readonly Vector2?[] Starts = new Vector2?[8];   // team order: west 0, 2, 4, 6; east 1, 3, 5, 7
         internal readonly List<Vector2> Iron = new();
         internal List<FloraInstance> Flora = new();
+        [Serializable] private struct Obstacle { public float x, y, width, depth; }
+        private Obstacle[] obstacles = Array.Empty<Obstacle>();
         internal int Seed;
 
         internal static string ProjectPath => Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
@@ -70,6 +72,7 @@ namespace Rts.Ui
             public int width, depth, grid, seed, splatPerMeter;
             public string title;
             public float[] heights;
+            public Obstacle[] blockers;
         }
 
         internal static MapDocument Load(string key)
@@ -83,6 +86,7 @@ namespace Rts.Ui
             map.Seed = header.seed;
             map.Title = string.IsNullOrEmpty(header.title) ? key : header.title;
             map.Heights = header.heights;
+            map.obstacles = header.blockers ?? Array.Empty<Obstacle>();
             map.SplatPerMeter = header.splatPerMeter > 0 ? header.splatPerMeter : 4;
             if (map.Heights == null || map.Heights.Length != map.Columns * map.Rows)
                 throw new InvalidDataException($"Map {key}: heights do not match {map.Width} x {map.Depth} m.");
@@ -183,9 +187,10 @@ namespace Rts.Ui
             return sum == 0 ? 0f : value / (float)sum;
         }
 
-        // 1v1, 2v2 or 4v4: starts 3-4 make a 2v2, starts 5-8 together a 4v4.
+        // Each consecutive pair adds one player per side.
         internal int StartCount => !Starts[2].HasValue || !Starts[3].HasValue ? 2
-            : Starts[4].HasValue && Starts[5].HasValue && Starts[6].HasValue && Starts[7].HasValue ? 8 : 4;
+            : !Starts[4].HasValue || !Starts[5].HasValue ? 4
+            : Starts[6].HasValue && Starts[7].HasValue ? 8 : 6;
 
         // ---------------------------------------------------------------- saving
 
@@ -203,10 +208,14 @@ namespace Rts.Ui
             File.WriteAllBytes(Path.Combine(Folder, "Ground.jpg"), ground.EncodeToJPG(90));
             UnityEngine.Object.Destroy(ground);
             WriteMeta(Path.Combine(Folder, "Ground.jpg"), "PathTest/puncak/Ground.jpg.meta");
-            var preview = Composite(768, true);
             string previewPath = Path.Combine(Application.dataPath, "Resources", "RtsUi", "Maps", Key + ".jpg");
-            File.WriteAllBytes(previewPath, preview.EncodeToJPG(88));
-            UnityEngine.Object.Destroy(preview);
+            // Preserve authored previews with streets, landmarks and water when moving deposits or spawns.
+            if (!File.Exists(Path.Combine(Folder, "District.json")) || !File.Exists(previewPath))
+            {
+                var preview = Composite(768, true);
+                File.WriteAllBytes(previewPath, preview.EncodeToJPG(88));
+                UnityEngine.Object.Destroy(preview);
+            }
             WriteMeta(previewPath, "RtsUi/Maps/pasir.jpg.meta");
             UpdateCatalog();
 #if UNITY_EDITOR
@@ -281,7 +290,10 @@ namespace Rts.Ui
             json.Append("],\"iron\":[");
             for (int i = 0; i < Iron.Count; i++)
                 json.Append(i > 0 ? "," : "").Append('[').Append(F(Iron[i].x)).Append(',').Append(F(Iron[i].y)).Append(']');
-            json.Append("],\"blockers\":[],\"trees\":[");
+            json.Append("],\"blockers\":[");
+            for (int i = 0; i < obstacles.Length; i++)
+                json.Append(i > 0 ? "," : "").Append(JsonUtility.ToJson(obstacles[i]));
+            json.Append("],\"trees\":[");
             bool first = true;
             foreach (var (x, z, r) in Blockers())
             {
